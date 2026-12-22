@@ -54,3 +54,7 @@ DATABASE_URL=postgres://localhost/drip_test npm test
 - 图标：[Font Awesome Free](https://fontawesome.com)，CC BY 4.0
 - 数字字体：[JetBrains Mono](https://www.jetbrains.com/lp/mono/)，SIL OFL 1.1
 - 首页背景图：[Pexels](https://www.pexels.com)
+
+## 许可证
+
+[AGPL-3.0](LICENSE)。拿 drip 改了以后架站对外服务，要把改过的源码公开给用户。

@@ -1,0 +1,27 @@
+{
+  "name": "drip",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite --config web/vite.config.ts",
+    "build": "vite build --config web/vite.config.ts",
+    "check": "tsc -p worker && svelte-check --tsconfig web/tsconfig.json",
+    "test": "node --test --experimental-strip-types test/*.test.ts",
+    "deploy": "npm run build && wrangler deploy"
+  },
+  "dependencies": {
+    "hono": "^4.11.0",
+    "postgres": "^3.4.0"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261217.1",
+    "@fontsource/jetbrains-mono": "^5.3.1",
+    "@fortawesome/free-solid-svg-icons": "^7.3.1",
+    "@sveltejs/vite-plugin-svelte": "^6.2.4",
+    "svelte": "^5.63.0",
+    "svelte-check": "^4.8.2",
+    "typescript": "^5.9.3",
+    "vite": "^7.3.8",
+    "wrangler": "^4.176.2"
+  }
+}

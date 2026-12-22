@@ -1,0 +1,164 @@
+// All money-moving SQL lives here. Each operation is one statement (one round trip),
+// so it is atomic without an explicit transaction.
+import type { Sql } from 'postgres';
+import { split, newCode } from './money.ts';
+
+/** Array literal as text, so it works with fetch_types: false (Workers). */
+const pgArray = (xs: number[]) => `{${xs.join(',')}}`;
+
+export type User = { id: number; username: string; name: string | null; avatar: string | null; trust_level: number };
+
+export async function upsertUser(sql: Sql, u: User) {
+  await sql`
+    with u as (
+      insert into users (id, username, name, avatar, trust_level)
+      values (${u.id}, ${u.username}, ${u.name}, ${u.avatar}, ${u.trust_level})
+      on conflict (id) do update set username = excluded.username, name = excluded.name,
+        avatar = excluded.avatar, trust_level = excluded.trust_level, seen_at = now()
+      returning id
+    )
+    insert into wallets (user_id) select id from u on conflict do nothing`;
+}
+
+export async function balanceOf(sql: Sql, userId: number): Promise<number> {
+  const [r] = await sql`select balance from wallets where user_id = ${userId}`;
+  return r ? Number(r.balance) : 0;
+}
+
+export type NewPacket = {
+  senderId: number;
+  kind: 'lucky' | 'equal';
+  title: string;
+  total: number; // 分
+  count: number;
+  password: string | null; // already hashed
+  public: boolean;
+  openAt: Date | null;
+  ttlHours: number;
+};
+
+/** Debit the sender and create the packet with its shares. null = not enough 💧. */
+export async function createPacket(sql: Sql, p: NewPacket): Promise<{ id: string; code: string } | null> {
+  const amounts = split(p.total, p.count, p.kind);
+  const idx = amounts.map((_, i) => i);
+  const code = newCode();
+  const rows = await sql`
+    with debit as (
+      update wallets set balance = balance - ${p.total}
+      where user_id = ${p.senderId} and balance >= ${p.total}
+      returning balance
+    ), pk as (
+      insert into packets (code, sender_id, kind, title, total, count, password, public, open_at, expires_at)
+      select ${code}, ${p.senderId}, ${p.kind}, ${p.title}, ${p.total}, ${p.count}, ${p.password}, ${p.public},
+             coalesce(${p.openAt}::timestamptz, now()),
+             coalesce(${p.openAt}::timestamptz, now()) + make_interval(hours => ${p.ttlHours})
+      from debit
+      returning id
+    ), sh as (
+      insert into shares (packet_id, idx, amount)
+      select pk.id, s.idx, s.amount from pk,
+        unnest(${pgArray(idx)}::int[], ${pgArray(amounts)}::bigint[]) as s(idx, amount)
+    ), led as (
+      insert into ledger (user_id, delta, balance_after, kind, ref)
+      select ${p.senderId}, ${-p.total}, debit.balance, 'send', pk.id::text from debit, pk
+    )
+    select pk.id from pk`;
+  return rows.length ? { id: rows[0].id, code } : null;
+}
+
+export type GrabResult =
+  | { ok: true; amount: number; balance: number; left: number }
+  | { ok: false; reason: 'gone' | 'already' | 'not_open' | 'expired' | 'missing' | 'password' };
+
+/**
+ * Take one free share: lock it with SKIP LOCKED, give it to the user, credit the wallet,
+ * write the ledger row. One statement.
+ */
+export async function grab(sql: Sql, code: string, userId: number, passwordHash: string | null = null): Promise<GrabResult> {
+  try {
+    const rows = await sql`
+      with p as (
+        select id from packets
+        where code = ${code} and refunded_at is null and open_at <= now() and expires_at > now()
+          and (password is null or password = ${passwordHash})
+      ), s as (
+        select sh.packet_id, sh.idx from shares sh, p
+        where sh.packet_id = p.id and sh.taker_id is null
+        order by sh.idx limit 1
+        for update of sh skip locked
+      ), t as (
+        update shares sh set taker_id = ${userId}, taken_at = now() from s
+        where sh.packet_id = s.packet_id and sh.idx = s.idx
+        returning sh.amount
+      ), w as (
+        update wallets set balance = balance + (select amount from t)
+        where user_id = ${userId} and exists (select 1 from t)
+        returning balance
+      ), l as (
+        insert into ledger (user_id, delta, balance_after, kind, ref)
+        select ${userId}, t.amount, w.balance, 'grab', (select id::text from p) from t, w
+      )
+      -- left is counted on the statement's snapshot, so it can lag concurrent grabs a little; display only.
+      select t.amount, w.balance,
+        greatest((select count(*) from shares, p where packet_id = p.id and taker_id is null) - 1, 0)::int as left
+      from t, w`;
+    if (rows.length) {
+      return { ok: true, amount: Number(rows[0].amount), balance: Number(rows[0].balance), left: rows[0].left };
+    }
+  } catch (e: any) {
+    if (e?.code === '23505') return { ok: false, reason: 'already' };
+    throw e;
+  }
+  // Nothing taken: work out why (cheap, rare path).
+  const [p] = await sql`
+    select open_at > now() as early, expires_at <= now() or refunded_at is not null as over,
+      password is not null and password is distinct from ${passwordHash} as badpw,
+      exists (select 1 from shares where packet_id = packets.id and taker_id = ${userId}) as mine
+    from packets where code = ${code}`;
+  if (!p) return { ok: false, reason: 'missing' };
+  if (p.mine) return { ok: false, reason: 'already' };
+  if (p.badpw) return { ok: false, reason: 'password' };
+  if (p.early) return { ok: false, reason: 'not_open' };
+  if (p.over) return { ok: false, reason: 'expired' };
+  return { ok: false, reason: 'gone' };
+}
+
+/** Give back every untaken share of expired packets to their senders. Returns packets refunded. */
+export async function refundExpired(sql: Sql): Promise<number> {
+  const rows = await sql`
+    with due as (
+      select id, sender_id from packets
+      where refunded_at is null and expires_at <= now()
+      order by expires_at limit 200
+      for update skip locked
+    ), marked as (
+      update packets p set refunded_at = now() from due where p.id = due.id returning p.id, p.sender_id
+    ), left_ as (
+      select m.id, m.sender_id, coalesce(sum(s.amount), 0)::bigint as amount
+      from marked m left join shares s on s.packet_id = m.id and s.taker_id is null
+      group by m.id, m.sender_id
+    ), per_user as (
+      select sender_id, sum(amount)::bigint as amount from left_ where amount > 0 group by sender_id
+    ), w as (
+      update wallets set balance = balance + per_user.amount from per_user
+      where wallets.user_id = per_user.sender_id
+      returning wallets.user_id, wallets.balance
+    ), l as (
+      -- several refunds for one user in one run: balance_after is the final balance for each row
+      insert into ledger (user_id, delta, balance_after, kind, ref)
+      select left_.sender_id, left_.amount, w.balance, 'refund', left_.id::text
+      from left_ join w on w.user_id = left_.sender_id where left_.amount > 0
+    )
+    select count(*)::int as n from marked`;
+  return rows[0].n;
+}
+
+/** Test-environment only: create 💧 out of nothing. Guarded by env in the route. */
+export async function mint(sql: Sql, userId: number, amount: number) {
+  await sql`
+    with w as (
+      update wallets set balance = balance + ${amount} where user_id = ${userId} returning balance
+    )
+    insert into ledger (user_id, delta, balance_after, kind, ref)
+    select ${userId}, ${amount}, balance, 'mint', 'test' from w`;
+}

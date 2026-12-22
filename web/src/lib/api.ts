@@ -14,7 +14,7 @@ export async function api<T>(path: string, init?: { method?: string; body?: unkn
   return data as T;
 }
 
-export type Me = { user: { id: number; username: string; name: string | null; avatar: string | null } | null; balance?: string; canMint?: boolean };
+export type Me = { user: { id: number; username: string; name: string | null; avatar: string | null } | null; balance?: string; canMint?: boolean; isAdmin?: boolean };
 export type Packet = {
   code: string; kind: 'lucky' | 'equal'; title: string; total: string; count: number; left: number;
   openAt: string; expiresAt: string; over: boolean; hasPassword: boolean;

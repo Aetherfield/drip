@@ -14,6 +14,8 @@
   let pw = $state('');
   let timeOn = $state(false);
   let openAt = $state('');
+  let topic = $state('');
+  const topicId = $derived(Number(/\/t\/(?:[^/\s]+\/)?(\d+)/.exec(topic)?.[1] ?? 0) || null);
   let busy = $state(false);
   let err = $state('');
 
@@ -30,6 +32,7 @@
     : !title.trim() ? '写一句祝福'
     : pwOn && !pw.trim() ? '口令还没填'
     : timeOn && !openAt ? '选个开抢时间'
+    : topic.trim() && !topicId ? '帖子链接认不出来'
     : '');
   const step = (d: number) => (count = Math.min(1000, Math.max(1, count + d)));
 
@@ -41,7 +44,7 @@
       const r = await api<{ code: string }>('/packets', {
         body: {
           kind: lucky ? 'lucky' : 'equal', total: f(cents), count, title: title.trim(), public: pub,
-          password: pwOn ? pw : null, openAt: timeOn && openAt ? new Date(openAt).toISOString() : null,
+          password: pwOn ? pw : null, topicId, openAt: timeOn && openAt ? new Date(openAt).toISOString() : null,
         },
       });
       await refreshMe();
@@ -81,6 +84,7 @@
 
     <div class="group">
       <label class="row"><span class="k grow">出现在广场<span class="footnote sub">{pub ? '所有人都能在广场看到' : '关着时，只有拿到链接的人能抢'}</span></span><input type="checkbox" class="switch" bind:checked={pub} /></label>
+      <label class="row"><span class="k">帖子</span><input bind:value={topic} inputmode="url" placeholder="可选：linux.do/t/… 帖子链接" /></label>
       <label class="row"><span class="k grow">口令</span><input type="checkbox" class="switch" bind:checked={pwOn} /></label>
       {#if pwOn}<label class="row"><input bind:value={pw} maxlength="64" placeholder="抢的人要输入这个" /></label>{/if}
       <label class="row"><span class="k grow">定时开抢</span><input type="checkbox" class="switch" bind:checked={timeOn} /></label>

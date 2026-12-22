@@ -2,7 +2,7 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import postgres from 'postgres';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { createPacket, grab, mint, upsertUser, balanceOf, refundExpired } from '../worker/core.ts';
 import { split, parseAmount, formatAmount } from '../worker/money.ts';
 
@@ -12,7 +12,10 @@ const sql = url ? postgres(url, { max: 40, fetch_types: false, onnotice: () => {
 before(async () => {
   if (!sql) return;
   await sql.unsafe('drop schema public cascade; create schema public;');
-  await sql.unsafe(readFileSync(new URL('../db/migrations/0001_init.sql', import.meta.url), 'utf8'));
+  const dir = new URL('../db/migrations/', import.meta.url);
+  for (const f of readdirSync(dir).filter((f) => f.endsWith('.sql')).sort()) {
+    await sql.unsafe(readFileSync(new URL(f, dir), 'utf8'));
+  }
 });
 after(async () => { await sql?.end(); });
 

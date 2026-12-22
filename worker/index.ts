@@ -1,7 +1,7 @@
 import { Hono, type Context } from 'hono';
 import { getCookie, setCookie, deleteCookie } from 'hono/cookie';
 import postgres from 'postgres';
-import { balanceOf, createPacket, grab, mint, refundExpired, upsertUser } from './core.ts';
+import { adjust, balanceOf, createPacket, grab, mint, refundExpired, upsertUser } from './core.ts';
 import { formatAmount, hashPassword, parseAmount } from './money.ts';
 import { sign, verify } from './session.ts';
 export { PacketRoom } from './room.ts';
@@ -16,6 +16,8 @@ type Env = {
   SESSION_SECRET: string;
   /** "1" only in the test environment: allows /api/dev/mint. */
   ALLOW_MINT?: string;
+  /** Comma-separated LINUX DO user ids that may open /admin. */
+  ADMIN_IDS?: string;
 };
 type Session = { uid: number; exp: number };
 type C = Context<{ Bindings: Env; Variables: { sql: postgres.Sql; uid: number | null } }>;
@@ -140,6 +142,7 @@ app.get('/api/me', async (c) => {
     user: { id: Number(u.id), username: u.username, name: u.name, avatar: u.avatar },
     balance: formatAmount(u.balance),
     canMint: c.env.ALLOW_MINT === '1',
+    isAdmin: isAdmin(c.env, uid),
   });
 });
 
@@ -164,6 +167,67 @@ app.post('/api/dev/mint', async (c) => {
   return c.json({ balance: formatAmount(await balanceOf(c.get('sql'), uid)) });
 });
 
+// ---------- admin ----------
+const isAdmin = (env: Env, uid: number | null) =>
+  !!uid && (env.ADMIN_IDS ?? '').split(',').map((s) => Number(s.trim())).includes(uid);
+const needAdmin = (c: C) => {
+  const uid = needUser(c);
+  if (!isAdmin(c.env, uid)) throw new HttpError(403, 'admin');
+  return uid;
+};
+
+app.get('/api/admin/overview', async (c) => {
+  needAdmin(c);
+  const [r] = await c.get('sql')`
+    select
+      (select count(*)::int from users) as users,
+      (select count(*)::int from users where seen_at > now() - interval '1 day') as users_today,
+      (select coalesce(sum(balance), 0)::bigint from wallets) as in_wallets,
+      (select coalesce(sum(s.amount), 0)::bigint from shares s join packets p on p.id = s.packet_id
+         where s.taker_id is null and p.refunded_at is null) as in_packets,
+      (select count(*)::int from packets) as packets,
+      (select count(*)::int from packets where refunded_at is null and expires_at > now()) as packets_live,
+      (select count(*)::int from shares where taken_at > now() - interval '1 day') as grabs_today,
+      (select coalesce(sum(delta), 0)::bigint from ledger where kind in ('mint', 'adjust')) as issued`;
+  return c.json({
+    users: r.users, usersToday: r.users_today, packets: r.packets, packetsLive: r.packets_live, grabsToday: r.grabs_today,
+    inWallets: formatAmount(r.in_wallets), inPackets: formatAmount(r.in_packets), issued: formatAmount(r.issued),
+  });
+});
+
+app.get('/api/admin/users', async (c) => {
+  needAdmin(c);
+  const q = (c.req.query('q') ?? '').trim().slice(0, 50);
+  const like = '%' + q.replace(/[\\%_]/g, (m) => '\\' + m) + '%';
+  const rows = await c.get('sql')`
+    select u.id, u.username, u.name, u.avatar, u.trust_level, u.seen_at, w.balance
+    from users u join wallets w on w.user_id = u.id
+    where ${q} = '' or u.username ilike ${like} or u.id::text = ${q}
+    order by u.seen_at desc limit 50`;
+  return c.json({ items: rows.map((u) => ({ id: Number(u.id), username: u.username, name: u.name, avatar: u.avatar, trust: u.trust_level, seenAt: u.seen_at, balance: formatAmount(u.balance) })) });
+});
+
+app.post('/api/admin/adjust', async (c) => {
+  needAdmin(c);
+  const b = (await c.req.json().catch(() => ({}))) as { userId?: unknown; amount?: unknown; reason?: unknown };
+  const raw = typeof b.amount === 'string' ? b.amount.trim() : '';
+  const abs = parseAmount(raw.replace(/^[-+]/, ''));
+  const reason = typeof b.reason === 'string' ? b.reason.trim().slice(0, 100) : '';
+  const userId = Number(b.userId);
+  if (!abs || !reason || !Number.isSafeInteger(userId)) throw new HttpError(400, 'bad_input');
+  const bal = await adjust(c.get('sql'), userId, raw.startsWith('-') ? -abs : abs, reason);
+  if (bal === null) throw new HttpError(409, 'balance');
+  return c.json({ balance: formatAmount(bal) });
+});
+
+app.get('/api/admin/ledger', async (c) => {
+  needAdmin(c);
+  const rows = await c.get('sql')`
+    select l.id, l.delta, l.balance_after, l.kind, l.ref, l.created_at, u.username
+    from ledger l join users u on u.id = l.user_id order by l.id desc limit 100`;
+  return c.json({ items: rows.map((r) => ({ id: Number(r.id), user: r.username, delta: formatAmount(r.delta), after: formatAmount(r.balance_after), kind: r.kind, ref: r.ref, at: r.created_at })) });
+});
+
 // ---------- packets ----------
 app.post('/api/packets', async (c) => {
   const uid = needUser(c);
@@ -174,9 +238,11 @@ app.post('/api/packets', async (c) => {
   const title = typeof b.title === 'string' ? b.title.trim() : '';
   const pw = typeof b.password === 'string' && b.password.trim() ? b.password : null;
   const openAt = typeof b.openAt === 'string' ? new Date(b.openAt) : null;
+  const topicId = b.topicId == null ? null : Number(b.topicId);
   if (!kind || !total || !Number.isInteger(count) || count < 1 || count > 1000 || total < count
       || !title || [...title].length > 40 || (pw && [...pw].length > 64)
-      || (openAt && (isNaN(+openAt) || +openAt > Date.now() + 7 * 86400_000))) {
+      || (openAt && (isNaN(+openAt) || +openAt > Date.now() + 7 * 86400_000))
+      || (topicId !== null && (!Number.isSafeInteger(topicId) || topicId <= 0))) {
     throw new HttpError(400, 'bad_input');
   }
   const made = await createPacket(c.get('sql'), {
@@ -185,6 +251,7 @@ app.post('/api/packets', async (c) => {
     public: b.public === true,
     openAt: openAt && +openAt > Date.now() ? openAt : null,
     ttlHours: 24,
+    topicId,
   });
   if (!made) throw new HttpError(409, 'balance');
   return c.json({ code: made.code });
@@ -231,6 +298,33 @@ app.get('/api/packets/:code/live', (c) => {
   if (c.req.header('Upgrade') !== 'websocket') return c.text('expected websocket', 426);
   const room = c.env.ROOM.get(c.env.ROOM.idFromName(c.req.param('code')));
   return room.fetch(c.req.raw);
+});
+
+// Lists for the home search box: the 红包 of a forum topic, or the live 红包 behind a 口令.
+const listCols = (sql: postgres.Sql) => sql`
+  p.code, p.kind, p.title, p.total, p.count, p.open_at, u.username as sender,
+  (select count(*)::int from shares where packet_id = p.id and taker_id is null) as left`;
+const listItem = (r: any) => ({ code: r.code, kind: r.kind, title: r.title, total: formatAmount(r.total), count: r.count, left: r.left, openAt: r.open_at, sender: r.sender });
+
+app.get('/api/topic/:id', async (c) => {
+  const id = Number(c.req.param('id'));
+  if (!Number.isSafeInteger(id) || id <= 0) throw new HttpError(400, 'bad_input');
+  const sql = c.get('sql');
+  const rows = await sql`
+    select ${listCols(sql)} from packets p join users u on u.id = p.sender_id
+    where p.topic_id = ${id} order by p.created_at desc limit 50`;
+  return c.json({ items: rows.map(listItem) });
+});
+
+app.post('/api/lookup', async (c) => {
+  const b = (await c.req.json().catch(() => ({}))) as { password?: unknown };
+  if (typeof b.password !== 'string' || !b.password.trim() || [...b.password].length > 64) throw new HttpError(400, 'bad_input');
+  const sql = c.get('sql');
+  const rows = await sql`
+    select ${listCols(sql)} from packets p join users u on u.id = p.sender_id
+    where p.password = ${await hashPassword(b.password)} and p.refunded_at is null and p.expires_at > now()
+    order by p.created_at desc limit 10`;
+  return c.json({ items: rows.map(listItem) });
 });
 
 app.get('/api/square', async (c) => {

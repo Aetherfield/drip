@@ -13,8 +13,8 @@
   <p class="footnote">发红包时打开「出现在广场」的才会在这里。</p>
   {#if items && items.length}
     <div class="list">
-      {#each items as it (it.code)}
-        <a class="card" href="/r/{it.code}">
+      {#each items as it, i (it.code)}
+        <a class="card rise" style="--i:{i}" href="/r/{it.code}">
           <span class="footnote">{it.sender} · {it.kind === 'lucky' ? '拼手气' : '均分'}</span>
           <span class="title2">{it.title}</span>
           <span class="meta"><Amount value={it.total} /> <span class="footnote">{it.left > 0 ? `还剩 ${it.left} / ${it.count} 份` : '抢完了'}</span></span>

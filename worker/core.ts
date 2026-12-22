@@ -35,6 +35,7 @@ export type NewPacket = {
   public: boolean;
   openAt: Date | null;
   ttlHours: number;
+  topicId?: number | null;
 };
 
 /** Debit the sender and create the packet with its shares. null = not enough 💧. */
@@ -48,10 +49,11 @@ export async function createPacket(sql: Sql, p: NewPacket): Promise<{ id: string
       where user_id = ${p.senderId} and balance >= ${p.total}
       returning balance
     ), pk as (
-      insert into packets (code, sender_id, kind, title, total, count, password, public, open_at, expires_at)
+      insert into packets (code, sender_id, kind, title, total, count, password, public, open_at, expires_at, topic_id)
       select ${code}, ${p.senderId}, ${p.kind}, ${p.title}, ${p.total}, ${p.count}, ${p.password}, ${p.public},
              coalesce(${p.openAt}::timestamptz, now()),
-             coalesce(${p.openAt}::timestamptz, now()) + make_interval(hours => ${p.ttlHours})
+             coalesce(${p.openAt}::timestamptz, now()) + make_interval(hours => ${p.ttlHours}),
+             ${p.topicId ?? null}::bigint
       from debit
       returning id
     ), sh as (
@@ -161,4 +163,19 @@ export async function mint(sql: Sql, userId: number, amount: number) {
     )
     insert into ledger (user_id, delta, balance_after, kind, ref)
     select ${userId}, ${amount}, balance, 'mint', 'test' from w`;
+}
+
+/** Admin: add (or, with a negative amount, take back) 💧. null if it would go below zero. */
+export async function adjust(sql: Sql, userId: number, amount: number, reason: string): Promise<number | null> {
+  const rows = await sql`
+    with w as (
+      update wallets set balance = balance + ${amount}
+      where user_id = ${userId} and balance + ${amount} >= 0
+      returning balance
+    ), l as (
+      insert into ledger (user_id, delta, balance_after, kind, ref)
+      select ${userId}, ${amount}, balance, 'adjust', ${reason} from w
+    )
+    select balance from w`;
+  return rows.length ? Number(rows[0].balance) : null;
 }

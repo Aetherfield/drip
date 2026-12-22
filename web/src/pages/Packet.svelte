@@ -4,12 +4,12 @@
   import Icon from '../lib/Icon.svelte';
   import Amount from '../lib/Amount.svelte';
   import { api, ApiError, avatar, loginUrl, type Packet } from '../lib/api';
-  import { session, refreshMe } from '../lib/state.svelte';
+  import { session } from '../lib/state.svelte';
 
   let { code }: { code: string } = $props();
   let p = $state<Packet | null>(null);
   let err = $state('');
-  let pw = $state('');
+  let pw = $state((() => { try { return sessionStorage.getItem(`drip.pw.${code}`) ?? ''; } catch { return ''; } })());
   let busy = $state(false);
   let got = $state<string | null>(null);
   let note = $state('');
@@ -88,7 +88,7 @@
   {:else if !p}
     <div class="skeleton" aria-busy="true"></div>
   {:else}
-    <section class="hero">
+    <section class="hero rise">
       <div class="from">
         {#if avatar(p.sender.avatar, 48)}<img src={avatar(p.sender.avatar, 48)} alt="" width="24" height="24" />{/if}
         <span>{p.sender.username} 的红包 · {p.kind === 'lucky' ? '拼手气' : '均分'}</span>
@@ -129,8 +129,8 @@
     {#if p.takers.length}
       <h2 class="section-head">谁抢到了</h2>
       <div class="group">
-        {#each p.takers as t}
-          <div class="row">
+        {#each p.takers as t, i (t.username)}
+          <div class="row rise" style="--i:{i}">
             {#if avatar(t.avatar, 64)}<img class="av" src={avatar(t.avatar, 64)} alt="" width="32" height="32" />{:else}<span class="av"></span>{/if}
             <span class="who"><span>{t.username}</span><span class="footnote num">{time(t.at)}</span></span>
             <Amount value={t.amount} />

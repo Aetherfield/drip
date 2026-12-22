@@ -14,9 +14,34 @@
   --green: #34c759;
   --glass: rgba(255, 255, 255, 0.62);
   --glass-edge: rgba(255, 255, 255, 0.7);
+  --pop: #ffffff;
+  --ink: #000000;
+  --on-ink: #ffffff;
   --r-card: 22px;
   --pad: 16px;
 }
+/* Dark: iOS system colors. Follows the system unless the user picked one in the menu. */
+:root[data-theme='dark'] {
+  color-scheme: dark;
+  --bg: #000000; --card: #1c1c1e; --label: #ffffff;
+  --label2: rgba(235, 235, 245, 0.6); --label3: rgba(235, 235, 245, 0.3);
+  --sep: rgba(84, 84, 88, 0.65); --fill: rgba(120, 120, 128, 0.36);
+  --red: #ff453a; --blue: #0a84ff; --green: #30d158;
+  --glass: rgba(36, 36, 38, 0.62); --glass-edge: rgba(255, 255, 255, 0.12);
+  --pop: #2c2c2e; --ink: #ffffff; --on-ink: #000000;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) {
+    color-scheme: dark;
+    --bg: #000000; --card: #1c1c1e; --label: #ffffff;
+    --label2: rgba(235, 235, 245, 0.6); --label3: rgba(235, 235, 245, 0.3);
+    --sep: rgba(84, 84, 88, 0.65); --fill: rgba(120, 120, 128, 0.36);
+    --red: #ff453a; --blue: #0a84ff; --green: #30d158;
+    --glass: rgba(36, 36, 38, 0.62); --glass-edge: rgba(255, 255, 255, 0.12);
+    --pop: #2c2c2e; --ink: #ffffff; --on-ink: #000000;
+  }
+}
+
 *, *::before, *::after { box-sizing: border-box; }
 html { -webkit-text-size-adjust: 100%; }
 body {
@@ -63,11 +88,21 @@ input { font: inherit; color: inherit; }
 }
 .btn:active { transform: scale(0.97); }
 .btn[disabled] { opacity: 0.35; cursor: default; transform: none; }
-.btn-dark { background: #000; color: #fff; }
+.btn-dark { background: var(--ink); color: var(--on-ink); }
 .btn-red { background: var(--red); color: #fff; }
 .btn-plain { background: var(--fill); }
 
 .page { max-width: 640px; margin: 0 auto; padding: 88px var(--pad) 48px; }
+
+/* Motion. Springy, short, and off when the system asks for less. */
+@keyframes rise { from { opacity: 0; transform: translateY(12px); } }
+.rise { animation: rise 0.5s cubic-bezier(0.2, 0.8, 0.2, 1) both; animation-delay: calc(var(--i, 0) * 40ms); }
+::view-transition-old(root) { animation: 0.18s ease both fade-out; }
+::view-transition-new(root) { animation: 0.32s cubic-bezier(0.2, 0.8, 0.2, 1) both fade-in; }
+@keyframes fade-out { to { opacity: 0; } }
+@keyframes fade-in { from { opacity: 0; transform: translateY(8px); } }
+::view-transition-group(nav) { animation: none; }
+::view-transition-old(nav), ::view-transition-new(nav) { animation: none; }
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }

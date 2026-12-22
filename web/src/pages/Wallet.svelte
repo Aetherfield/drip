@@ -6,7 +6,7 @@
 
   type Item = { id: number; delta: string; after: string; kind: string; at: string; title: string | null; code: string | null };
   let items = $state<Item[] | null>(null);
-  const KIND: Record<string, string> = { send: '发红包', grab: '抢到', refund: '退回', mint: '测试发放', transfer_in: '收到转账', transfer_out: '转账', deposit: '转入', withdraw: '转出' };
+  const KIND: Record<string, string> = { send: '发红包', grab: '抢到', refund: '退回', mint: '测试发放', adjust: '站长调整', transfer_in: '收到转账', transfer_out: '转账', deposit: '转入', withdraw: '转出' };
 
   async function load() {
     if (!session.me?.user) return;
@@ -28,7 +28,7 @@
     {/if}
   {:else}
     <p class="footnote">雨额 · 1<span class="drop"></span> = 1 LDC</p>
-    <div class="bal"><Amount value={session.me.balance ?? '0.00'} size={48} /></div>
+    <div class="bal"><Amount value={session.me.balance ?? '0.00'} size={48} tween /></div>
     <div class="acts">
       <a class="btn btn-dark" href="/send">发红包</a>
       {#if session.me.canMint}<button class="btn btn-plain" onclick={mint}>领 100 测试雨额</button>{/if}
@@ -38,12 +38,12 @@
     <h2 class="section-head">记录</h2>
     {#if items && items.length}
       <div class="group">
-        {#each items as it (it.id)}
+        {#each items as it, i (it.id)}
           {#snippet body()}
             <span class="grow"><span>{KIND[it.kind] ?? it.kind}{it.title ? ` · ${it.title}` : ''}</span><span class="footnote">{when(it.at)}</span></span>
             <span class={{ plus: !it.delta.startsWith('-') }}><Amount value={it.delta.startsWith('-') ? it.delta : `+${it.delta}`} /></span>
           {/snippet}
-          {#if it.code}<a class="row" href="/r/{it.code}">{@render body()}</a>{:else}<div class="row">{@render body()}</div>{/if}
+          {#if it.code}<a class="row rise" style="--i:{Math.min(i, 12)}" href="/r/{it.code}">{@render body()}</a>{:else}<div class="row rise" style="--i:{Math.min(i, 12)}">{@render body()}</div>{/if}
         {/each}
       </div>
     {:else if items}

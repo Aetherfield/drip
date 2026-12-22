@@ -6,6 +6,7 @@
   "compatibility_flags": ["nodejs_compat"],
   // Run the Worker next to the database instead of next to the visitor.
   "placement": { "mode": "smart" },
+  "observability": { "enabled": true },
   // Needs abnt.it to be a zone in the same Cloudflare account.
   "routes": [{ "pattern": "drip.abnt.it", "custom_domain": true }],
   "assets": {

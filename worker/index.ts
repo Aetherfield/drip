@@ -60,7 +60,7 @@ class HttpError extends Error {
 }
 app.onError((e, c) => {
   if (e instanceof HttpError) return c.json({ error: e.code }, e.status);
-  console.error(e);
+  console.error(c.req.method, new URL(c.req.url).pathname, e instanceof Error ? `${e.name}: ${e.message}\n${e.stack}` : e);
   return c.json({ error: 'server' }, 500);
 });
 
@@ -94,10 +94,16 @@ app.get('/api/auth/callback', async (c) => {
     },
     body: new URLSearchParams({ grant_type: 'authorization_code', code, redirect_uri: `${c.env.APP_ORIGIN}/api/auth/callback` }),
   });
-  if (!tok.ok) return c.redirect('/?login=failed');
+  if (!tok.ok) {
+    console.error('connect token', tok.status, (await tok.text()).slice(0, 300));
+    return c.redirect('/?login=failed');
+  }
   const { access_token } = (await tok.json()) as { access_token?: string };
   const prof = await fetch(CONNECT.user, { headers: { Authorization: `Bearer ${access_token}`, Accept: 'application/json' } });
-  if (!prof.ok) return c.redirect('/?login=failed');
+  if (!prof.ok) {
+    console.error('connect user', prof.status, (await prof.text()).slice(0, 300));
+    return c.redirect('/?login=failed');
+  }
   const p = (await prof.json()) as any;
   const id = Number(p.id);
   if (!Number.isSafeInteger(id) || id <= 0 || p.active !== true || typeof p.username !== 'string') {

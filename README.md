@@ -48,3 +48,9 @@ DATABASE_URL=postgres://localhost/drip_test npm test
 - 转入 / 转出 Credit、直接转账
 - 内嵌图（SVG）
 - lafish 三方积分接口
+
+## 致谢
+
+- 图标：[Font Awesome Free](https://fontawesome.com)，CC BY 4.0
+- 数字字体：[JetBrains Mono](https://www.jetbrains.com/lp/mono/)，SIL OFL 1.1
+- 首页背景图：[Pexels](https://www.pexels.com)

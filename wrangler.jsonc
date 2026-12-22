@@ -15,13 +15,12 @@
     "run_worker_first": ["/api/*", "/r/*"]
   },
   "hyperdrive": [
-    // Fill in after `wrangler hyperdrive create drip-db --connection-string=...`
-    { "binding": "HYPERDRIVE", "id": "REPLACE_ME", "localConnectionString": "postgres://postgres:pg@127.0.0.1:5432/drip_dev" }
+    { "binding": "HYPERDRIVE", "id": "80696b310a56481ca30e4fa2f8134440", "localConnectionString": "postgres://postgres:pg@127.0.0.1:5432/drip_dev" }
   ],
   "durable_objects": { "bindings": [{ "name": "ROOM", "class_name": "PacketRoom" }] },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["PacketRoom"] }],
   // Refund expired 红包 every 10 minutes.
   "triggers": { "crons": ["*/10 * * * *"] },
-  "vars": { "APP_ORIGIN": "https://drip.abnt.it", "ALLOW_MINT": "1" }
-  // Secrets (wrangler secret put): LD_CLIENT_ID, LD_CLIENT_SECRET, SESSION_SECRET
+  "vars": { "APP_ORIGIN": "https://drip.abnt.it", "ALLOW_MINT": "1", "LD_CLIENT_ID": "hRJdllFTxaH8cZxTlV417exnh9vw12h9" }
+  // Secrets (wrangler secret put): LD_CLIENT_SECRET, SESSION_SECRET
 }

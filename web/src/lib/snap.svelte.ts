@@ -17,7 +17,7 @@ const REACH = 7;
 const MAX_W = 700, MAX_H = 84;
 const IDLE_MS = 2600;
 const CONTROL = 'button, a[href], input[type="checkbox"], [role="menuitem"], [role="radio"], summary, label:has(input[type="checkbox"])';
-const TEXT = 'input:not([type="checkbox"]):not([type="range"]):not([type="radio"]), textarea, .copy';
+const TEXT = 'input:not([type="checkbox"]):not([type="range"]):not([type="radio"]), textarea, .copy, label:has(input:not([type="checkbox"]))';
 
 type Box = { x: number; y: number; w: number; h: number; r: number };
 
@@ -117,8 +117,11 @@ export function startPointer(dot: HTMLElement): () => void {
   };
   const press = (e: PointerEvent) => { if (e.pointerType !== 'mouse') return hide(); down = true; moved = performance.now(); wake(); };
   const release = () => { down = false; moved = performance.now(); change(look); };
+  // Typing: the pointer steps aside until the mouse moves again.
+  const typed = (e: KeyboardEvent) => { if (shown && (e.key.length === 1 || e.key === 'Backspace' || e.key === 'Process') && (e.target as Element | null)?.matches?.('input, textarea')) hide(true); };
   const scroll = () => { if (shown) change(look); };
-  function hide() { shown = false; down = false; letGo(); text = null; root.classList.remove('ipad-pointer'); wake(); }
+  /** `quiet`: keep the system arrow away too. */
+  function hide(quiet: unknown = false) { shown = false; down = false; letGo(); text = null; if (quiet !== true) root.classList.remove('ipad-pointer'); wake(); }
   const out = (e: PointerEvent) => { if (!e.relatedTarget) hide(); };
 
   // Pulled in from just outside: the click lands beside the control, but it was meant for it.
@@ -129,12 +132,12 @@ export function startPointer(dot: HTMLElement): () => void {
   };
 
   const o = { passive: true, capture: true };
-  addEventListener('click', click, true);
+  addEventListener('click', click, true); addEventListener('keydown', typed, true);
   addEventListener('pointermove', move, o); addEventListener('pointerdown', press, o);
   addEventListener('pointerup', release, o); addEventListener('pointercancel', release, o);
   addEventListener('scroll', scroll, o); addEventListener('blur', hide); document.addEventListener('pointerout', out);
   return () => {
-    removeEventListener('click', click, true); cancelAnimationFrame(raf); letGo(); root.classList.remove('ipad-pointer');
+    removeEventListener('click', click, true); removeEventListener('keydown', typed, true); cancelAnimationFrame(raf); letGo(); root.classList.remove('ipad-pointer');
     removeEventListener('pointermove', move, o); removeEventListener('pointerdown', press, o);
     removeEventListener('pointerup', release, o); removeEventListener('pointercancel', release, o);
     removeEventListener('scroll', scroll, o); removeEventListener('blur', hide); document.removeEventListener('pointerout', out);

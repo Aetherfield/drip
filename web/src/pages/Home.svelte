@@ -118,9 +118,8 @@
       </span>
       <span class="input">
         <input bind:value={q} onfocus={() => (focused = true)} onblur={() => (focused = false)} autocomplete="off" autocapitalize="off" spellcheck="false" aria-label={t('红包链接、帖子链接、口令或命令')} />
-        {#if !q}
-          <span class="ph" aria-hidden="true">{t('输入')}<RollText text={MODES[mode].what} /><RollText text={MODES[mode].does} /><span class="tail">{t('，或输入 / 使用命令')}</span></span>
-        {/if}
+        <!-- Always there and only hidden, so it goes at the first letter instead of rolling away under it. -->
+        <span class={['ph', { gone: q }]} aria-hidden="true">{t('输入')}<RollText text={MODES[mode].what} /><RollText text={MODES[mode].does} /><span class="tail">{t('，或输入 / 使用命令')}</span></span>
       </span>
       {#if q}<button type="button" class="clear" aria-label={t('清空')} onclick={() => { q = ''; found = null; note = ''; }}><Icon icon="xmark" size={14} /></button>{/if}
     </label>
@@ -183,6 +182,7 @@
   .input input { height: 100%; border: 0; background: transparent; outline: none; font-size: 17px; line-height: 24px; min-width: 0; width: 100%; padding: 0; margin: 0; caret-color: var(--blue); appearance: none; }
   /* Focused and still empty: the hint steps back so it does not fight with the caret. */
   .input input:focus + .ph { opacity: 0.45; }
+  .ph.gone { visibility: hidden; }
   .ph { pointer-events: none; color: var(--label2); font-size: 17px; line-height: 24px; white-space: nowrap; transition: opacity 0.2s ease; }
   .clear { width: 44px; height: 44px; border-radius: 22px; display: inline-flex; align-items: center; justify-content: center; color: var(--label2); flex: none; }
   .results { position: absolute; left: 0; right: 0; top: 68px; padding: 6px; border-radius: 24px; background: var(--pop); box-shadow: 0 20px 50px rgba(0, 0, 0, 0.2), 0 0 0 0.5px var(--sep); }

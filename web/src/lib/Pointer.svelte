@@ -12,7 +12,8 @@
   }
   /* Over a control it tints what is behind and leaves the words and the picture clear. */
   .dot:global([data-on='control']) { background: rgba(120, 120, 128, 0.22); mix-blend-mode: var(--over); }
-  .dot:global([data-on='text']) { background: var(--blue); }
+  /* Grey, because the blue bar is the caret. */
+  .dot:global([data-on='text']) { background: rgba(120, 120, 128, 0.85); }
   .dot:global(.down) { background: rgba(120, 120, 128, 0.62); }
   .dot:global(.down[data-on='control']) { background: rgba(120, 120, 128, 0.36); }
   :global(html.ipad-pointer), :global(html.ipad-pointer *) { cursor: none !important; }

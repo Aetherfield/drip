@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t, locale } from '../lib/i18n.svelte';
   import { onMount } from 'svelte';
   import Icon from '../lib/Icon.svelte';
   import Seg from '../lib/Seg.svelte';
@@ -24,8 +25,8 @@
   let msg = $state('');
   let denied = $state(false);
 
-  const KIND: Record<string, string> = { send: '发红包', grab: '抢到', refund: '退回', mint: '测试发放', adjust: '站长调整', transfer_in: '收到转账', transfer_out: '转账', deposit: '转入', withdraw: '转出', dispute: '争议' };
-  const when = (s: string) => new Date(s).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+  const KIND: Record<string, string> = { send: t('发红包'), grab: t('抢到'), refund: t('退回'), mint: t('测试发放'), adjust: t('站长调整'), transfer_in: t('收到转账'), transfer_out: t('转账'), deposit: t('转入'), withdraw: t('转出'), dispute: t('争议') };
+  const when = (s: string) => new Date(s).toLocaleString(locale(), { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 
   async function guard<T>(f: () => Promise<T>) {
     try { return await f(); } catch (e) { if (e instanceof ApiError && (e.code === 'admin' || e.code === 'login')) denied = true; throw e; }
@@ -43,70 +44,70 @@
     msg = '';
     try {
       const r = await api<{ balance: string }>('/admin/adjust', { body: { userId: picked.id, amount: (sign < 0 ? '-' : '') + amount.trim(), reason } });
-      msg = `好了，${picked.username} 现在有 ${r.balance}`;
+      msg = t('好了，{0} 现在有 {1}', picked.username, r.balance);
       picked.balance = r.balance;
       amount = ''; reason = '';
       loadOverview(); if (picked.id === session.me?.user?.id) refreshMe();
     } catch (e) {
-      msg = e instanceof ApiError ? ({ balance: '扣完会变成负数，不行', bad_input: '金额或理由不对' } as Record<string, string>)[e.code] ?? e.code : '失败了';
+      msg = e instanceof ApiError ? ({ balance: t('扣完会变成负数，不行'), bad_input: t('金额或理由不对') } as Record<string, string>)[e.code] ?? e.code : t('失败了');
     }
   }
   const valid = $derived(/^\d{1,9}(\.\d{1,2})?$/.test(amount.trim()) && Number(amount) > 0 && reason.trim().length > 0);
 </script>
 
 <main class="page wide">
-  <h1 class="large-title">管理后台</h1>
+  <h1 class="large-title">{t('管理后台')}</h1>
   {#if denied}
-    <p class="subhead">这里只有站长能进。</p>
+    <p class="subhead">{t('这里只有站长能进。')}</p>
   {:else}
-    <div class="tabs"><Seg label="栏目" bind:value={tab} options={[['overview', '总览'], ['users', '用户'], ['ledger', '流水'], ['disputes', live ? `争议 ${live}` : '争议'], ['merchant', '商户']]} /></div>
+    <div class="tabs"><Seg label={t('栏目')} bind:value={tab} options={[['overview', t('总览')], ['users', t('用户')], ['ledger', t('流水')], ['disputes', live ? t('争议 {0}', live) : t('争议##tab')], ['merchant', t('商户')]]} /></div>
     {#if tab === 'merchant'}<Merchant />{/if}
     {#if tab === 'disputes'}<Disputes />{/if}
 
     {#if tab === 'overview' && ov}
       <section class="keep rise">
-        <span class="subhead">你的 Credit 号里至少留</span>
+        <span class="subhead">{t('你的 Credit 号里至少留')}</span>
         <span class="huge"><span class="num">{ov.keep.total}</span> <span class="title2">LDC</span></span>
-        <span class="subhead">可用加未来的 LDC 合计。其中<b>可用</b>要有 <span class="num">{ov.keep.available}</span>，够今天转出。</span>
+        <span class="subhead">{t('可用加未来的 LDC 合计。其中')}<b>{t('可用')}</b>{t('要有')} <span class="num">{ov.keep.available}</span>{t('，够今天转出。')}</span>
         <dl>
-          <div><dt>大家钱包里</dt><dd class="num">{ov.keep.wallets}</dd></div>
-          <div><dt>红包里没抢的</dt><dd class="num">{ov.keep.packets}</dd></div>
-          <div><dt>正在转出</dt><dd class="num">{ov.keep.sending}</dd></div>
-          <div><dt>争议里，会被退走</dt><dd class="num">{ov.keep.disputed}</dd></div>
+          <div><dt>{t('大家钱包里')}</dt><dd class="num">{ov.keep.wallets}</dd></div>
+          <div><dt>{t('红包里没抢的')}</dt><dd class="num">{ov.keep.packets}</dd></div>
+          <div><dt>{t('正在转出')}</dt><dd class="num">{ov.keep.sending}</dd></div>
+          <div><dt>{t('争议里，会被退走')}</dt><dd class="num">{ov.keep.disputed}</dd></div>
         </dl>
-        {#if ov.keep.owed !== '0.00'}<span class="footnote">另外有人因为争议还欠着 {ov.keep.owed}，这部分已经是你垫的。</span>{/if}
+        {#if ov.keep.owed !== '0.00'}<span class="footnote">{t('另外有人因为争议还欠着 {0}，这部分已经是你垫的。', ov.keep.owed)}</span>{/if}
       </section>
       <div class="tiles">
-        <div class="tile rise" style="--i:0"><span class="footnote">用户</span><span class="big num">{ov.users}</span><span class="footnote">今天来过 {ov.usersToday}</span></div>
-        <div class="tile rise" style="--i:1"><span class="footnote">红包</span><span class="big num">{ov.packets}</span><span class="footnote">进行中 {ov.packetsLive}</span></div>
-        <div class="tile rise" style="--i:2"><span class="footnote">今天被抢</span><span class="big num">{ov.grabsToday}</span><span class="footnote">份</span></div>
-        <div class="tile rise" style="--i:3"><span class="footnote">钱包里</span><span class="big"><Amount value={ov.inWallets} tween /></span><span class="footnote">所有人余额合计</span></div>
-        <div class="tile rise" style="--i:4"><span class="footnote">红包里</span><span class="big"><Amount value={ov.inPackets} tween /></span><span class="footnote">还没被抢的</span></div>
-        <div class="tile rise" style="--i:5"><span class="footnote">应有总量</span><span class="big"><Amount value={ov.issued} tween /></span><span class="footnote">发放 + 调整 + 转入 − 转出</span></div>
+        <div class="tile rise" style="--i:0"><span class="footnote">{t('用户')}</span><span class="big num">{ov.users}</span><span class="footnote">{t('今天来过 {0}', ov.usersToday)}</span></div>
+        <div class="tile rise" style="--i:1"><span class="footnote">{t('红包')}</span><span class="big num">{ov.packets}</span><span class="footnote">{t('进行中 {0}', ov.packetsLive)}</span></div>
+        <div class="tile rise" style="--i:2"><span class="footnote">{t('今天被抢')}</span><span class="big num">{ov.grabsToday}</span><span class="footnote">{t('份')}</span></div>
+        <div class="tile rise" style="--i:3"><span class="footnote">{t('钱包里')}</span><span class="big"><Amount value={ov.inWallets} tween /></span><span class="footnote">{t('所有人余额合计')}</span></div>
+        <div class="tile rise" style="--i:4"><span class="footnote">{t('红包里')}</span><span class="big"><Amount value={ov.inPackets} tween /></span><span class="footnote">{t('还没被抢的')}</span></div>
+        <div class="tile rise" style="--i:5"><span class="footnote">{t('应有总量')}</span><span class="big"><Amount value={ov.issued} tween /></span><span class="footnote">{t('发放 + 调整 + 转入 − 转出')}</span></div>
       </div>
-      <p class="footnote">钱包里 + 红包里，应该正好等于应有总量。对不上就是有 bug。</p>
+      <p class="footnote">{t('钱包里 + 红包里，应该正好等于应有总量。对不上就是有 bug。')}</p>
     {/if}
 
     {#if tab === 'users'}
-      <label class="search group"><Icon icon="search" size={14} /><input bind:value={q} placeholder="用户名或 ID" /></label>
+      <label class="search group"><Icon icon="search" size={14} /><input bind:value={q} placeholder={t('用户名或 ID')} /></label>
       <div class="group">
         {#each users as u, i (u.id)}
           <button class={["row rise", { sel: picked?.id === u.id }]} style="--i:{Math.min(i, 12)}" onclick={() => { picked = u; msg = ''; }}>
             {#if avatar(u.avatar, 64)}<img class="av" src={avatar(u.avatar, 64)} alt="" />{:else}<span class="av"></span>{/if}
-            <span class="grow"><span>{u.username} <span class="footnote">L{u.trust} · #<span class="copy whole">{u.id}</span>{u.owed ? ` · 欠 ${u.owed}` : ''}</span></span><span class="footnote">最近 {when(u.seenAt)}</span></span>
+            <span class="grow"><span>{u.username} <span class="footnote">L{u.trust} · #<span class="copy whole">{u.id}</span>{u.owed ? t(' · 欠 {0}', u.owed) : ''}</span></span><span class="footnote">{t('最近 {0}', when(u.seenAt))}</span></span>
             <Amount value={u.balance} />
           </button>
         {/each}
       </div>
       {#if picked}
-        <h2 class="section-head">给 {picked.username} 调雨额</h2>
+        <h2 class="section-head">{t('给 {0} 调雨额', picked.username)}</h2>
         <div class="group">
-          <label class="row"><span class="k">金额</span><input class="num" inputmode="decimal" bind:value={amount} placeholder="0.00" /><span class="drop"></span></label>
-          <label class="row"><span class="k">理由</span><input bind:value={reason} maxlength="100" placeholder="会写进流水，对方看得到" /></label>
+          <label class="row"><span class="k">{t('金额')}</span><input class="num" inputmode="decimal" bind:value={amount} placeholder="0.00" /><span class="drop"></span></label>
+          <label class="row"><span class="k">{t('理由')}</span><input bind:value={reason} maxlength="100" placeholder={t('会写进流水，对方看得到')} /></label>
         </div>
         <div class="acts">
-          <button class="btn btn-dark" disabled={!valid} onclick={() => apply(1)}>加</button>
-          <button class="btn btn-plain danger" disabled={!valid} onclick={() => apply(-1)}>扣</button>
+          <button class="btn btn-dark" disabled={!valid} onclick={() => apply(1)}>{t('加')}</button>
+          <button class="btn btn-plain danger" disabled={!valid} onclick={() => apply(-1)}>{t('扣')}</button>
         </div>
         {#if msg}<p class="footnote">{msg}</p>{/if}
       {/if}
@@ -116,7 +117,7 @@
       <div class="group">
         {#each ledger as l, i (l.id)}
           <div class="row rise" style="--i:{Math.min(i, 12)}">
-            <span class="grow"><span>{l.user} · {KIND[l.kind] ?? l.kind}{l.ref && l.kind === 'adjust' ? `：${l.ref}` : ''}</span><span class="footnote">{when(l.at)} · 余额 {l.after}</span></span>
+            <span class="grow"><span>{l.user} · {KIND[l.kind] ?? l.kind}{l.ref && l.kind === 'adjust' ? t('：{0}', l.ref) : ''}</span><span class="footnote">{t('{0} · 余额 {1}', when(l.at), l.after)}</span></span>
             <span class={{ plus: !l.delta.startsWith('-') }}><Amount value={l.delta.startsWith('-') ? l.delta : `+${l.delta}`} /></span>
           </div>
         {/each}
@@ -127,7 +128,9 @@
 
 <style>
   .wide { max-width: 860px; }
-  .tabs { max-width: 420px; margin: 16px 0 20px; }
+  /* As wide as its longest label asks, times five; phones scroll it. */
+  .tabs { margin: 16px 0; max-width: 100%; overflow-x: auto; scrollbar-width: none; }
+  .tabs > :global(.seg) { width: max-content; min-width: min(100%, 420px); }
   .keep { display: flex; flex-direction: column; gap: 6px; padding: 20px; margin-bottom: 12px; border-radius: var(--r-card); background: var(--card); }
   .huge { font-size: 44px; line-height: 1.15; }
   dl { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 12px; margin: 10px 0 0; padding-top: 14px; border-top: 0.5px solid var(--sep); }

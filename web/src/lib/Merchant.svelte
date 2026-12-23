@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from './i18n.svelte';
   import { onMount } from 'svelte';
   import { slide } from 'svelte/transition';
   import { api, ApiError } from './api';
@@ -12,14 +13,14 @@
   let bad = $state(false);
   let button = $state<HTMLButtonElement>();
   const ERR: Record<string, string> = {
-    bad_input: '有格子没填对：费率是 0–50 的整数，金额最多两位小数', need_secret: '换 Client ID 要连密钥一起填',
-    pending_out: '还有转出没查清，等它们结束再换 Client ID', mint_on: '测试雨额还开着，不能开转入转出', minted: '账上还有测试雨额，要先清空',
+    bad_input: t('有格子没填对：费率是 0–50 的整数，金额最多两位小数'), need_secret: t('换 Client ID 要连密钥一起填'),
+    pending_out: t('还有转出没查清，等它们结束再换 Client ID'), mint_on: t('测试雨额还开着，不能开转入转出'), minted: t('账上还有测试雨额，要先清空'),
   };
   const BLOCK = {
-    mint_on: '现在谁都能白领测试雨额。先关掉它、清空测试数据，才能打开转入和转出，不然假雨额会被换成你的真 LDC。',
-    minted: '账上还有领过的测试雨额。先清空测试数据，才能打开转入和转出。',
+    mint_on: t('现在谁都能白领测试雨额。先关掉它、清空测试数据，才能打开转入和转出，不然假雨额会被换成你的真 LDC。'),
+    minted: t('账上还有领过的测试雨额。先清空测试数据，才能打开转入和转出。'),
   };
-  const say = (t: string, b = false) => { msg = t; bad = b; if (b) shake(button); };
+  const say = (text: string, b = false) => { msg = text; bad = b; if (b) shake(button); };
 
   onMount(async () => { m = await api<M>('/admin/merchant'); });
   async function save() {
@@ -27,16 +28,16 @@
     busy = true; msg = '';
     try {
       m = await api<M>('/admin/merchant', { body: { ...m, feeIn: Number(m.feeIn), feeOut: Number(m.feeOut), secret } });
-      secret = ''; say('保存好了');
-    } catch (e) { say(e instanceof ApiError ? (ERR[e.code] ?? e.code) : '没存上', true); }
+      secret = ''; say(t('保存好了'));
+    } catch (e) { say(e instanceof ApiError ? (ERR[e.code] ?? e.code) : t('没存上'), true); }
     finally { busy = false; }
   }
   async function test() {
     busy = true; msg = '';
     try {
       const r = await api<{ ok: boolean; why: string | null }>('/admin/merchant/test', { body: {} });
-      r.ok ? say('Credit 认得这组密钥') : say(`不对劲：${r.why ?? '没有答复'}`, true);
-    } catch (e) { say(e instanceof ApiError && e.code === 'need_secret' ? '先存好 Client ID 和密钥' : '没连上', true); }
+      r.ok ? say(t('Credit 认得这组密钥')) : say(t('不对劲：{0}', r.why ?? t('没有答复')), true);
+    } catch (e) { say(e instanceof ApiError && e.code === 'need_secret' ? t('先存好 Client ID 和密钥') : t('没连上'), true); }
     finally { busy = false; }
   }
 </script>
@@ -46,29 +47,29 @@
 {:else}
   <form onsubmit={(e) => { e.preventDefault(); save(); }}>
     {#if m.blocked}<p class="warn" transition:slide={unfold()}>{BLOCK[m.blocked]}</p>{/if}
-    <h2 class="section-head">Credit 集市应用</h2>
+    <h2 class="section-head">{t('Credit 集市应用')}</h2>
     <div class="group">
-      <label class="row"><span class="k">Client ID</span><input bind:value={m.pid} autocomplete="off" spellcheck="false" placeholder="还没填" /></label>
-      <label class="row"><span class="k">密钥</span><input type="text" class="masked" data-1p-ignore data-lpignore="true" data-bwignore spellcheck="false" autocapitalize="off" bind:value={secret} autocomplete="off" placeholder={m.hasSecret ? '已存好，要换才填' : 'Client Secret'} /></label>
+      <label class="row"><span class="k">Client ID</span><input bind:value={m.pid} autocomplete="off" spellcheck="false" placeholder={t('还没填')} /></label>
+      <label class="row"><span class="k">{t('密钥')}</span><input type="text" class="masked" data-1p-ignore data-lpignore="true" data-bwignore spellcheck="false" autocapitalize="off" bind:value={secret} autocomplete="off" placeholder={m.hasSecret ? t('已存好，要换才填') : 'Client Secret'} /></label>
     </div>
-    <p class="footnote under">在 credit.linux.do 的集市单独建一个应用，<b>不要开测试模式</b>：开着时别人付不了款，只有你自己能付，而且不扣钱也算到账。密钥加密后存库，存进去就不再显示。</p>
+    <p class="footnote under">{t('在 credit.linux.do 的集市单独建一个应用，')}<b>{t('不要开测试模式')}</b>{t('：开着时别人付不了款，只有你自己能付，而且不扣钱也算到账。密钥加密后存库，存进去就不再显示。')}</p>
 
-    <h2 class="section-head">费率和上限</h2>
+    <h2 class="section-head">{t('费率和上限')}</h2>
     <div class="group">
-      <label class="row"><span class="k">转入手续费</span><input class="num" type="number" min="0" max="50" step="1" bind:value={m.feeIn} /><span class="unit">%</span></label>
-      <label class="row"><span class="k">转出手续费</span><input class="num" type="number" min="0" max="50" step="1" bind:value={m.feeOut} /><span class="unit">%</span></label>
-      <label class="row"><span class="k">每日转出上限</span><input class="num" inputmode="decimal" bind:value={m.dailyOut} /><span class="unit">LDC</span></label>
-      <label class="row"><span class="k">单笔最少</span><input class="num" inputmode="decimal" bind:value={m.min} /><span class="unit">LDC</span></label>
+      <label class="row"><span class="k">{t('转入手续费')}</span><input class="num" type="number" min="0" max="50" step="1" bind:value={m.feeIn} /><span class="unit">%</span></label>
+      <label class="row"><span class="k">{t('转出手续费')}</span><input class="num" type="number" min="0" max="50" step="1" bind:value={m.feeOut} /><span class="unit">%</span></label>
+      <label class="row"><span class="k">{t('每日转出上限')}</span><input class="num" inputmode="decimal" bind:value={m.dailyOut} /><span class="unit">LDC</span></label>
+      <label class="row"><span class="k">{t('单笔最少')}</span><input class="num" inputmode="decimal" bind:value={m.min} /><span class="unit">LDC</span></label>
     </div>
-    <p class="footnote under">要和你的 Credit 等级一致。转入填低了，差价由你垫；转出那格只影响显示，实际扣多少看 Credit 的分发费率。今天已转出 {m.usedToday}{m.pendingOut ? `，${m.pendingOut} 笔还没查清` : ''}。你自己在 Credit 花掉的也占这个上限，站里看不到。</p>
+    <p class="footnote under">{t('要和你的 Credit 等级一致。转入填低了，差价由你垫；转出那格只影响显示，实际扣多少看 Credit 的分发费率。今天已转出 {0}{1}。你自己在 Credit 花掉的也占这个上限，站里看不到。', m.usedToday, m.pendingOut ? t('，{0} 笔还没查清', m.pendingOut) : '')}</p>
 
     <div class="group">
-      <label class="row"><span class="grow">开放转入</span><input type="checkbox" class="switch" bind:checked={m.depositOn} disabled={!!m.blocked} /></label>
-      <label class="row"><span class="grow">开放转出</span><input type="checkbox" class="switch" bind:checked={m.withdrawOn} disabled={!!m.blocked} /></label>
+      <label class="row"><span class="grow">{t('开放转入')}</span><input type="checkbox" class="switch" bind:checked={m.depositOn} disabled={!!m.blocked} /></label>
+      <label class="row"><span class="grow">{t('开放转出')}</span><input type="checkbox" class="switch" bind:checked={m.withdrawOn} disabled={!!m.blocked} /></label>
     </div>
     <div class="two">
-      <button type="button" class="btn btn-plain" disabled={busy || !m.hasSecret} onclick={test}>测一下密钥</button>
-      <button class="btn btn-dark" bind:this={button} disabled={busy}>保存</button>
+      <button type="button" class="btn btn-plain" disabled={busy || !m.hasSecret} onclick={test}>{t('测一下密钥')}</button>
+      <button class="btn btn-dark" bind:this={button} disabled={busy}>{t('保存')}</button>
     </div>
     {#if msg}<p class={['footnote under', { bad }]} role="status">{msg}</p>{/if}
   </form>

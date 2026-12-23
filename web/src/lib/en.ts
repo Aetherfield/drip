@@ -8,7 +8,7 @@ export const en: Record<string, string> = {
 
   // 转入 / 转出
   '最少 {0}': 'At least {0}', '雨额不够': 'Not enough drops', '现在最多转出 {0}': 'You can withdraw up to {0} now',
-  '全站今天只剩 {0} 可以转出': 'Only {0} left for everyone today', '现在没开放': 'Not open right now', '金额太小': 'Amount too small',
+  '全站今天只剩 {0} 可以转出': 'Only {0} left for everyone today', '现在没开放': 'Not open right now', '你有 5 笔没付的转入，过一小时再开新的': 'You have 5 unpaid deposits. Start a new one in an hour', '金额太小': 'Amount too small',
   '全站今天的转出额度用完了，明天再来': 'Today’s withdrawals are used up. Try tomorrow', '有争议没还清，先不能转出': 'Settle your dispute before withdrawing',
   '有一部分雨额因为争议冻结了': 'Some drops are frozen by a dispute', '转出去了，{0} LDC 会先进 Credit 的待到账': 'Sent. {0} LDC will show as pending in Credit first',
   'Credit 没收：{0}。雨额已退回': 'Credit refused it: {0}. Your drops are back', 'Credit 没有明确答复，几分钟内会自动查清：要么到账，要么退回': 'Credit gave no clear answer. We check again within minutes: it arrives, or you get it back',

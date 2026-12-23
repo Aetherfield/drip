@@ -3,7 +3,7 @@ import { Hono, type Context } from 'hono';
 import { getCookie, setCookie, deleteCookie } from 'hono/cookie';
 import postgres from 'postgres';
 import { addPasswords, adjust, balanceOf, createPacket, grab, kings, MAX_PASSWORDS, type King, mint, refundExpired, upsertUser } from './core.ts';
-import { createDeposit, epayVerify, feeOf, getMerchant, openSecret, payOut, queryOrder, reconcile, reserve, sealSecret, settleDeposit, startWithdraw, watchDeposits, collectOwed, giveBack, withdrawnToday, type Merchant } from './credit.ts';
+import { createDeposit, epayVerify, feeOf, getMerchant, openSecret, payOut, queryOrder, reconcile, reserve, sealSecret, settleDeposit, startWithdraw, watchDeposits, collectOwed, giveBack, withdrawnToday, orderApp, rememberApp, unpaidDeposits, MAX_UNPAID, type Merchant } from './credit.ts';
 import { createLdcPacket, forgetSecrets, grabLdc, payShare, retryPayouts } from './ldc.ts';
 import { appOf, createKey, newPid, newSecret, MAX_APPS, openDispute, withdrawDispute, refuseDispute, refundSilent, DISPUTE_DAYS, payOrder, pointsBalance, pointsQuery, pointsTransfer, readUrl, refundOrder, sendNotifies, submitOrder, wayBack } from './open.ts';
 import { heldFor, namesOf, noticesFor, traceDisputes } from './trace.ts';
@@ -292,6 +292,7 @@ app.post('/api/credit/deposit', async (c) => {
   const m = await getMerchant(c.get('sql'));
   if (!m.depositOn) throw new HttpError(409, 'off');
   if (!gross || gross < m.minAmount || gross - feeOf(gross, m.feeIn) < 1) throw new HttpError(400, 'min');
+  if (await unpaidDeposits(c.get('sql'), uid) >= MAX_UNPAID) throw new HttpError(409, 'unpaid');
   return c.json(await createDeposit(c.get('sql'), m, await secretOf(c.env, m), uid, gross, c.env.APP_ORIGIN));
 });
 
@@ -303,8 +304,8 @@ app.post('/api/credit/check/:id', async (c) => {
   const [o] = await sql`select status, dir from credit_orders where id = ${id} and user_id = ${uid}`;
   if (!o) throw new HttpError(404, 'missing');
   if (o.status === 'pending' && o.dir === 'in') {
-    const m = await getMerchant(sql);
-    const q = m.pid && m.secretEnc ? await queryOrder(m.pid, await secretOf(c.env, m), id) : null;
+    const a = await orderApp(sql, id);
+    const q = a ? await queryOrder(a.pid, await opener(c.env)(a.secretEnc), id) : null;
     if (q?.state === 'paid') await settleDeposit(sql, id, q.money, q.tradeNo);
   }
   const [n] = await sql`select status from credit_orders where id = ${id}`;
@@ -315,8 +316,8 @@ app.post('/api/credit/check/:id', async (c) => {
 app.get('/api/credit/notify', async (c) => {
   const q = c.req.query();
   const sql = c.get('sql');
-  const m = await getMerchant(sql);
-  if (!m.pid || !m.secretEnc || q.pid !== m.pid || !epayVerify(q, await secretOf(c.env, m))) return c.text('bad sign', 400);
+  const a = await orderApp(sql, q.out_trade_no ?? '');
+  if (!a || q.pid !== a.pid || !epayVerify(q, await opener(c.env)(a.secretEnc))) return c.text('bad sign', 400);
   const paid = parseAmount(q.money ?? '');
   if (q.trade_status !== 'TRADE_SUCCESS' || !paid || !q.out_trade_no) return c.text('ignored', 400);
   if (!(await settleDeposit(sql, q.out_trade_no, paid, q.trade_no ?? ''))) {
@@ -337,7 +338,7 @@ app.post('/api/credit/withdraw', async (c) => {
   const secret = await secretOf(c.env, m); // before any 💧 moves
   const [u] = await sql`select username from users where id = ${uid}`;
   // Their own 转入 must still stand before anything leaves.
-  await watchDeposits(sql, m.pid!, secret, { userId: uid, limit: 10 });
+  await watchDeposits(sql, opener(c.env), { userId: uid, limit: 10 });
   const s = await startWithdraw(sql, uid, gross, await heldFor(sql, uid));
   if (!s.ok) throw new HttpError(s.reason === 'min' ? 400 : 409, s.reason);
   const r = await payOut(sql, m.pid!, secret, { id: s.id, userId: uid, username: u.username, gross });
@@ -651,7 +652,7 @@ app.post('/api/admin/merchant', async (c) => {
   const min = typeof b.min === 'string' ? parseAmount(b.min) : null;
   const okRate = (n: number) => Number.isInteger(n) && n >= 0 && n <= 50;
   if (pid.length > 100 || secret.length > 200 || !okRate(feeIn) || !okRate(feeOut) || dailyOut === null || !min) throw new HttpError(400, 'bad_input');
-  // An unfinished 转出 can only be looked up with the app that sent it.
+  // A 转出 on its way counts against the old app's daily limit; let it land first.
   if (pid !== now.pid && now.pendingOut > 0) throw new HttpError(409, 'pending_out');
   if (pid !== now.pid && !secret) throw new HttpError(400, 'need_secret');
   const on = b.depositOn === true || b.withdrawOn === true;
@@ -661,6 +662,7 @@ app.post('/api/admin/merchant', async (c) => {
   await sql`
     update merchant set pid = ${pid || null}, secret_enc = coalesce(${enc}::text, secret_enc), fee_in = ${feeIn}, fee_out = ${feeOut},
       daily_out = ${dailyOut}, min_amount = ${min}, deposit_on = ${b.depositOn === true}, withdraw_on = ${b.withdrawOn === true}, updated_at = now()`;
+  await rememberApp(sql);
   return c.json(await merchantView(sql, c.env));
 });
 
@@ -837,7 +839,8 @@ app.delete('/api/merchant', async (c) => {
   const [r] = await sql`
     select exists (select 1 from packets p where p.sender_id = ${uid} and p.currency = 'ldc' and (
       (p.refunded_at is null and p.expires_at > now() and exists (select 1 from shares s where s.packet_id = p.id and s.taker_id is null))
-      or exists (select 1 from payouts o where o.packet_id = p.id and o.status in ('pending', 'failed')))) as busy`;
+      or exists (select 1 from payouts o where o.packet_id = p.id and o.status in ('pending', 'failed')
+        and o.created_at > now() - interval '14 days'))) as busy`; // older ones are given up, see forgetSecrets
   if (r.busy) throw new HttpError(409, 'busy');
   await sql`delete from user_merchants where user_id = ${uid}`;
   await sql`update packets set secret_enc = null where sender_id = ${uid} and currency = 'ldc'`;
@@ -939,22 +942,21 @@ export default {
   async scheduled(_e: ScheduledController, env: Env, ctx: ExecutionContext) {
     const sql = db(env);
     ctx.waitUntil((async () => {
+      const open = opener(env);
+      // One job failing must not stop the ones after it.
+      const step = async (name: string, f: () => Promise<unknown>) => { try { await f(); } catch (e) { console.error('cron', name, e); } };
       try {
-        const m = await getMerchant(sql);
-        if (m.pid && m.secretEnc) {
-          const secret = await openSecret(env.SESSION_SECRET, m.secretEnc);
-          await reconcile(sql, m.pid, secret);
-          await watchDeposits(sql, m.pid, secret, { limit: 20 });
-        }
-        await refundExpired(sql);
-        await collectOwed(sql);
-        await retryPayouts(sql, (s) => openSecret(env.SESSION_SECRET, s), { limit: 6, waitSeconds: 1500 });
-        await forgetSecrets(sql);
-        await refundSilent(sql, 10);
-        await sendNotifies(sql, opener(env), { limit: 8 });
+        await step('refundExpired', () => refundExpired(sql));
+        await step('reconcile', () => reconcile(sql, open));
+        await step('watchDeposits', () => watchDeposits(sql, open, { limit: 20 }));
+        await step('collectOwed', () => collectOwed(sql));
+        await step('retryPayouts', () => retryPayouts(sql, open, { limit: 6, waitSeconds: 1500 }));
+        await step('forgetSecrets', () => forgetSecrets(sql));
+        await step('refundSilent', () => refundSilent(sql, 10));
+        await step('sendNotifies', () => sendNotifies(sql, open, { limit: 8 }));
         if (env.MAIL_FROM && env.MAIL_TOKEN) {
-          await writeLetters(sql, env.APP_ORIGIN);
-          await sendLetters(sql, opener(env), () => connect({ hostname: 'mail.linux.do', port: 465 }, { secureTransport: 'on', allowHalfOpen: false }), env.MAIL_FROM, env.MAIL_TOKEN);
+          await step('writeLetters', () => writeLetters(sql, env.APP_ORIGIN));
+          await step('sendLetters', () => sendLetters(sql, open, () => connect({ hostname: 'mail.linux.do', port: 465 }, { secureTransport: 'on', allowHalfOpen: false }), env.MAIL_FROM!, env.MAIL_TOKEN!));
         }
       } finally { await sql.end(); }
     })());

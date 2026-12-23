@@ -86,6 +86,7 @@ export async function grab(sql: Sql, code: string, userId: number, passwordHash:
         select id, open_at from packets
         where code = ${code} and currency = 'drip' and refunded_at is null and open_at <= now() and expires_at > now()
           and (passwords is null or ${passwordHash}::text = any(passwords))
+        for key share -- a grab and the refund of what is left never overlap (refundExpired)
       ), s as (
         select sh.packet_id, sh.idx from shares sh, p
         where sh.packet_id = p.id and sh.taker_id is null
@@ -129,16 +130,24 @@ export async function grab(sql: Sql, code: string, userId: number, passwordHash:
   return { ok: false, reason: 'gone' };
 }
 
-/** Give back every untaken share of expired packets to their senders. Returns packets refunded. */
+/**
+ * Give back every untaken share of expired packets to their senders. Returns packets refunded.
+ * Two statements on purpose. A grab that began before the packet expired may still be finishing; locking the packet
+ * waits it out (or leaves the packet for the next run), and only then does a fresh look count what is left. In one
+ * statement the count would come from before the lock, and that last share would be paid twice.
+ */
 export async function refundExpired(sql: Sql): Promise<number> {
-  const rows = await sql`
-    with due as (
-      select id, sender_id from packets
-      where refunded_at is null and expires_at <= now()
-      order by expires_at limit 200
-      for update skip locked
-    ), marked as (
-      update packets p set refunded_at = now() from due where p.id = due.id returning p.id, p.sender_id, p.currency
+  return sql.begin(async (tx) => {
+  const t = tx as unknown as Sql;
+  const due = await t`
+    select id from packets
+    where refunded_at is null and expires_at <= now()
+    order by expires_at limit 200
+    for update skip locked`;
+  if (!due.length) return 0;
+  const rows = await t`
+    with marked as (
+      update packets p set refunded_at = now() where p.id = any(${pgArray(due.map((r) => r.id))}::uuid[]) returning p.id, p.sender_id, p.currency
     ), left_ as (
       select m.id, m.sender_id, coalesce(sum(s.amount), 0)::bigint as amount
       from marked m left join shares s on s.packet_id = m.id and s.taker_id is null
@@ -157,7 +166,8 @@ export async function refundExpired(sql: Sql): Promise<number> {
       from left_ join w on w.user_id = left_.sender_id where left_.amount > 0
     )
     select count(*)::int as n from marked`;
-  return rows[0].n;
+  return rows[0].n as number;
+  }) as Promise<number>;
 }
 
 /** Test-environment only: create 💧 out of nothing. Guarded by env in the route. */

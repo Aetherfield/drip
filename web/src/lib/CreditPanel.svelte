@@ -24,7 +24,7 @@
     : dir === 'out' && cents > toCents(balance) ? t('雨额不够')
     : dir === 'out' && cents > free ? t('现在最多转出 {0}', money(free))
     : dir === 'out' && cents > toCents(credit.leftToday) ? t('全站今天只剩 {0} 可以转出', credit.leftToday) : '');
-  const ERR: Record<string, string> = { off: t('现在没开放'), min: t('金额太小'), daily: t('全站今天的转出额度用完了，明天再来'), balance: t('雨额不够'), frozen: t('有争议没还清，先不能转出'), held: t('有一部分雨额因为争议冻结了') };
+  const ERR: Record<string, string> = { off: t('现在没开放'), unpaid: t('你有 5 笔没付的转入，过一小时再开新的'), min: t('金额太小'), daily: t('全站今天的转出额度用完了，明天再来'), balance: t('雨额不够'), frozen: t('有争议没还清，先不能转出'), held: t('有一部分雨额因为争议冻结了') };
 
   async function submit() {
     if (problem || busy) return;

@@ -14,6 +14,9 @@
   onMount(refreshMe);
 
   const code = $derived(/^\/r\/([a-z0-9]{4,16})\/?$/.exec(route.path)?.[1] ?? null);
+  // The 红包 page names itself once it has loaded.
+  const TITLES: Record<string, string> = { '/': 'Drip 红包', '/square': '广场 · Drip', '/send': '发红包 · Drip', '/wallet': '雨额 · Drip', '/admin': '管理后台 · Drip' };
+  $effect(() => { if (!code) document.title = TITLES[route.path] ?? 'Drip 红包'; });
   let scrolled = $state(false);
   onMount(() => {
     const f = () => (scrolled = scrollY > 8);
@@ -63,7 +66,7 @@
   .brand { display: flex; align-items: center; gap: 8px; height: 40px; padding-right: 12px; border-radius: 20px; font-weight: 700; font-size: 19px; letter-spacing: -0.02em; }
   .brand img { display: block; border-radius: 50%; width: 40px; height: 40px; }
   .brand img { transition: transform 0.5s cubic-bezier(0.3, 1.8, 0.4, 1); }
-  .brand:hover img { transform: rotate(-14deg) scale(1.06); }
+  @media (hover: hover) { .brand:hover img { transform: rotate(-14deg) scale(1.06); } }
   .brand:active img { transform: scale(0.88); }
   .nav.scrolled { box-shadow: 0 10px 34px rgba(0, 0, 0, 0.2), inset 0 0.5px 0 var(--shine); }
   .spacer { flex: 1; }

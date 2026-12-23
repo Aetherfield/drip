@@ -31,7 +31,7 @@
 <style>
   .list { display: grid; gap: 12px; margin-top: 20px; }
   .card { display: flex; flex-direction: column; gap: 4px; padding: 16px; border-radius: var(--r-card); background: var(--card); transition: transform 0.4s cubic-bezier(0.3, 1.5, 0.4, 1), box-shadow 0.3s ease; }
-  .card:hover { transform: translateY(-3px); box-shadow: 0 12px 30px rgba(0, 0, 0, 0.1); }
+  @media (hover: hover) { .card:hover { transform: translateY(-3px); box-shadow: 0 12px 30px rgba(0, 0, 0, 0.1); } }
   .card:active { transform: scale(0.975); }
   .meta { display: flex; align-items: baseline; justify-content: space-between; margin-top: 6px; }
   .empty { margin-top: 32px; color: var(--label2); }

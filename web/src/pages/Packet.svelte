@@ -27,7 +27,7 @@
   };
 
   async function load() {
-    try { p = await api<Packet>(`/packets/${code}`); }
+    try { p = await api<Packet>(`/packets/${code}`); document.title = `${p.title} · ${p.sender.username} 的红包`; }
     catch (e) { err = e instanceof ApiError ? (REASONS[e.code] ?? e.code) : '网络不太好'; }
   }
 
@@ -43,6 +43,9 @@
         const d = JSON.parse(m.data);
         if (!p) return;
         if (typeof d.left === 'number') p.left = Math.min(p.left, d.left);
+        const own = d.taker?.username === session.me?.user?.username && !got; // not before the coin stops
+        if (d.taker && !own && typeof d.taker.ms === 'number' && (!p.fastest || d.taker.ms < p.fastest.ms)) p.fastest = d.taker;
+        if (d.taker && !own && p.kind === 'lucky' && (!p.luckiest || Number(d.taker.amount) > Number(p.luckiest.amount))) p.luckiest = d.taker;
         if (d.taker && !(d.taker.username === session.me?.user?.username && !got) && !p.takers.some((t) => t.username === d.taker.username)) p.takers = [d.taker, ...p.takers].slice(0, 30);
       };
       ws.onopen = () => (wait = 1000);
@@ -93,13 +96,14 @@
   const time = (s: string) => new Date(s).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
   const drops = Array.from({ length: 34 }, (_, i) => ({ x: (i * 37 + 11) % 100, d: 0.35 + ((i * 7) % 11) * 0.09, s: 12 + ((i * 5) % 7) * 4, t: 1.1 + ((i * 3) % 5) * 0.16 }));
 
-  // The last share is gone: fetch the 手气王 once, spread out so a full room does not ask in the same instant.
-  let crowned = false;
+  // The last share is gone: check the final 手气王 once, spread out so a full room does not ask in the same instant.
+  let settled = false;
   $effect(() => {
-    if (crowned || !p || p.over || p.left > 0 || (p.fastest && (p.luckiest || p.kind === 'equal')) || p.count < 2) return;
-    crowned = true;
+    if (settled || !p || p.over || p.left > 0) return;
+    settled = true;
     setTimeout(load, 300 + Math.random() * 1500);
   });
+  const final = $derived(!!p && (p.over || p.left === 0));
   const took = (ms: number) => ms < 60_000 ? `${(ms / 1000).toFixed(2)} 秒` : ms < 3600_000 ? `${Math.floor(ms / 60_000)} 分 ${Math.floor((ms % 60_000) / 1000)} 秒` : `${Math.floor(ms / 3600_000)} 小时 ${Math.floor((ms % 3600_000) / 60_000)} 分`;
 
   let env = $state<HTMLElement>();
@@ -205,8 +209,8 @@
     {/snippet}
     {#if p.luckiest || p.fastest}
       <section class="kings" aria-label="手气王和手速王">
-        {#if p.luckiest}{@render king(p.luckiest, '手气王', true, 0)}{/if}
-        {#if p.fastest}{@render king(p.fastest, '手速王', false, p.luckiest ? 1 : 0)}{/if}
+        {#if p.luckiest}{#key p.luckiest.username}{@render king(p.luckiest, final ? '手气王' : '手气王 · 暂时领先', true, 0)}{/key}{/if}
+        {#if p.fastest}{#key p.fastest.username}{@render king(p.fastest, '手速王', false, p.luckiest ? 1 : 0)}{/key}{/if}
       </section>
     {/if}
 
@@ -253,7 +257,7 @@
   .face { display: flex; align-items: center; justify-content: center; width: 100%; height: 100%; border-radius: 50%; font-size: 38px; font-weight: 700; color: #7a4310; background: radial-gradient(circle at 35% 28%, #ffeec4, #f3cf86 55%, #e2b25c); box-shadow: 0 8px 20px rgba(90, 10, 5, 0.4), inset 0 0 0 4px rgba(255, 255, 255, 0.35); }
   .face.small { font-size: 22px; }
   button.coin:not([disabled]) .face { animation: beat 2.4s ease-in-out infinite; }
-  button.coin:hover:not([disabled]) { transform: scale(1.06); }
+  @media (hover: hover) { button.coin:hover:not([disabled]) { transform: scale(1.06); } }
   button.coin:active:not([disabled]) { transform: scale(0.88); transition-duration: 0.08s; }
   button.coin[disabled] { cursor: default; }
   .busy .coin .face, .busy .coin[disabled] .face { animation: spin 0.75s linear infinite; }

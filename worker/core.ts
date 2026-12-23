@@ -71,7 +71,7 @@ export async function createPacket(sql: Sql, p: NewPacket): Promise<{ id: string
 }
 
 export type GrabResult =
-  | { ok: true; amount: number; balance: number; left: number }
+  | { ok: true; amount: number; balance: number; left: number; ms: number } // ms: how long after opening
   | { ok: false; reason: 'gone' | 'already' | 'not_open' | 'expired' | 'missing' | 'password' };
 
 /**
@@ -82,7 +82,7 @@ export async function grab(sql: Sql, code: string, userId: number, passwordHash:
   try {
     const rows = await sql`
       with p as (
-        select id from packets
+        select id, open_at from packets
         where code = ${code} and refunded_at is null and open_at <= now() and expires_at > now()
           and (passwords is null or ${passwordHash}::text = any(passwords))
       ), s as (
@@ -104,10 +104,11 @@ export async function grab(sql: Sql, code: string, userId: number, passwordHash:
       )
       -- left is counted on the statement's snapshot, so it can lag concurrent grabs a little; display only.
       select t.amount, w.balance,
-        greatest((select count(*) from shares, p where packet_id = p.id and taker_id is null) - 1, 0)::int as left
+        greatest((select count(*) from shares, p where packet_id = p.id and taker_id is null) - 1, 0)::int as left,
+        (select greatest(0, extract(epoch from now() - open_at) * 1000)::float8 from p) as ms
       from t, w`;
     if (rows.length) {
-      return { ok: true, amount: Number(rows[0].amount), balance: Number(rows[0].balance), left: rows[0].left };
+      return { ok: true, amount: Number(rows[0].amount), balance: Number(rows[0].balance), left: rows[0].left, ms: Math.round(Number(rows[0].ms)) };
     }
   } catch (e: any) {
     if (e?.code === '23505') return { ok: false, reason: 'already' };
@@ -201,19 +202,19 @@ export async function addPasswords(sql: Sql, code: string, senderId: number, has
 
 export type King = { username: string; avatar: string | null; amount: number; ms: number };
 /**
- * 手速王: the first to take a share. 手气王: the biggest share (earliest wins a tie), only for 拼手气 and
- * only once the 红包 is finished, because until then someone may still beat it. Both need two takers.
+ * 手速王: the first to take a share. 手气王: the biggest share so far (earliest wins a tie), only for
+ * 拼手气; it changes hands until the 红包 is finished.
  */
 export async function kings(sql: Sql, packetId: string, luckiestToo: boolean): Promise<{ fastest: King | null; luckiest: King | null }> {
   const rows = await sql`
     with t as (
-      select s.amount, s.taken_at, u.username, u.avatar, count(*) over () as n,
+      select s.amount, s.taken_at, u.username, u.avatar,
         greatest(0, extract(epoch from s.taken_at - p.open_at) * 1000)::float8 as ms,
         row_number() over (order by s.taken_at, s.idx) as speed,
         row_number() over (order by s.amount desc, s.taken_at, s.idx) as luck
       from shares s join packets p on p.id = s.packet_id join users u on u.id = s.taker_id
       where s.packet_id = ${packetId} and s.taker_id is not null
-    ) select * from t where n > 1 and (speed = 1 or luck = 1)`;
+    ) select * from t where speed = 1 or luck = 1`;
   const pick = (r: any): King | null => (r ? { username: r.username, avatar: r.avatar, amount: Number(r.amount), ms: Math.round(Number(r.ms)) } : null);
   return {
     fastest: pick(rows.find((r) => Number(r.speed) === 1)),

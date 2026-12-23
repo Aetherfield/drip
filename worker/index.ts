@@ -435,7 +435,7 @@ app.get('/api/packets/:code', async (c) => {
   const [takers, k] = await Promise.all([sql`
     select u.username, u.avatar, s.amount, s.taken_at from shares s join users u on u.id = s.taker_id
     where s.packet_id = ${p.id} and s.taker_id is not null order by s.taken_at desc limit 30`,
-    kings(sql, p.id, p.kind === 'lucky' && (over || p.left === 0))]);
+    kings(sql, p.id, p.kind === 'lucky')]);
   const king = (x: King | null) => x && { ...x, amount: formatAmount(x.amount) };
   return c.json({
     code: p.code, kind: p.kind, title: p.title, total: formatAmount(p.total), count: p.count, left: p.left,
@@ -459,7 +459,7 @@ app.post('/api/packets/:code/grab', async (c) => {
   const room = c.env.ROOM.get(c.env.ROOM.idFromName(code));
   const [me] = await c.get('sql')`select username, avatar from users where id = ${uid}`;
   c.executionCtx.waitUntil(room.publish({
-    left: r.left, taker: { username: me.username, avatar: me.avatar, amount: formatAmount(r.amount), at: new Date().toISOString() },
+    left: r.left, taker: { username: me.username, avatar: me.avatar, amount: formatAmount(r.amount), at: new Date().toISOString(), ms: r.ms },
   }).catch(() => {}));
   return c.json({ amount: formatAmount(r.amount), balance: formatAmount(r.balance), left: r.left });
 });

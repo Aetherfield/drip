@@ -60,7 +60,7 @@
     <h2 class="section-head">怎么拿到</h2>
     <div class="group">
       <div class="row"><span>在 <a class="go" href="https://credit.linux.do/merchant" target="_blank" rel="noopener">credit.linux.do 的集市</a>创建一个应用，名字随便起</span></div>
-      {#each FIELDS as [k, v]}<div class="row"><span class="fl"><span class="footnote">{k}</span><span class="num v">{v}</span></span></div>{/each}
+      {#each FIELDS as [k, v]}<div class="row"><span class="fl"><span class="footnote">{k}</span><span class="num v copy whole">{v}</span></span></div>{/each}
       <div class="row"><span>创建后把 Client ID 和密钥填到上面，别的都不用填</span></div>
     </div>
 
@@ -83,7 +83,7 @@
   .row input { flex: 1; min-width: 0; min-height: 40px; border: 0; outline: none; background: transparent; text-align: right; font-size: 17px; }
   .go { color: var(--blue); }
   .fl { display: flex; flex-direction: column; min-width: 0; }
-  .v { font-size: 14px; overflow-wrap: anywhere; user-select: all; }
+  .v { font-size: 14px; overflow-wrap: anywhere; }
   .notes .row { font-size: 15px; }
   .del { width: 100%; margin-top: 28px; color: var(--red); }
   .bad { color: var(--red); }

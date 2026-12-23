@@ -113,7 +113,7 @@
         </form>
         {#each d.apps as a (a.pid)}
           <section class="group" transition:slide={unfold()}>
-            <div class="row"><span class="grow"><span class="headline">{a.name}</span><span class="footnote num v">pid {a.pid}</span></span><span class="end"><Amount value={a.sum} /><span class="footnote">{a.paid} 笔</span></span></div>
+            <div class="row"><span class="grow"><span class="headline">{a.name}</span><span class="footnote num v">pid <span class="copy whole">{a.pid}</span></span></span><span class="end"><Amount value={a.sum} /><span class="footnote">{a.paid} 笔</span></span></div>
             <div class="row acts">
               <button class="small" onclick={() => showOrders(a)} aria-expanded={shown === a.pid}>订单</button>
               <button class="small" onclick={() => { editing = a.pid; form = { name: a.name, homeUrl: a.homeUrl, notifyUrl: a.notifyUrl, returnUrl: a.returnUrl }; scrollTo({ top: 0, behavior: 'smooth' }); }}>改</button>
@@ -123,7 +123,7 @@
             {#if shown === a.pid}<div transition:slide={unfold()}>
               {#if !orders}<div class="row footnote">在读…</div>
               {:else}{#each orders as o (o.id)}
-                <div class="row line"><span class="grow"><span>{o.name}</span><span class="footnote">{o.payer} · {when(o.at)} · {o.status === 'refunded' ? '已退款' : o.disputed ? '买家发起了争议，去雨额页处理' : o.notified ? '已通知' : `没通知到（${o.note ?? '在发'}）${o.retrying ? '，会重试' : ''}`}</span></span>
+                <div class="row line"><span class="grow"><span class="copy">{o.name}</span><span class="footnote">{o.payer} · {when(o.at)} · {o.status === 'refunded' ? '已退款' : o.disputed ? '买家发起了争议，去雨额页处理' : o.notified ? '已通知' : `没通知到（${o.note ?? '在发'}）${o.retrying ? '，会重试' : ''}`}</span></span>
                   {#if o.status === 'paid' && !o.notified}<button class="small" onclick={() => tell(a, o)}>再通知</button>{/if}<Amount value={o.amount} /></div>
               {:else}<div class="row line footnote">还没有人付过。</div>{/each}{/if}
               {#if told}<p class="footnote under" role="status">{told}</p>{/if}
@@ -133,7 +133,7 @@
         <h2 class="section-head">怎么接</h2>
         <div class="group">
           {#each [['易支付地址', 'https://drip.abnt.it/epay'], ['下单', 'https://drip.abnt.it/epay/pay/submit.php'], ['查单（GET）、退款（POST）', 'https://drip.abnt.it/epay/api.php']] as [k, v] (k)}
-            <div class="row"><span class="grow"><span class="footnote">{k}</span><span class="num v">{v}</span></span></div>
+            <div class="row"><span class="grow"><span class="footnote">{k}</span><span class="num v copy whole">{v}</span></span></div>
           {/each}
           <div class="row small-text">type 填 epay，签名用 MD5。付完会 GET 你的通知地址，要回 success，没回会再试 5 次。没付的订单 30 分钟过期。买家 7 天内可以发起争议，你 7 天没处理就自动退款；争议中查单的 status 是 0。</div>
         </div>
@@ -152,7 +152,7 @@
   .row input { flex: 1; min-width: 0; min-height: 40px; border: 0; outline: none; background: transparent; text-align: right; font-size: 17px; }
   .grow { flex: 1; min-width: 0; display: flex; flex-direction: column; }
   .end { display: flex; flex-direction: column; align-items: flex-end; }
-  .v { font-size: 13px; overflow-wrap: anywhere; user-select: all; }
+  .v { font-size: 13px; overflow-wrap: anywhere; }
   .small { min-height: 34px; padding: 0 13px; border-radius: 17px; background: var(--fill); font-size: 14px; font-weight: 600; flex: none; }
   .acts { flex-wrap: wrap; gap: 8px; }
   .line { box-shadow: inset 0 0.5px 0 var(--sep); }

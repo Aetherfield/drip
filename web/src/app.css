@@ -53,6 +53,12 @@ body {
   font-family: var(--font); font-size: 17px; line-height: 1.4; letter-spacing: -0.01em;
   -webkit-font-smoothing: antialiased; -webkit-tap-highlight-color: transparent;
 }
+/* It is an app, not an article: tapping, holding or dragging never selects the interface.
+   .copy marks what people do want to copy: words someone typed, keys, order numbers, addresses. */
+body { -webkit-user-select: none; user-select: none; }
+input, textarea, .copy, .copy * { -webkit-user-select: text; user-select: text; }
+.copy.whole, .copy .whole { -webkit-user-select: all; user-select: all; }
+button, .btn, header, img, .drop { -webkit-touch-callout: none; -webkit-user-drag: none; }
 a { color: inherit; text-decoration: none; }
 button { font: inherit; color: inherit; border: 0; background: none; padding: 0; cursor: pointer; }
 /* iOS gives inputs their own side padding and rounding; every field here draws its own box. */

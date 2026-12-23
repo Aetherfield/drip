@@ -164,7 +164,7 @@
           {#if avatar(p.sender.avatar, 96)}<img src={avatar(p.sender.avatar, 96)} alt="" width="44" height="44" />{/if}
           <span>{p.sender.username} 的红包</span>
         </div>
-        <h1>{p.title}</h1>
+        <h1 class="copy">{p.title}</h1>
         <span class="kind">{ldc ? 'LDC · ' : ''}{p.kind === 'lucky' ? '拼手气' : '均分'}{p.rule === 'band' ? ` · 均值 ±${p.spread}%` : p.rule === 'cut' ? ' · 随机切' : p.rule === 'double' ? ' · 二倍均值' : ''}</span>
       </div>
       {#if !mine}
@@ -182,7 +182,7 @@
       {#if !mine && canGrab && session.me?.user && p.hasPassword}
         <div class="pw group" bind:this={pwBox} transition:slide={unfold()}>
           <label><span class="lock"><Icon icon={faLock} size={14} /></span><input bind:value={pw} placeholder="输入口令" autocomplete="off" onkeydown={(e) => { if (e.key === 'Enter' && !e.isComposing && pw.trim()) take(); }} /></label>
-          {#if p.hint}<p class="footnote">提示：{p.hint}</p>{/if}
+          {#if p.hint}<p class="footnote">提示：<span class="copy">{p.hint}</span></p>{/if}
         </div>
       {/if}
       {#if !mine && !session.me?.user && !session.loading && canGrab}

@@ -94,7 +94,7 @@
         {#each users as u, i (u.id)}
           <button class={["row rise", { sel: picked?.id === u.id }]} style="--i:{Math.min(i, 12)}" onclick={() => { picked = u; msg = ''; }}>
             {#if avatar(u.avatar, 64)}<img class="av" src={avatar(u.avatar, 64)} alt="" />{:else}<span class="av"></span>{/if}
-            <span class="grow"><span>{u.username} <span class="footnote">L{u.trust} · #{u.id}{u.owed ? ` · 欠 ${u.owed}` : ''}</span></span><span class="footnote">最近 {when(u.seenAt)}</span></span>
+            <span class="grow"><span>{u.username} <span class="footnote">L{u.trust} · #<span class="copy whole">{u.id}</span>{u.owed ? ` · 欠 ${u.owed}` : ''}</span></span><span class="footnote">最近 {when(u.seenAt)}</span></span>
             <Amount value={u.balance} />
           </button>
         {/each}

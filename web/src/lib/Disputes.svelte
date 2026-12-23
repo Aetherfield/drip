@@ -54,7 +54,7 @@
     <div class="row"><span class="grow"><span>{mail.ready ? `今天发了 ${mail.used} / ${mail.daily}` : '还没开'}</span>
       <span class="footnote">{mail.ready ? `排队 ${mail.waiting} · ` : '要在 Cloudflare 填 MAIL_FROM 和 MAIL_TOKEN · '}{mail.reachable} / {mail.users} 人收得到，其他人重新登录一次就行</span></span></div>
     {#each mail.items as l (l.id)}
-      <div class="row"><span class="grow"><span>{l.title}</span><span class="footnote">@{l.to} · {when(+new Date(l.at))}{l.note ? ` · ${l.note}` : ''}</span></span>
+      <div class="row"><span class="grow"><span>{l.title}</span><span class="footnote">@{l.to} · {when(+new Date(l.at))}{#if l.note} · <span class="copy">{l.note}</span>{/if}</span></span>
         <span class={['footnote', { held: l.status === 'failed' }]}>{l.status === 'sent' ? '发了' : l.status === 'waiting' ? '排队' : '没发成'}</span></div>
     {/each}
   </div>

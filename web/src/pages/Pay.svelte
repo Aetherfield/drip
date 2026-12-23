@@ -61,8 +61,8 @@
         {#if o.dispute}
           <div class="say">
             <span class="headline">{o.dispute.end === null ? '争议中' : o.dispute.end === 'refused' ? '卖家拒绝了争议' : '争议已撤销'}</span>
-            <span class="subhead">原因：{o.dispute.reason}</span>
-            {#if o.dispute.reply}<span class="subhead">卖家：{o.dispute.reply}</span>{/if}
+            <span class="subhead">原因：<span class="copy">{o.dispute.reason}</span></span>
+            {#if o.dispute.reply}<span class="subhead">卖家：<span class="copy">{o.dispute.reply}</span></span>{/if}
             {#if o.dispute.end === null}<span class="footnote">{o.mine ? `卖家 ${day(o.dispute.due)} 前没处理，就自动退给你。` : `${day(o.dispute.due)} 前没处理，会自动退给买家。`}</span>{/if}
           </div>
           {#if o.mine && o.dispute.end === null}<button class="btn btn-plain" disabled={busy} onclick={() => dispute(false)}>解决了，撤销争议</button>{/if}

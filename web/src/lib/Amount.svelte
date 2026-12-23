@@ -9,17 +9,30 @@
     return () => clearTimeout(t);
   });
   const shown = $derived(from !== undefined && !started ? from.padStart(value.length, '0') : value);
+  // Wheels stop on fractions of a pixel, a different one for each digit, so at rest the plain text shows instead.
+  let rolling = $state(false);
+  let last: string | null = null;
+  $effect.pre(() => {
+    const now = shown, first = last === null;
+    if (now === last) return;
+    last = now;
+    if (first || !tween) return;
+    rolling = true;
+    const t = setTimeout(() => (rolling = false), 1100);
+    return () => clearTimeout(t);
+  });
   // Keyed from the right, so 9.00 → 10.00 keeps the cents in place.
   const chars = $derived([...shown].map((ch, i, a) => ({ ch, k: a.length - i })));
 </script>
 
-<span class="amt" style:font-size={size ? `${size}px` : null}>{#if tween}<span class="num" aria-label={value} role="img">{#each chars as c (c.k)}{#if /\d/.test(c.ch)}<span class="w"><span class="ghost">0</span><span class="strip" style="--d:{c.ch}; --k:{c.k}">{#each '0123456789' as d}<span>{d}</span>{/each}</span></span>{:else}<span>{c.ch}</span>{/if}{/each}</span>{:else}<span class="num">{value}</span>{/if}{#if unit === 'ldc'}<span class="ldc">LDC</span>{:else}<span class="drop" role="img" aria-label="雨额"></span>{/if}</span>
+<span class="amt" style:font-size={size ? `${size}px` : null}>{#if tween}<span class={['num', { rolling }]} aria-label={value} role="img">{#each chars as c (c.k)}{#if /\d/.test(c.ch)}<span class="w"><span class="still">{c.ch}</span><span class="strip" style="--d:{c.ch}; --k:{c.k}">{#each '0123456789' as d}<span>{d}</span>{/each}</span></span>{:else}<span>{c.ch}</span>{/if}{/each}</span>{:else}<span class="num">{value}</span>{/if}{#if unit === 'ldc'}<span class="ldc">LDC</span>{:else}<span class="drop" role="img" aria-label="雨额"></span>{/if}</span>
 
 <style>
   .amt { white-space: nowrap; }
   .ldc { margin-left: 0.3em; font-size: 0.62em; font-weight: 600; opacity: 0.6; }
   .w { position: relative; display: inline-block; clip-path: inset(-0.06em 0); }
-  .ghost { visibility: hidden; }
+  .rolling .still { visibility: hidden; }
+  .num:not(.rolling) .strip { visibility: hidden; }
   .strip { position: absolute; left: 0; top: 0; transform: translateY(calc(var(--d) * -10%)); transition: transform 0.75s cubic-bezier(0.16, 1, 0.3, 1); transition-delay: calc(var(--k) * 25ms); }
   .strip > span { display: block; }
 </style>

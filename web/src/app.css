@@ -74,7 +74,7 @@ button { font: inherit; color: inherit; border: 0; background: none; padding: 0;
 
 /* The 💧 mark: our own drawing so it lines up the same everywhere. */
 .drop {
-  display: inline-block; width: 0.62em; height: 0.8em; margin-left: 0.28em; vertical-align: -0.03em;
+  display: inline-block; width: 0.58em; height: 0.76em; margin-left: 0.28em; vertical-align: -0.015em;
   background: url(/drop.svg) center / contain no-repeat;
 }
 

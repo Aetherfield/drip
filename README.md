@@ -30,7 +30,7 @@
   - 站长在 Credit 拒绝争议后要在后台点一下：Credit 查单不会再变回已付款，程序看不出来
 - **收款的争议**（`worker/open.ts`）：规则同 Credit。买家付款后 7 天内可以发起，卖家退款或拒绝，7 天没处理自动退款；期间那笔在卖家钱包里冻结
 - **私信**（`worker/letters.ts`）：登录时 LINUX DO Connect 会给一个隐私邮箱，往那里发信就变成一条社区私信
-  - 发件人是站长的 `名字@linux.do`，要两个机密 `MAIL_FROM`、`MAIL_TOKEN`（webmail.linux.do 的认证令牌），没填就不发
+  - 发件人是站长的 `名字@linux.do`，`MAIL_FROM` 写在 `wrangler.jsonc`，`MAIL_TOKEN` 是机密（webmail.linux.do 的认证令牌），少一个就不发
   - 社区邮箱 24 小时最多 50 封，这里用到 45；两封隔 21 秒，太近社区会丢。站长不能给自己发
   - 只发争议、冻结、争议结果、LDC 红包暂停，同一件事一封。不带别的用户写的内容
 - **接入**（`worker/open.ts`）：人与人之间的每一笔记在 `transfers`，两边流水都指向它

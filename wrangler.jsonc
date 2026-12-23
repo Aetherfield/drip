@@ -23,6 +23,6 @@
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["PacketRoom"] }],
   // Refund expired 红包 every 10 minutes.
   "triggers": { "crons": ["*/10 * * * *"] },
-  "vars": { "APP_ORIGIN": "https://drip.abnt.it", "LD_CLIENT_ID": "hRJdllFTxaH8cZxTlV417exnh9vw12h9", "ADMIN_IDS": "468346" }
-  // Secrets (wrangler secret put): LD_CLIENT_SECRET, SESSION_SECRET
+  "vars": { "APP_ORIGIN": "https://drip.abnt.it", "LD_CLIENT_ID": "hRJdllFTxaH8cZxTlV417exnh9vw12h9", "ADMIN_IDS": "468346", "MAIL_FROM": "aether_254@linux.do" }
+  // Secrets (wrangler secret put): LD_CLIENT_SECRET, SESSION_SECRET, MAIL_TOKEN
 }

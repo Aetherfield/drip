@@ -611,6 +611,8 @@ app.get('/r/:code', async (c) => {
       title = `${p.title} · ${p.username} 的红包`;
       desc = `${formatAmount(p.total)} ${p.currency === 'ldc' ? 'LDC' : '💧'}，${p.count} 份，还剩 ${p.left} 份`;
     }
+  } catch (e) {
+    console.error('preview', e); // only the preview is lost; the page itself loads its own data
   } finally {
     c.executionCtx.waitUntil(sql.end());
   }

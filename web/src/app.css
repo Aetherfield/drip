@@ -46,6 +46,8 @@
 
 *, *::before, *::after { box-sizing: border-box; }
 html { -webkit-text-size-adjust: 100%; }
+/* Anything sticking out sideways, even invisible, makes phones widen the page and stretch the fixed nav with it. */
+#app { overflow-x: clip; }
 body {
   margin: 0; background: var(--bg); color: var(--label);
   font-family: var(--font); font-size: 17px; line-height: 1.4; letter-spacing: -0.01em;

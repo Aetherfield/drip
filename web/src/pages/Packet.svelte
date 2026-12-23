@@ -272,6 +272,7 @@
   .front { position: absolute; left: 0; right: 0; bottom: 0; height: 52%; border-radius: 0 0 28px 28px; clip-path: inset(0 0 0 0); background: linear-gradient(180deg, #b3241a 30%, #cf3024 42%, #c62a1f); }
   .flap { position: absolute; left: 0; right: 0; top: 0; height: 66%; padding: 44px 24px 0; text-align: center; color: #fff; background: linear-gradient(180deg, #e8463a, #dd382c); border-radius: 28px 28px 0 0; clip-path: ellipse(98% 100% at 50% 0); transform-origin: top; backface-visibility: hidden; }
   .opened .flap { transform: rotateX(100deg); opacity: 0; }
+  .opened:not(.live) .flap { display: none; } /* already open on arrival: nothing to animate */
   .opened .front { clip-path: inset(68% 0 0 0); }
   .live .flap { transition: transform 0.75s cubic-bezier(0.5, 0, 0.2, 1), opacity 0.2s linear 0.5s; }
   .live .front { transition: clip-path 0.8s cubic-bezier(0.3, 1.1, 0.4, 1) 0.28s; }

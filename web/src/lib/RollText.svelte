@@ -1,7 +1,9 @@
 <script lang="ts">
   // One phrase turning into another: its letters roll up one after the other and the width follows.
   import { cubicOut, cubicIn } from 'svelte/easing';
-  import { dur } from './motion';
+  import { dur as ms } from './motion';
+  // Changed while nobody looks: just change, there is no one to animate for and nothing to run the animation.
+  const dur = (n: number) => (document.hidden ? 0 : ms(n));
   let { text }: { text: string } = $props();
   let w = $state(0);
   const roll = (_: Element, { i, out = false }: { i: number; out?: boolean }) => ({

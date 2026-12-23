@@ -6,6 +6,7 @@
   import RollText from '../lib/RollText.svelte';
   import Ripples from '../lib/Ripples.svelte';
   import { shake } from '../lib/motion';
+  import { page } from '../lib/visible.svelte';
   import Amount from '../lib/Amount.svelte';
   import { api, type SquareItem } from '../lib/api';
   import { go, session } from '../lib/state.svelte';
@@ -21,7 +22,7 @@
   let focused = $state(false);
   const reduce = typeof matchMedia !== 'undefined' && matchMedia('(prefers-reduced-motion: reduce)').matches;
   $effect(() => {
-    if (q || focused || reduce) return;
+    if (q || focused || reduce || !page.visible) return;
     const t = setInterval(() => (mode = (mode + 1) % MODES.length), 3200);
     return () => clearInterval(t);
   });

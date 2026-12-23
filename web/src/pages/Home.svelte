@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from '../lib/i18n.svelte';
   import { fly } from 'svelte/transition';
   import { cubicOut } from 'svelte/easing';
   import Icon from '../lib/Icon.svelte';
@@ -13,9 +14,9 @@
 
   // The box takes three things: a 红包 link, a forum topic link, or a 口令. Plus / commands.
   const MODES: { icon: IconName; what: string; does: string }[] = [
-    { icon: 'link', what: '红包链接', does: '打开红包' },
-    { icon: 'bubbles', what: '帖子链接', does: '查看帖子里的红包' },
-    { icon: 'key', what: '口令', does: '领取红包' },
+    { icon: 'link', what: t('红包链接'), does: t('打开红包') },
+    { icon: 'bubbles', what: t('帖子链接'), does: t('查看帖子里的红包') },
+    { icon: 'key', what: t('口令##box'), does: t('领取红包') },
   ];
   let mode = $state(0);
   let q = $state('');
@@ -28,12 +29,12 @@
   });
 
   const COMMANDS = $derived([
-    { cmd: '/square', title: '红包广场', sub: '大家公开发的红包', to: '/square' },
-    { cmd: '/send', title: '发红包', sub: '拼手气或均分，可加口令', to: '/send' },
-    { cmd: '/wallet', title: '我的雨额', sub: '余额和记录', to: '/wallet' },
-    { cmd: '/merchant', title: 'LDC 商户', sub: '填自己的 Credit 应用，直接发 LDC', to: '/merchant' },
-    { cmd: '/connect', title: '接入别的站', sub: '给 lafish 红包站用的密钥、收 💧 的应用', to: '/connect' },
-    ...(session.me?.isAdmin ? [{ cmd: '/admin', title: '管理后台', sub: '只有你看得到', to: '/admin' }] : []),
+    { cmd: '/square', title: t('红包广场'), sub: t('大家公开发的红包'), to: '/square' },
+    { cmd: '/send', title: t('发红包'), sub: t('拼手气或均分，可加口令'), to: '/send' },
+    { cmd: '/wallet', title: t('我的雨额'), sub: t('余额和记录'), to: '/wallet' },
+    { cmd: '/merchant', title: t('LDC 商户'), sub: t('填自己的 Credit 应用，直接发 LDC'), to: '/merchant' },
+    { cmd: '/connect', title: t('接入别的站'), sub: t('给 lafish 红包站用的密钥、收 💧 的应用'), to: '/connect' },
+    ...(session.me?.isAdmin ? [{ cmd: '/admin', title: t('管理后台'), sub: t('只有你看得到'), to: '/admin' }] : []),
   ]);
   const RECENT_KEY = 'drip.recent';
   const load = (): string[] => { try { return JSON.parse(localStorage.getItem(RECENT_KEY) ?? '[]'); } catch { return []; } };
@@ -85,7 +86,7 @@
       busy = true;
       try {
         const items = (await api<{ items: SquareItem[] }>('/lookup', { body: { password: q } })).items;
-        if (!items.length) { note = '没有用这个口令的红包'; shake(field); return; }
+        if (!items.length) { note = t('没有用这个口令的红包'); shake(field); return; }
         remember();
         // Carry the 口令 to the packet page so it doesn't have to be typed again.
         for (const it of items) try { sessionStorage.setItem(`drip.pw.${it.code}`, q.trim()); } catch {}
@@ -97,9 +98,9 @@
   function openItem(code: string) { remember(); go(`/r/${code}`); }
   function clearRecent() { recent = []; try { localStorage.removeItem(RECENT_KEY); } catch {} }
   const hint = $derived(
-    kind.type === 'packet' ? '回车打开这个红包'
-    : kind.type === 'topic' ? (busy ? '在找…' : list && !list.length ? '这个帖子里没有红包' : '')
-    : kind.type === 'password' && !list ? (busy ? '在找…' : note || '回车用这个口令找红包')
+    kind.type === 'packet' ? t('回车打开这个红包')
+    : kind.type === 'topic' ? (busy ? t('在找…') : list && !list.length ? t('这个帖子里没有红包') : '')
+    : kind.type === 'password' && !list ? (busy ? t('在找…') : note || t('回车用这个口令找红包'))
     : '');
 </script>
 
@@ -116,12 +117,12 @@
         {/if}
       </span>
       <span class="input">
-        <input bind:value={q} onfocus={() => (focused = true)} onblur={() => (focused = false)} autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="红包链接、帖子链接、口令或命令" />
+        <input bind:value={q} onfocus={() => (focused = true)} onblur={() => (focused = false)} autocomplete="off" autocapitalize="off" spellcheck="false" aria-label={t('红包链接、帖子链接、口令或命令')} />
         {#if !q}
-          <span class="ph" aria-hidden="true">输入<RollText text={MODES[mode].what} /><RollText text={MODES[mode].does} /><span class="tail">，或输入 / 使用命令</span></span>
+          <span class="ph" aria-hidden="true">{t('输入')}<RollText text={MODES[mode].what} /><RollText text={MODES[mode].does} /><span class="tail">{t('，或输入 / 使用命令')}</span></span>
         {/if}
       </span>
-      {#if q}<button type="button" class="clear" aria-label="清空" onclick={() => { q = ''; found = null; note = ''; }}><Icon icon="xmark" size={14} /></button>{/if}
+      {#if q}<button type="button" class="clear" aria-label={t('清空')} onclick={() => { q = ''; found = null; note = ''; }}><Icon icon="xmark" size={14} /></button>{/if}
     </label>
 
     {#if commands.length || (list && list.length) || hint}
@@ -135,7 +136,7 @@
         {#if list}
           {#each list as it, i (it.code)}
             <button type="button" class="res rise" style="--i:{i}" onclick={() => openItem(it.code)}>
-              <span class="txt"><span class="headline">{it.title}</span><span class="footnote">{it.sender} · {it.left > 0 ? `还剩 ${it.left} / ${it.count} 份` : '抢完了'}</span></span>
+              <span class="txt"><span class="headline">{it.title}</span><span class="footnote">{it.sender} · {it.left > 0 ? t('还剩 {0} / {1} 份', it.left, it.count) : t('抢完了')}</span></span>
               <Amount value={it.total} unit={it.currency} />
             </button>
           {/each}
@@ -145,16 +146,16 @@
     {:else if recent.length && !q}
       <div class="recent">
         {#each recent as t, i}<button type="button" class="chip rise" style="--i:{i}" onclick={() => (q = t)}>{t}</button>{/each}
-        <button type="button" class="chip ghost" onclick={clearRecent}>清空</button>
+        <button type="button" class="chip ghost" onclick={clearRecent}>{t('清空')}</button>
       </div>
     {/if}
   </form>
 
-  <nav class="actions" aria-label="快捷入口">
-    <a href="/square" class="rise" style="--i:2"><span class="circle glass"><Icon icon="grid" size={22} /></span>广场</a>
-    <a href="/send" class="rise" style="--i:3"><span class="circle glass"><Icon icon="plus" size={22} /></span>发红包</a>
-    <a href="/wallet" class="rise" style="--i:4"><span class="circle glass"><Icon icon="drop" size={22} /></span>雨额</a>
-    <a href="/wallet" class="rise" style="--i:5"><span class="circle glass"><Icon icon="history" size={22} /></span>记录</a>
+  <nav class="actions" aria-label={t('快捷入口')}>
+    <a href="/square" class="rise" style="--i:2"><span class="circle glass"><Icon icon="grid" size={22} /></span>{t('广场')}</a>
+    <a href="/send" class="rise" style="--i:3"><span class="circle glass"><Icon icon="plus" size={22} /></span>{t('发红包')}</a>
+    <a href="/wallet" class="rise" style="--i:4"><span class="circle glass"><Icon icon="drop" size={22} /></span>{t('雨额')}</a>
+    <a href="/wallet" class="rise" style="--i:5"><span class="circle glass"><Icon icon="history" size={22} /></span>{t('记录')}</a>
   </nav>
 </main>
 

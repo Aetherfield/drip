@@ -19,5 +19,5 @@
 <style>
   .roll { display: inline-grid; justify-items: start; vertical-align: bottom; transition: width 0.42s cubic-bezier(0.2, 0, 0, 1); }
   .in { grid-area: 1 / 1; display: inline-block; width: max-content; white-space: nowrap; }
-  .ch { display: inline-block; }
+  .ch { display: inline-block; white-space: pre; }
 </style>

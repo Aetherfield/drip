@@ -1,5 +1,6 @@
 <script lang="ts">
   // Shown once, right after it is made.
+  import { t } from './i18n.svelte';
   import { slide } from 'svelte/transition';
   import { unfold } from './motion';
   let { items, ondone }: { items: [string, string][]; ondone: () => void } = $props();
@@ -10,12 +11,12 @@
 </script>
 
 <section transition:slide={unfold()}>
-  <span class="headline">现在就存好，关掉后不再显示</span>
+  <span class="headline">{t('现在就存好，关掉后不再显示')}</span>
   {#each items as [k, v] (k)}
     <div class="one"><span class="footnote">{k}</span><span class="code v copy whole">{v}</span>
-      <button type="button" class="btn btn-dark" onclick={() => copy(k, v)}>{copied === k ? '复制好了' : `复制${k}`}</button></div>
+      <button type="button" class="btn btn-dark" onclick={() => copy(k, v)}>{copied === k ? t('复制好了') : t('复制{0}', k)}</button></div>
   {/each}
-  <button type="button" class="btn btn-plain" onclick={ondone}>存好了</button>
+  <button type="button" class="btn btn-plain" onclick={ondone}>{t('存好了')}</button>
 </section>
 
 <style>

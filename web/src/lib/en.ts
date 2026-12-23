@@ -1,0 +1,109 @@
+// Chinese → English. A test checks that every t('…') in the pages is here and keeps its {0} {1}. What follows ## only tells two uses apart.
+export const en: Record<string, string> = {
+  // App
+  'Drip 红包': 'Drip red packets', '广场 · Drip': 'Square · Drip', '发红包 · Drip': 'Send · Drip', '雨额 · Drip': 'Drops · Drip',
+  'LDC 商户 · Drip': 'LDC merchant · Drip', '接入 · Drip': 'Connect · Drip', '管理后台 · Drip': 'Admin · Drip', '付款 · Drip': 'Pay · Drip',
+  'Drip 首页': 'Drip home', '，有争议要看': ', a dispute needs you', '雨额 {0}{1}': 'Drops {0}{1}', '在 Drip 打开': 'Open in Drip',
+  '用 LINUX DO 登录': 'Log in with LINUX DO', '找不到这个页面': 'Page not found', '回首页': 'Go home', '雨额': 'Drops',
+
+  // 转入 / 转出
+  '最少 {0}': 'At least {0}', '雨额不够': 'Not enough drops', '现在最多转出 {0}': 'You can withdraw up to {0} now',
+  '全站今天只剩 {0} 可以转出': 'Only {0} left for everyone today', '现在没开放': 'Not open right now', '金额太小': 'Amount too small',
+  '全站今天的转出额度用完了，明天再来': 'Today’s withdrawals are used up. Try tomorrow', '有争议没还清，先不能转出': 'Settle your dispute before withdrawing',
+  '有一部分雨额因为争议冻结了': 'Some drops are frozen by a dispute', '转出去了，{0} LDC 会先进 Credit 的待到账': 'Sent. {0} LDC will show as pending in Credit first',
+  'Credit 没收：{0}。雨额已退回': 'Credit refused it: {0}. Your drops are back', 'Credit 没有明确答复，几分钟内会自动查清：要么到账，要么退回': 'Credit gave no clear answer. We check again within minutes: it arrives, or you get it back',
+  '出错了，等会再试': 'Something went wrong. Try again later', '网络不太好': 'The network is not great', '付多少 LDC': 'LDC to pay', '转出多少': 'Amount',
+  '全部': 'All', 'Credit 手续费 {0}%': 'Credit fee {0}%', '到账雨额': 'Drops you get', '对方到账 LDC': 'LDC that arrives',
+  '有 {0} 雨额因为争议冻结了，原因在上面。': '{0} drops are frozen by a dispute. The reason is above.', '付的': 'all the',
+  '手续费是 Credit 从收款里扣的，本站不另外收。付款时会跳到 Credit 输支付密码。付完在 Credit 发起争议，会按原价扣回 {0} 雨额，不够扣就冻结账号。': 'Credit takes the fee; Drip adds none. You enter your payment password at Credit. If you dispute the payment there later, {0} drops are taken back, and your account is frozen if you have fewer.',
+  '全站今天还能转出 {0} / {1}。转出要扣 {2}%，站内发红包不扣。': '{0} of {1} left for everyone today. Withdrawing costs {2}%; red packets on Drip are free.',
+  '稍等…': 'One moment…', '去 Credit 付款': 'Pay at Credit', '确认转出': 'Withdraw',
+  '转入': 'Deposit', '转出': 'Withdraw', '转入、转出 Credit 还没开放。': 'Deposits and withdrawals are not open yet.',
+
+  // Disputes
+  '没成功。余额要够退才行，刷新后再试': 'That failed. You need enough drops to refund. Refresh and try again',
+  '你在「{0}」买的「{1}」（订单 {2}）': 'what you bought from “{0}”, “{1}” (order {2}),', '你转给我的雨额': 'the drops you sent me',
+  '你好，你在 LINUX DO Credit 对 Drip 的一笔转入发起了争议，但{0}用的就是这笔钱，现在我这边被冻结了。\n\n麻烦你在 Credit 撤销争议，或者在 Drip 再转入一次把欠的还上，冻结会自动解开。': 'Hi, you disputed a deposit to Drip on LINUX DO Credit, but {0} came from that money, and it is now frozen on my side.\n\nCould you withdraw the dispute at Credit, or deposit to Drip again to cover it? The freeze then lifts by itself.',
+  'Drip 转入争议': 'Disputed Drip deposit', '@{0} 对「{1}」发起了争议': '@{0} disputes “{1}”', '{0} · {1} 雨额 · 订单': '{0} · {1} drops · order ', '他说：': 'They say: ',
+  '这笔先冻结。{0} 前没处理，会自动退给他。': 'Frozen for now. If you do nothing by {0}, it is refunded.', '为什么拒绝？他会看到': 'Why? They will see this', '拒绝的理由': 'Reason for refusing',
+  '确认拒绝': 'Refuse', '再想想': 'Not yet', '确认退 {0}': 'Refund {0}?', '退款': 'Refund', '拒绝': 'Refuse', '{0} 雨额被冻结了': '{0} drops are frozen',
+  '@{0} 付给你的钱有争议': 'Money from @{0} is disputed', '、': ', ', '，经 {0} 到你这里': ', by way of {0}', '你手里这部分就是那笔钱{0}。': ' Your part is that money{0}.',
+  '@{0} 把 LDC 转入 Drip，花掉之后又在 Credit 发起争议要回去。{1}': '@{0} deposited LDC to Drip, spent it, then disputed it at Credit.{1}', '来自红包「{0}」': 'From the red packet “{0}”',
+  '卖给 @{0} 的「{1}」': '“{1}”, sold to @{0}', '建议先把服务停掉，比如禁用给他的链接。停了以后可以点退款，抵掉这笔。': 'Stop the service first, for example by disabling the link you gave them. Then refund to settle this.',
+  '已停掉服务，退款': 'Stopped it, refund', '私信 @{0}，让他还上': 'Message @{0} about it', '他撤销争议或还清以后，会自动解冻。': 'It unfreezes once they withdraw the dispute or pay it back.',
+
+  // Passphrases
+  '至少填一个口令': 'Add at least one passphrase', '口令要 6–32 个字，「{0}」不行': 'Use 6–32 characters. “{0}” does not fit', '有两个口令一样': 'Two passphrases are the same',
+  '口令 {0}': 'Passphrase {0}', '再加一个口令': 'Another passphrase', '例如 周末口令2026': 'e.g. weekend-2026', '删除口令 {0}': 'Remove passphrase {0}', '再加一个': 'Add another',
+  '最多 {0} 个，后面 {1} 行没加进来': 'Up to {0}. The last {1} lines were left out',
+
+  // One-time secrets
+  '现在就存好，关掉后不再显示': 'Save this now. It is not shown again', '复制好了': 'Copied', '复制{0}': 'Copy {0}', '存好了': 'I saved it',
+
+  // How to split
+  '拼手气算法': 'How to split', '二倍均值': 'Classic', '均值 ±%': 'Average ±%', '随机切': 'Wild', '上下浮动百分比': 'Percent above and below',
+  '每份在 0.01 到剩余均值的两倍之间随机，微信那种': 'Each share is 0.01 to twice the average of what is left, as in WeChat', '每份都在 {0} 到 {1} 之间': 'Every share is between {0} and {1}',
+  '每份都离均值不远': 'Every share stays near the average', '随机下刀，差距最大：可能有人拿走一大半，也可能只有 0.01': 'Cut at random, with the widest gaps: someone may take most of it, or just 0.01',
+  '再随机一个例子': 'Another example', '举个例子：最大 {0}，最小 {1}。点一下换一组，发出时会重新随机': 'For example: most {0}, least {1}. Tap for another; the real one is drawn when you send',
+
+  // Menu
+  '跟随系统': 'Auto', '浅色': 'Light', '深色': 'Dark', '我的': 'My account', '雨额和记录': 'Drops and history', '发红包': 'Send', '红包广场': 'Square', 'LDC 商户': 'LDC merchant',
+  '接入别的站': 'Connect sites', '管理后台': 'Admin', '外观': 'Theme', '语言': 'Language', '鼠标': 'Pointer', '吸附': 'Snap', '系统': 'System', '退出登录': 'Log out',
+
+  // Connect
+  'lafish 红包站': 'lafish', '有格子没填对': 'Something is not filled in right', '数量到上限了，先删掉不用的': 'You have reached the limit. Delete one you do not use', '已经不在了，刷新看看': 'It is gone. Refresh to see',
+  '没成功，再试一次': 'That failed. Try again', '密钥': 'Key', '密钥##tab': 'Keys', '在通知…': 'Notifying…', '没连上': 'no connection', '对方收到了': 'They got it', '没成功：{0}': 'That failed: {0}', '登录后才能用。': 'Log in to use this.',
+  '接入方式': 'Kind', '收款应用': 'Payment apps', '在 lafish 红包站用你的雨额发红包：建一把密钥，贴过去就行。抢到的人在 Drip 登录过才收得到。': 'Send red packets on lafish with your drops: make a key and paste it there. Only people who have logged in to Drip can receive them.',
+  '名字': 'Name', '每天最多转出': 'Daily limit', '不限': 'No limit', '拿到密钥的人能把你的雨额转走，最多到这个上限；留空就是全部余额。上限要比你想发的红包大。只贴给信得过的站，不用了就删。': 'Anyone with the key can move your drops, up to this limit, or your whole balance if it is empty. It must be larger than the red packet you plan to send. Paste it only into sites you trust, and delete it when you are done.',
+  '建一把密钥': 'Make a key', '每天最多 {0}': 'Up to {0} a day', '不限额': 'No limit', '{0} 用过': 'used {0}', '还没用过': 'never used', '确认删除': 'Delete?', '删除': 'Delete',
+  '让你的站能收雨额，用的是易支付接口，跟 LINUX DO Credit 一个样子。付的雨额直接进你的余额，不收手续费。': 'Take drops on your own site through the epay API, just like LINUX DO Credit. Payments go straight to your balance, with no fee.',
+  '付款的人会看到': 'Shown to people who pay', '主页': 'Home page', '通知地址': 'Notify URL', '付完回到': 'Return URL', '保存改动': 'Save', '建一个应用': 'Make an app', '不改了': 'Cancel', '{0} 笔': '{0} paid',
+  '订单': 'Orders', '改': 'Edit', '旧 key 会失效，确认': 'Old key stops. Sure?', '换 key': 'New key', '在读…': 'Loading…', '已退款': 'Refunded', '买家发起了争议，去雨额页处理': 'Disputed. Answer it on the Drops page', '已通知': 'Notified',
+  '在发': 'sending', '，会重试': ', will retry', '没通知到（{0}）{1}': 'Not notified ({0}){1}', '再通知': 'Notify again', '还没有人付过。': 'Nobody has paid yet.', '怎么接': 'How to connect', '易支付地址': 'Epay address', '下单': 'New order', '查单（GET）、退款（POST）': 'Query (GET), refund (POST)',
+  'type 填 epay，签名用 MD5。付完会 GET 你的通知地址，要回 success，没回会再试 5 次。没付的订单 30 分钟过期。买家 7 天内可以发起争议，你 7 天没处理就自动退款；争议中查单的 status 是 0。': 'Set type to epay and sign with MD5. After a payment we GET your notify URL; answer “success”, or we try 5 more times. Unpaid orders expire in 30 minutes. Buyers can dispute for 7 days, and it is refunded if you do not answer within 7 days. A disputed order has status 0.',
+
+  // Home
+  '红包链接': 'a packet link', '打开红包': ' to open it', '帖子链接': 'a topic link', '查看帖子里的红包': ' to see its packets', '口令': 'Passphrase', '口令##box': 'a passphrase', '领取红包': ' to claim one',
+  '大家公开发的红包': 'Red packets anyone can take', '拼手气或均分，可加口令': 'Lucky or equal, with a passphrase if you like', '我的雨额': 'My drops', '余额和记录': 'Balance and history', '填自己的 Credit 应用，直接发 LDC': 'Use your own Credit app to send LDC',
+  '给 lafish 红包站用的密钥、收 💧 的应用': 'Keys for lafish, apps that take 💧', '只有你看得到': 'Only you see this', '没有用这个口令的红包': 'No red packet uses this passphrase', '回车打开这个红包': 'Press Enter to open it', '在找…': 'Looking…',
+  '这个帖子里没有红包': 'No red packets in this topic', '回车用这个口令找红包': 'Press Enter to look up this passphrase', '红包链接、帖子链接、口令或命令': 'Packet link, topic link, passphrase or command', '输入': 'Enter ', '，或输入 / 使用命令': ', or / for commands',
+  '清空': 'Clear', '还剩 {0} / {1} 份': '{0} of {1} left', '抢完了': 'All taken', '快捷入口': 'Shortcuts', '广场': 'Square', '记录': 'History',
+
+  // Merchant
+  'Credit 认得这组密钥，存好了，可以发 LDC 红包了': 'Credit knows this key. Saved: you can send LDC now', '没存：Credit 不认这组 Client ID 和密钥，或者它现在连不上。核对一下再试': 'Not saved: Credit does not accept this Client ID and key, or cannot be reached. Check them and try again',
+  'Client ID 和密钥都要填': 'Fill in both the Client ID and the key', '没存上，再试一次': 'Not saved. Try again', '删掉了，密钥也清了': 'Deleted, key included', '还有 LDC 红包没抢完或没付清，等它们结束再删': 'Some LDC packets are still open or unpaid. Delete it when they are done',
+  '没删掉，再试一次': 'Not deleted. Try again', '应用主页 URL': 'App home URL', '通知 URL': 'Notify URL', '登录后才能配置。': 'Log in to set this up.', '填自己的 Credit 应用，发红包时就能选 LDC：别人抢到，LDC 从你的号直接付给他，不经过本站。': 'Add your own Credit app and you can send LDC: it goes from your account straight to whoever grabs it, not through Drip.',
+  '还没填': 'Not set', '已存好，要换才填': 'Saved. Fill in to change', '检查并保存': 'Check and save', '怎么拿到': 'Where to get it', '先在': 'Create an app in', 'credit.linux.do 的集市': 'the market at credit.linux.do', '创建一个应用，名字随便起': '. Any name will do', '创建后把 Client ID 和密钥填到上面，别的都不用填': 'Then copy its Client ID and key above. Nothing else is needed',
+  '先知道这些': 'Good to know', '拿着这个密钥能从你的号往外发 LDC，最多到你的每日限额。单独给 Drip 建一个应用，不想用了就在这里删掉，再去 Credit 那边重置密钥。': 'This key can send LDC from your account, up to your daily limit. Make an app just for Drip. To stop, delete it here and reset the key at Credit.',
+  '密钥加密后存库，存进去就不再显示。': 'The key is stored encrypted and never shown again.', 'Credit 按你的分发费率从到账里扣手续费，对方收到的会比抢到的少一点。': 'Credit takes your payout fee from what arrives, so people receive a little less than they grab.',
+  '你的余额或当天额度不够时，红包会先暂停；已经抢到的份会留着，补上后自动补发。': 'If your balance or daily limit runs out, the packet pauses. Shares already grabbed are kept and paid once you top up.', '再点一次，确认删除': 'Tap again to delete', '删除商户': 'Delete merchant',
+
+  // A red packet
+  '手慢了，抢完了': 'Too late, all taken', '你已经抢过了': 'You already have a share', '还没到开抢时间': 'It is not open yet', '这个红包已经过期': 'This red packet has expired', '找不到这个红包': 'Red packet not found', '口令不对，再想想': 'Wrong passphrase. Think again', '要先登录': 'Log in first',
+  '自己发的 LDC 红包自己抢不了，Credit 不让付给自己': 'You cannot grab your own LDC packet: Credit does not let you pay yourself', '发的人那边付不出 LDC 了，先暂停': 'The sender has run out of LDC, so it is paused', '你的号还收不了 LDC：先去 credit.linux.do 登录一次。改过用户名的话，在这里重新登录': 'Your account cannot receive LDC yet: log in at credit.linux.do once. If you changed your username, log in here again',
+  '请求来源不对': 'Request from the wrong place', '服务器出错了，等会再试': 'Server error. Try again later', '{0} · {1} 的红包': '{0} · from {1}', '刚试过，过一分钟再来': 'Just tried. Come back in a minute', '还是不行：{0}': 'Still not working: {0}', '还有 {0} 份在等 Credit 答复': '{0} still waiting for Credit',
+  '都付出去了': 'All paid', '没连上，再试一次': 'No connection. Try again', '{0} 小时 {1} 分': '{0} h {1} min', '{0} 分 {1} 秒': '{0} min {1} s', '{0} 秒': '{0} s', '加好了，现在有 {0} 个口令': 'Added. It now has {0} passphrases', '加不了：最多 32 个，而且要红包还没结束': 'Cannot add: 32 at most, and only while it is open', '没加上，再试一次': 'Not added. Try again',
+  '你抢到了': 'You got', '已进雨额': 'Added to your drops', '抢到时已存进雨额': 'Added to your drops when you grabbed it', '已付到你的 Credit，扣完手续费到账': 'Paid to your Credit, less its fee', '发的人暂时付不出来，这份给你留着，会自动补发': 'The sender cannot pay right now. Your share is kept and will be paid', '在等 Credit 确认': 'Waiting for Credit', '{0} 的红包': 'From {0}',
+  '拼手气': 'Lucky', '均分': 'Equal', ' · 均值 ±{0}%': ' · average ±{0}%', ' · 随机切': ' · wild', ' · 二倍均值': ' · classic', '拆红包': 'Open the red packet', '拆': 'Open', '结束': 'Over', '抢完': 'Gone', '暂停': 'Paused', '已发': 'Sent', '等等': 'Wait', '输入口令': 'Enter the passphrase', '提示：': 'Hint: ', '去 Drip 抢': 'Grab it on Drip', '登录后抢': 'Log in to grab', '开抢还有': 'Opens in',
+  '发的人那边付不出 LDC 了。他补上以后，刷新就能继续抢。': 'The sender has run out of LDC. Once they top up, refresh to go on.', 'LDC 从你的 Credit 直接付给抢到的人。': 'LDC goes from your Credit straight to whoever grabs it.', '已抢 {0} 份，共 {1} 份': '{0} of {1} taken', '已结束': 'Over', '还剩': 'Left:', '/ {0} 份': '/ {0}', '链接已复制': 'Link copied', '分享链接': 'Share link',
+  '付不出去：{0}': 'Cannot pay: {0}', '有几份还没付清': 'Some shares are not paid yet', '，红包先暂停了': ', and the packet is paused', '{0} 份等着付{1}。余额或密钥弄好后点一下，不点的话大约每半小时也会自动重试。': '{0} waiting to be paid{1}. Fix the balance or key and tap here. We also retry about every half hour.', '在付…': 'Paying…', '现在补发': 'Pay them now',
+  '口令 · 现在有 {0} 个': 'Passphrases · {0} now', '算了': 'Never mind', '加进去': 'Add', '再加几个口令': 'Add passphrases', '口令只存了哈希，加过的看不到原文。': 'Only hashes are stored, so earlier ones cannot be shown.', '手气王和手速王': 'Luckiest and fastest', '手气王': 'Luckiest', '手气王 · 暂时领先': 'Luckiest so far', '手速王': 'Fastest', '谁抢到了': 'Who got it',
+
+  // Paying
+  '有争议没还清，先不能付': 'Settle your dispute before paying', '有一部分雨额因为争议冻结了，不够付': 'Some drops are frozen by a dispute, so there is not enough', '这笔订单过期了，回原来的站重新下单': 'This order has expired. Order again on the site you came from', '这笔已经付过了': 'Already paid', '这笔订单不在了': 'This order is gone', '没连上，刷新再试': 'No connection. Refresh and try again', '没成功，刷新看看这笔的状态': 'That failed. Refresh to see where it stands', '没连上。先刷新看看付没付成，再试': 'No connection. Refresh to see whether it went through before you try again',
+  '找不到这笔订单': 'Order not found', '可能过期了，或者对方关掉了收款。': 'It may have expired, or the seller closed the app.', '{0} · 收款人 @{1}': '{0} · paid to @{1}', '付好了': 'Paid', '回到 {0}': 'Back to {0}', '争议中': 'In dispute', '卖家拒绝了争议': 'The seller refused the dispute', '争议已撤销': 'Dispute withdrawn', '原因：': 'Reason: ', '卖家：': 'Seller: ',
+  '卖家 {0} 前没处理，就自动退给你。': 'If the seller does nothing by {0}, you get it back.', '{0} 前没处理，会自动退给买家。': 'If nothing is done by {0}, the buyer gets it back.', '解决了，撤销争议': 'Solved, withdraw the dispute', '哪里有问题？卖家会看到': 'What is wrong? The seller will see this', '争议原因': 'Reason for the dispute', '发起争议': 'Open a dispute', '东西没给或不对？发起争议': 'Not delivered, or not right? Open a dispute',
+  '这笔订单过期了，回原来的站重新下单。': 'This order has expired. Order again on the site you came from.', '用 LINUX DO 登录后付款': 'Log in with LINUX DO to pay', '你有 {0}，不够付': 'You have {0}, which is not enough', '去转入': 'Deposit', '确认付款': 'Pay', '这是你自己的应用，付了余额不变，适合试一下。': 'This is your own app. Paying leaves your balance as it is, so it is good for a test.', '雨额直接付给收款人。有问题，7 天内可以在这个页面发起争议。': 'Drops go straight to the seller. If something is wrong, you can open a dispute here within 7 days.',
+
+  // Sending
+  '1 小时': '1 hour', '6 小时': '6 hours', '1 天': '1 day', '3 天': '3 days', '7 天': '7 days', '先填个总额': 'Enter a total', '一个红包最多 1000000': '1000000 at most', '每份至少 0.01，{0} 份至少要 {1}': 'At least 0.01 each: {0} shares need {1}', '先配置你的 LDC 商户': 'Set up your LDC merchant first', '雨额不够，还差 {0}': 'Not enough drops: {0} short', '写一句祝福': 'Write a wish', '选个开抢时间': 'Choose when it opens', '帖子链接认不出来': 'That is not a topic link',
+  '有一部分雨额因为争议冻结了，去雨额页看看': 'Some drops are frozen by a dispute. See the Drops page', '有争议没还清，先不能发红包': 'Settle your dispute before sending', '没发出去，再试一次': 'Not sent. Try again', '发红包要先登录。': 'Log in to send a red packet.', '发什么': 'Currency', '要先': 'First ', '填好自己的 Credit 应用': 'add your own Credit app', '。': '.',
+  '从你的 Credit 直接付给抢到的人，本站不经手也不垫付。Credit 会从到账里扣手续费，还占你的每日限额。': 'Paid from your Credit straight to whoever grabs it; Drip never holds it. Credit takes its fee from what arrives, and it counts towards your daily limit.', '类型': 'Type', '总额': 'Total', '份数': 'Shares', '少一份': 'One less', '多一份': 'One more', '祝福': 'Wish', '冬至快乐，见者有份': 'Happy solstice, one each', '每人': 'Each gets',
+  '出现在广场': 'Show on the Square', '所有人都能在广场看到': 'Everyone can see it', '关着时，只有拿到链接的人能抢': 'When off, only people with the link can grab it', '帖子': 'Topic', '可选：linux.do/t/… 帖子链接': 'Optional: linux.do/t/…', '几个口令开同一个红包，每人只能抢一次。粘贴多行会拆开': 'Any of them opens it, once per person. Pasted lines are split', '知道口令的人才能抢': 'Only people who know it can grab', '提示': 'Hint', '可选：口令藏在一楼最后一句': 'Optional: look at the first post', '定时开抢': 'Open later',
+  '多久后退回': 'Return after', '没抢完的部分不会扣你的 LDC，': 'What nobody takes is never charged. ', '没抢完的部分，': 'What nobody takes ', '红包结束': 'The packet closes', '自动退回': 'comes back', '{0}开抢 {1}后{2}': '{0}{2} {1} after opening', '有人抢到才从你的 Credit 扣，先确认余额够 {0}': 'Charged to your Credit only when someone grabs. Make sure it has {0}', '发完雨额还剩': 'Drops left after this:', '塞进红包 ·': 'Send ·',
+
+  // Square and wallet
+  '发红包时打开「出现在广场」的才会在这里。': 'Only packets sent with “Show on the Square” are here.', '广场上暂时没有红包。': 'No red packets here right now.', '抢到': 'Grabbed', '退回': 'Returned', '测试发放': 'Test drops', '站长调整': 'Adjusted by the admin', '收到转账': 'Received', '转账': 'Transfer', '争议': 'Dispute',
+  '在向 Credit 确认这笔转入…': 'Checking this deposit with Credit…', '转入到账了': 'Your deposit is in', '还没看到付款。付了的话，过几分钟会自动到账。': 'No payment yet. If you paid, it arrives by itself in a few minutes.', '登录后才能看。': 'Log in to see this.', '雨额 · 1': 'Drops · 1', '领 100 测试雨额': 'Get 100 test drops',
+  '你有转入在 Credit 发起了争议，还差 {0} 雨额没扣回。还清之前不能发红包和转出，之后收到的雨额会先拿来还；撤销争议会自动退回。': 'You disputed a deposit at Credit, and {0} drops are still owed. Until then you cannot send or withdraw, and drops you receive go towards it. Withdraw the dispute and you get them back.', '还没有记录。': 'Nothing yet.', '私信提醒': 'Messages', '重新登录一次就能收到': 'Log in again to get them', '争议、冻结、LDC 红包付不出去时，会在 LINUX DO 私信你': 'We message you on LINUX DO about disputes, freezes and LDC packets that cannot pay', '有事时私信我': 'Message me when needed', '争议、冻结、LDC 红包付不出去时，在 LINUX DO 私信你': 'On LINUX DO, about disputes, freezes and LDC packets that cannot pay',
+};

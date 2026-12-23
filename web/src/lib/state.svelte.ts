@@ -36,6 +36,9 @@ addEventListener('popstate', () => swapTo(location.pathname, false));
 
 addEventListener('pageshow', () => delete document.documentElement.dataset.leaving);
 
+// Links and pictures are controls here: dragging one must not tear off the browser's title-and-address label.
+addEventListener('dragstart', (e) => { if (e.target instanceof Element && e.target.closest('a, img')) e.preventDefault(); });
+
 // Same-origin links stay in the app.
 addEventListener('click', (e) => {
   if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;

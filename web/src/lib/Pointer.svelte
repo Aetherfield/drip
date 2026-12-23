@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { startPointer } from './pointer.svelte';
+  import { startPointer } from './snap.svelte';
 </script>
 
 <div class="dot" aria-hidden="true" {@attach startPointer}></div>
@@ -10,7 +10,8 @@
     background: rgba(120, 120, 128, 0.5); transition: opacity 0.3s ease, background 0.2s ease; will-change: transform, width, height;
     view-transition-name: pointer;
   }
-  .dot:global([data-on='control']) { background: rgba(120, 120, 128, 0.22); }
+  /* Over a control it tints what is behind and leaves the words and the picture clear. */
+  .dot:global([data-on='control']) { background: rgba(120, 120, 128, 0.22); mix-blend-mode: var(--over); }
   .dot:global([data-on='text']) { background: var(--blue); }
   .dot:global(.down) { background: rgba(120, 120, 128, 0.62); }
   .dot:global(.down[data-on='control']) { background: rgba(120, 120, 128, 0.36); }

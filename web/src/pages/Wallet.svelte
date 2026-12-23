@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t, locale } from '../lib/i18n.svelte';
   import { onMount } from 'svelte';
   import { slide } from 'svelte/transition';
   import Amount from '../lib/Amount.svelte';
@@ -14,7 +15,7 @@
   let panel = $state<'in' | 'out' | null>(null);
   let banner = $state('');
   const toggle = (d: 'in' | 'out') => (panel = panel === d ? null : d);
-  const KIND: Record<string, string> = { send: '发红包', grab: '抢到', refund: '退回', mint: '测试发放', adjust: '站长调整', transfer_in: '收到转账', transfer_out: '转账', deposit: '转入', withdraw: '转出', dispute: '争议' };
+  const KIND: Record<string, string> = { send: t('发红包'), grab: t('抢到'), refund: t('退回'), mint: t('测试发放'), adjust: t('站长调整'), transfer_in: t('收到转账'), transfer_out: t('转账'), deposit: t('转入'), withdraw: t('转出'), dispute: t('争议') };
 
   async function load() {
     if (!session.me?.user) return;
@@ -27,13 +28,13 @@
     let id: string | null = null;
     try { id = sessionStorage.getItem(KEY); sessionStorage.removeItem(KEY); } catch {}
     if (!id || !session.me?.user) return;
-    banner = '在向 Credit 确认这笔转入…';
+    banner = t('在向 Credit 确认这笔转入…');
     for (let i = 0; i < 5; i++) {
       const r = await api<{ status: string }>(`/credit/check/${id}`, { body: {} }).catch(() => null);
-      if (r?.status === 'done') { banner = '转入到账了'; await refreshMe(); load(); return; }
+      if (r?.status === 'done') { banner = t('转入到账了'); await refreshMe(); load(); return; }
       await new Promise((ok) => setTimeout(ok, 2000));
     }
-    banner = '还没看到付款。付了的话，过几分钟会自动到账。';
+    banner = t('还没看到付款。付了的话，过几分钟会自动到账。');
   }
   onMount(async () => { if (session.loading) await refreshMe(); load(); followUp(); });
 
@@ -42,32 +43,32 @@
     try { await api('/letters', { body: { on } }); if (session.me) session.me.letters = on ? 'on' : 'off'; } catch { await refreshMe(); }
   }
   async function logout() { await api('/auth/logout', { method: 'POST', body: {} }); await refreshMe(); go('/'); }
-  const when = (s: string) => new Date(s).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+  const when = (s: string) => new Date(s).toLocaleString(locale(), { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 </script>
 
 <main class="page">
   {#if !session.me?.user}
     {#if !session.loading}
-      <h1 class="large-title">雨额</h1>
-      <p class="subhead">登录后才能看。</p>
-      <a class="btn btn-dark" href={loginUrl()}>用 LINUX DO 登录</a>
+      <h1 class="large-title">{t('雨额')}</h1>
+      <p class="subhead">{t('登录后才能看。')}</p>
+      <a class="btn btn-dark" href={loginUrl()}>{t('用 LINUX DO 登录')}</a>
     {/if}
   {:else}
-    <p class="footnote">雨额 · 1<span class="drop"></span> = 1 LDC</p>
+    <p class="footnote">{t('雨额 · 1')}<span class="drop"></span> = 1 LDC</p>
     <div class="bal"><Amount value={session.me.balance ?? '0.00'} size={48} tween /></div>
     <div class="acts">
-      <a class="btn btn-dark" href="/send">发红包</a>
-      {#if credit?.depositOn}<button class="btn btn-plain" aria-expanded={panel === 'in'} onclick={() => toggle('in')}>转入</button>{/if}
-      {#if credit?.withdrawOn}<button class="btn btn-plain" aria-expanded={panel === 'out'} onclick={() => toggle('out')}>转出</button>{/if}
-      {#if session.me.canMint}<button class="btn btn-plain" onclick={mint}>领 100 测试雨额</button>{/if}
+      <a class="btn btn-dark" href="/send">{t('发红包')}</a>
+      {#if credit?.depositOn}<button class="btn btn-plain" aria-expanded={panel === 'in'} onclick={() => toggle('in')}>{t('转入')}</button>{/if}
+      {#if credit?.withdrawOn}<button class="btn btn-plain" aria-expanded={panel === 'out'} onclick={() => toggle('out')}>{t('转出')}</button>{/if}
+      {#if session.me.canMint}<button class="btn btn-plain" onclick={mint}>{t('领 100 测试雨额')}</button>{/if}
     </div>
-    {#if session.me.owed}<p class="frozen">你有转入在 Credit 发起了争议，还差 {session.me.owed} 雨额没扣回。还清之前不能发红包和转出，之后收到的雨额会先拿来还；撤销争议会自动退回。</p>{/if}
+    {#if session.me.owed}<p class="frozen">{t('你有转入在 Credit 发起了争议，还差 {0} 雨额没扣回。还清之前不能发红包和转出，之后收到的雨额会先拿来还；撤销争议会自动退回。', session.me.owed)}</p>{/if}
     <Notices ondone={async () => { await refreshMe(); load(); }} />
     {#if banner}<p class="footnote" role="status" transition:slide={unfold()}>{banner}</p>{/if}
-    {#if credit && !credit.depositOn && !credit.withdrawOn}<p class="footnote">转入、转出 Credit 还没开放。</p>{/if}
+    {#if credit && !credit.depositOn && !credit.withdrawOn}<p class="footnote">{t('转入、转出 Credit 还没开放。')}</p>{/if}
     {#if credit && panel}{#key panel}<div transition:slide={unfold()}><CreditPanel dir={panel} {credit} balance={session.me.balance ?? '0.00'} ondone={async () => { await refreshMe(); load(); }} /></div>{/key}{/if}
 
-    <h2 class="section-head">记录</h2>
+    <h2 class="section-head">{t('记录')}</h2>
     {#if items && items.length}
       <div class="group">
         {#each items as it, i (it.id)}
@@ -79,22 +80,22 @@
         {/each}
       </div>
     {:else if items}
-      <p class="footnote under">还没有记录。</p>
+      <p class="footnote under">{t('还没有记录。')}</p>
     {:else}
       <div class="bone" style="height: 208px" aria-busy="true"></div>
     {/if}
     {#if session.me.letters}
-      <h2 class="section-head">私信提醒</h2>
+      <h2 class="section-head">{t('私信提醒')}</h2>
       <div class="group">
         {#if session.me.letters === 'relogin'}
-          <a class="row" href={loginUrl('/wallet')}><span class="grow"><span>重新登录一次就能收到</span><span class="footnote">争议、冻结、LDC 红包付不出去时，会在 LINUX DO 私信你</span></span></a>
+          <a class="row" href={loginUrl('/wallet')}><span class="grow"><span>{t('重新登录一次就能收到')}</span><span class="footnote">{t('争议、冻结、LDC 红包付不出去时，会在 LINUX DO 私信你')}</span></span></a>
         {:else}
-          <label class="row"><span class="grow"><span>有事时私信我</span><span class="footnote">争议、冻结、LDC 红包付不出去时，在 LINUX DO 私信你</span></span>
+          <label class="row"><span class="grow"><span>{t('有事时私信我')}</span><span class="footnote">{t('争议、冻结、LDC 红包付不出去时，在 LINUX DO 私信你')}</span></span>
             <input type="checkbox" class="switch" checked={session.me.letters === 'on'} onchange={(e) => letters(e.currentTarget.checked)} /></label>
         {/if}
       </div>
     {/if}
-    <button class="btn btn-plain logout" onclick={logout}>退出登录</button>
+    <button class="btn btn-plain logout" onclick={logout}>{t('退出登录')}</button>
   {/if}
 </main>
 

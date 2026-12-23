@@ -1,5 +1,6 @@
 <script lang="ts">
   // Pick how a 拼手气 红包 is cut, and see one example made by the very code the server runs.
+  import { t } from './i18n.svelte';
   import { slide } from 'svelte/transition';
   import Icon from './Icon.svelte';
   import Seg from './Seg.svelte';
@@ -21,22 +22,22 @@
 </script>
 
 <div class="rule">
-  <Seg label="拼手气算法" bind:value={rule} options={[['double', '二倍均值'], ['band', '均值 ±%'], ['cut', '随机切']]} small />
+  <Seg label={t('拼手气算法')} bind:value={rule} options={[['double', t('二倍均值')], ['band', t('均值 ±%')], ['cut', t('随机切')]]} small />
   {#if rule === 'band'}
     <label class="spread" transition:slide={unfold()}>
       <span class="num">±{spread}%</span>
-      <input type="range" min="1" max="100" bind:value={spread} aria-label="上下浮动百分比" />
+      <input type="range" min="1" max="100" bind:value={spread} aria-label={t('上下浮动百分比')} />
     </label>
   {/if}
   <p class="footnote">
-    {#if rule === 'double'}每份在 0.01 到剩余均值的两倍之间随机，微信那种
-    {:else if rule === 'band'}{range ? `每份都在 ${f(range[0])} 到 ${f(range[1])} 之间` : '每份都离均值不远'}
-    {:else}随机下刀，差距最大：可能有人拿走一大半，也可能只有 0.01{/if}
+    {#if rule === 'double'}{t('每份在 0.01 到剩余均值的两倍之间随机，微信那种')}
+    {:else if rule === 'band'}{range ? t('每份都在 {0} 到 {1} 之间', f(range[0]), f(range[1])) : t('每份都离均值不远')}
+    {:else}{t('随机下刀，差距最大：可能有人拿走一大半，也可能只有 0.01')}{/if}
   </p>
   {#if bars.length > 1}
-    <button type="button" class="demo" onclick={() => roll++} aria-label="再随机一个例子">
+    <button type="button" class="demo" onclick={() => roll++} aria-label={t('再随机一个例子')}>
       <span class="bars" aria-hidden="true">{#each bars as x, i (i)}<i class={{ top: x === top }} style="height:{Math.max(4, (x / top) * 100)}%"></i>{/each}</span>
-      <span class="footnote cap"><Icon icon="dice" size={12} /> 举个例子：最大 {f(top)}，最小 {f(Math.min(...shares))}。点一下换一组，发出时会重新随机</span>
+      <span class="footnote cap"><Icon icon="dice" size={12} /> {t('举个例子：最大 {0}，最小 {1}。点一下换一组，发出时会重新随机', f(top), f(Math.min(...shares)))}</span>
     </button>
   {/if}
 </div>

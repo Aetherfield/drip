@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from '../lib/i18n.svelte';
   import { onMount } from 'svelte';
   import Amount from '../lib/Amount.svelte';
   import { api, type SquareItem } from '../lib/api';
@@ -9,22 +10,22 @@
 </script>
 
 <main class="page">
-  <h1 class="large-title">广场</h1>
-  <p class="footnote">发红包时打开「出现在广场」的才会在这里。</p>
+  <h1 class="large-title">{t('广场')}</h1>
+  <p class="footnote">{t('发红包时打开「出现在广场」的才会在这里。')}</p>
   {#if items && items.length}
     <div class="list">
       {#each items as it, i (it.code)}
         <a class="card rise" style="--i:{i}" href="/r/{it.code}">
-          <span class="footnote">{it.sender} · {it.kind === 'lucky' ? '拼手气' : '均分'}</span>
+          <span class="footnote">{it.sender} · {it.kind === 'lucky' ? t('拼手气') : t('均分')}</span>
           <span class="title2">{it.title}</span>
-          <span class="meta"><Amount value={it.total} unit={it.currency} /> <span class="footnote">{it.left > 0 ? `还剩 ${it.left} / ${it.count} 份` : '抢完了'}</span></span>
+          <span class="meta"><Amount value={it.total} unit={it.currency} /> <span class="footnote">{it.left > 0 ? t('还剩 {0} / {1} 份', it.left, it.count) : t('抢完了')}</span></span>
         </a>
       {/each}
     </div>
   {:else if !items}
     <div class="list" aria-busy="true">{#each [0, 1, 2] as i}<div class="bone" style="height: 116px; opacity: {1 - i * 0.3}"></div>{/each}</div>
   {:else}
-    <p class="subhead empty">广场上暂时没有红包。</p>
+    <p class="subhead empty">{t('广场上暂时没有红包。')}</p>
   {/if}
 </main>
 

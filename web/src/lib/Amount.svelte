@@ -1,5 +1,6 @@
 <script lang="ts">
   // A number followed by our 💧 mark. With `tween`, each digit is a wheel that rolls to its new place.
+  import { t } from './i18n.svelte';
   let { value, size, tween = false, from, unit = 'drip' }: { unit?: 'drip' | 'ldc'; value: string; size?: number; tween?: boolean; from?: string } = $props();
   // `from`: start there on first paint, then roll to the value.
   let started = $state(false);
@@ -25,7 +26,7 @@
   const chars = $derived([...shown].map((ch, i, a) => ({ ch, k: a.length - i })));
 </script>
 
-<span class="amt" style:font-size={size ? `${size}px` : null}>{#if tween}<span class={['num', { rolling }]} aria-label={value} role="img">{#each chars as c (c.k)}{#if /\d/.test(c.ch)}<span class="w"><span class="still">{c.ch}</span><span class="strip" style="--d:{c.ch}; --k:{c.k}">{#each '0123456789' as d}<span>{d}</span>{/each}</span></span>{:else}<span>{c.ch}</span>{/if}{/each}</span>{:else}<span class="num">{value}</span>{/if}{#if unit === 'ldc'}<span class="ldc">LDC</span>{:else}<span class="drop" role="img" aria-label="雨额"></span>{/if}</span>
+<span class="amt" style:font-size={size ? `${size}px` : null}>{#if tween}<span class={['num', { rolling }]} aria-label={value} role="img">{#each chars as c (c.k)}{#if /\d/.test(c.ch)}<span class="w"><span class="still">{c.ch}</span><span class="strip" style="--d:{c.ch}; --k:{c.k}">{#each '0123456789' as d}<span>{d}</span>{/each}</span></span>{:else}<span>{c.ch}</span>{/if}{/each}</span>{:else}<span class="num">{value}</span>{/if}{#if unit === 'ldc'}<span class="ldc">LDC</span>{:else}<span class="drop" role="img" aria-label={t('雨额')}></span>{/if}</span>
 
 <style>
   .amt { white-space: nowrap; }

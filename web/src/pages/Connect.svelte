@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t, locale } from '../lib/i18n.svelte';
   import { onMount } from 'svelte';
   import { slide } from 'svelte/transition';
   import Amount from '../lib/Amount.svelte';
@@ -19,7 +20,7 @@
   let button = $state<HTMLButtonElement>();
   let sure = $state('');
 
-  let keyName = $state('lafish 红包站');
+  let keyName = $state(t('lafish 红包站'));
   let limit = $state('100');
   const BLANK = { name: '', homeUrl: '', notifyUrl: '', returnUrl: '' };
   let form = $state({ ...BLANK });
@@ -30,19 +31,19 @@
 
   const load = async () => { d = await api('/connect'); };
   onMount(async () => { if (session.loading) await refreshMe(); if (session.me?.user) load(); });
-  const when = (s: string) => new Date(s).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
-  const ERR: Record<string, string> = { bad_input: '有格子没填对', too_many: '数量到上限了，先删掉不用的', missing: '已经不在了，刷新看看' };
+  const when = (s: string) => new Date(s).toLocaleString(locale(), { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+  const ERR: Record<string, string> = { bad_input: t('有格子没填对'), too_many: t('数量到上限了，先删掉不用的'), missing: t('已经不在了，刷新看看') };
 
   async function run(f: () => Promise<void>) {
     if (busy) return;
     busy = true; msg = '';
     try { await f(); await load(); }
-    catch (e) { msg = (e instanceof ApiError && ERR[e.code]) || '没成功，再试一次'; shake(button); }
+    catch (e) { msg = (e instanceof ApiError && ERR[e.code]) || t('没成功，再试一次'); shake(button); }
     finally { busy = false; }
   }
   const makeKey = (e: SubmitEvent) => { e.preventDefault(); run(async () => {
     const r = await api<{ key: string }>('/keys', { body: { name: keyName, limit: limit.trim() || null } });
-    made = [['密钥', r.key]];
+    made = [[t('密钥'), r.key]];
   }); };
   const saveApp = (e: SubmitEvent) => { e.preventDefault(); run(async () => {
     if (editing) { await api(`/apps/${editing}`, { body: form }); editing = null; }
@@ -61,81 +62,81 @@
     orders = (await api<{ items: Order[] }>(`/apps/${a.pid}/orders`)).items;
   }
   async function tell(a: App, o: Order) {
-    told = '在通知…';
-    const r = await api<{ ok: boolean; note: string | null }>(`/apps/${a.pid}/notify/${o.id}`, { body: {} }).catch(() => ({ ok: false, note: '没连上' }));
-    told = r.ok ? '对方收到了' : `没成功：${r.note}`;
+    told = t('在通知…');
+    const r = await api<{ ok: boolean; note: string | null }>(`/apps/${a.pid}/notify/${o.id}`, { body: {} }).catch(() => ({ ok: false, note: t('没连上') }));
+    told = r.ok ? t('对方收到了') : t('没成功：{0}', r.note);
     orders = (await api<{ items: Order[] }>(`/apps/${a.pid}/orders`)).items;
   }
 </script>
 
 <main class="page">
-  <h1 class="large-title">接入别的站</h1>
+  <h1 class="large-title">{t('接入别的站')}</h1>
   {#if !session.me?.user}
-    {#if !session.loading}<p class="subhead">登录后才能用。</p><a class="btn btn-dark" href={loginUrl()}>用 LINUX DO 登录</a>{/if}
+    {#if !session.loading}<p class="subhead">{t('登录后才能用。')}</p><a class="btn btn-dark" href={loginUrl()}>{t('用 LINUX DO 登录')}</a>{/if}
   {:else if !d}
     <div class="bone" style="height: 200px; margin-top: 20px" aria-busy="true"></div>
   {:else}
     <div class="stack">
-      <Seg label="接入方式" bind:value={tab} options={[['keys', '密钥'], ['apps', '收款应用']]} onpick={() => (msg = '')} />
+      <Seg label={t('接入方式')} bind:value={tab} options={[['keys', t('密钥##tab')], ['apps', t('收款应用')]]} onpick={() => (msg = '')} />
       {#if made}<Secret items={made} ondone={() => (made = null)} />{/if}
 
       {#if tab === 'keys'}
-        <p class="subhead lead">在 lafish 红包站用你的雨额发红包：建一把密钥，贴过去就行。抢到的人在 Drip 登录过才收得到。</p>
+        <p class="subhead lead">{t('在 lafish 红包站用你的雨额发红包：建一把密钥，贴过去就行。抢到的人在 Drip 登录过才收得到。')}</p>
         <form onsubmit={makeKey}>
           <div class="group">
-            <label class="row"><span class="k">名字</span><input bind:value={keyName} maxlength="30" /></label>
-            <label class="row"><span class="k">每天最多转出</span><input class="num" inputmode="decimal" bind:value={limit} placeholder="不限" /><span class="drop" aria-hidden="true"></span></label>
+            <label class="row"><span class="k">{t('名字')}</span><input bind:value={keyName} maxlength="30" /></label>
+            <label class="row"><span class="k">{t('每天最多转出')}</span><input class="num" inputmode="decimal" bind:value={limit} placeholder={t('不限')} /><span class="drop" aria-hidden="true"></span></label>
           </div>
-          <p class="footnote warn">拿到密钥的人能把你的雨额转走，最多到这个上限；留空就是全部余额。上限要比你想发的红包大。只贴给信得过的站，不用了就删。</p>
-          <button class="btn btn-dark" bind:this={button} disabled={busy || !keyName.trim()}>建一把密钥</button>
+          <p class="footnote warn">{t('拿到密钥的人能把你的雨额转走，最多到这个上限；留空就是全部余额。上限要比你想发的红包大。只贴给信得过的站，不用了就删。')}</p>
+          <button class="btn btn-dark" bind:this={button} disabled={busy || !keyName.trim()}>{t('建一把密钥')}</button>
         </form>
         {#if d.keys.length}
           <div class="group">
             {#each d.keys as k (k.id)}
               <div class="row" transition:slide={unfold()}>
-                <span class="grow"><span>{k.name} <span class="footnote code">…{k.tail}</span></span><span class="footnote">{k.limit ? `每天最多 ${k.limit}` : '不限额'} · {k.usedAt ? `${when(k.usedAt)} 用过` : '还没用过'}</span></span>
-                <button class="small del" disabled={busy} onclick={() => twice(k.id, async () => { await api(`/keys/${k.id}`, { method: 'DELETE', body: {} }); })}>{sure === k.id ? '确认删除' : '删除'}</button>
+                <span class="grow"><span>{k.name} <span class="footnote code">…{k.tail}</span></span><span class="footnote">{k.limit ? t('每天最多 {0}', k.limit) : t('不限额')} · {k.usedAt ? t('{0} 用过', when(k.usedAt)) : t('还没用过')}</span></span>
+                <button class="small del" disabled={busy} onclick={() => twice(k.id, async () => { await api(`/keys/${k.id}`, { method: 'DELETE', body: {} }); })}>{sure === k.id ? t('确认删除') : t('删除')}</button>
               </div>
             {/each}
           </div>
         {/if}
       {:else}
-        <p class="subhead lead">让你的站能收雨额，用的是易支付接口，跟 LINUX DO Credit 一个样子。付的雨额直接进你的余额，不收手续费。</p>
+        <p class="subhead lead">{t('让你的站能收雨额，用的是易支付接口，跟 LINUX DO Credit 一个样子。付的雨额直接进你的余额，不收手续费。')}</p>
         <form onsubmit={saveApp}>
           <div class="group">
-            <label class="row"><span class="k">名字</span><input bind:value={form.name} maxlength="30" placeholder="付款的人会看到" /></label>
-            <label class="row"><span class="k">主页</span><input bind:value={form.homeUrl} inputmode="url" placeholder="https://" /></label>
-            <label class="row"><span class="k">通知地址</span><input bind:value={form.notifyUrl} inputmode="url" placeholder="https://" /></label>
-            <label class="row"><span class="k">付完回到</span><input bind:value={form.returnUrl} inputmode="url" placeholder="https://" /></label>
+            <label class="row"><span class="k">{t('名字')}</span><input bind:value={form.name} maxlength="30" placeholder={t('付款的人会看到')} /></label>
+            <label class="row"><span class="k">{t('主页')}</span><input bind:value={form.homeUrl} inputmode="url" placeholder="https://" /></label>
+            <label class="row"><span class="k">{t('通知地址')}</span><input bind:value={form.notifyUrl} inputmode="url" placeholder="https://" /></label>
+            <label class="row"><span class="k">{t('付完回到')}</span><input bind:value={form.returnUrl} inputmode="url" placeholder="https://" /></label>
           </div>
-          <button class="btn btn-dark" bind:this={button} disabled={busy || !form.name.trim() || !form.homeUrl || !form.notifyUrl || !form.returnUrl}>{editing ? '保存改动' : '建一个应用'}</button>
-          {#if editing}<button type="button" class="btn btn-plain" onclick={() => { editing = null; form = { ...BLANK }; }}>不改了</button>{/if}
+          <button class="btn btn-dark" bind:this={button} disabled={busy || !form.name.trim() || !form.homeUrl || !form.notifyUrl || !form.returnUrl}>{editing ? t('保存改动') : t('建一个应用')}</button>
+          {#if editing}<button type="button" class="btn btn-plain" onclick={() => { editing = null; form = { ...BLANK }; }}>{t('不改了')}</button>{/if}
         </form>
         {#each d.apps as a (a.pid)}
           <section class="group" transition:slide={unfold()}>
-            <div class="row"><span class="grow"><span class="headline">{a.name}</span><span class="footnote code v">pid <span class="copy whole">{a.pid}</span></span></span><span class="end"><Amount value={a.sum} /><span class="footnote">{a.paid} 笔</span></span></div>
+            <div class="row"><span class="grow"><span class="headline">{a.name}</span><span class="footnote code v">pid <span class="copy whole">{a.pid}</span></span></span><span class="end"><Amount value={a.sum} /><span class="footnote">{t('{0} 笔', a.paid)}</span></span></div>
             <div class="row acts">
-              <button class="small" onclick={() => showOrders(a)} aria-expanded={shown === a.pid}>订单</button>
-              <button class="small" onclick={() => { editing = a.pid; form = { name: a.name, homeUrl: a.homeUrl, notifyUrl: a.notifyUrl, returnUrl: a.returnUrl }; scrollTo({ top: 0, behavior: 'smooth' }); }}>改</button>
-              <button class="small" disabled={busy} onclick={() => reset(a)}>{sure === 'r' + a.pid ? '旧 key 会失效，确认' : '换 key'}</button>
-              <button class="small del" disabled={busy} onclick={() => twice(a.pid, async () => { await api(`/apps/${a.pid}`, { method: 'DELETE', body: {} }); })}>{sure === a.pid ? '确认删除' : '删除'}</button>
+              <button class="small" onclick={() => showOrders(a)} aria-expanded={shown === a.pid}>{t('订单')}</button>
+              <button class="small" onclick={() => { editing = a.pid; form = { name: a.name, homeUrl: a.homeUrl, notifyUrl: a.notifyUrl, returnUrl: a.returnUrl }; scrollTo({ top: 0, behavior: 'smooth' }); }}>{t('改')}</button>
+              <button class="small" disabled={busy} onclick={() => reset(a)}>{sure === 'r' + a.pid ? t('旧 key 会失效，确认') : t('换 key')}</button>
+              <button class="small del" disabled={busy} onclick={() => twice(a.pid, async () => { await api(`/apps/${a.pid}`, { method: 'DELETE', body: {} }); })}>{sure === a.pid ? t('确认删除') : t('删除')}</button>
             </div>
             {#if shown === a.pid}<div transition:slide={unfold()}>
-              {#if !orders}<div class="row footnote">在读…</div>
+              {#if !orders}<div class="row footnote">{t('在读…')}</div>
               {:else}{#each orders as o (o.id)}
-                <div class="row line"><span class="grow"><span class="copy">{o.name}</span><span class="footnote">{o.payer} · {when(o.at)} · {o.status === 'refunded' ? '已退款' : o.disputed ? '买家发起了争议，去雨额页处理' : o.notified ? '已通知' : `没通知到（${o.note ?? '在发'}）${o.retrying ? '，会重试' : ''}`}</span></span>
-                  {#if o.status === 'paid' && !o.notified}<button class="small" onclick={() => tell(a, o)}>再通知</button>{/if}<Amount value={o.amount} /></div>
-              {:else}<div class="row line footnote">还没有人付过。</div>{/each}{/if}
+                <div class="row line"><span class="grow"><span class="copy">{o.name}</span><span class="footnote">{o.payer} · {when(o.at)} · {o.status === 'refunded' ? t('已退款') : o.disputed ? t('买家发起了争议，去雨额页处理') : o.notified ? t('已通知') : t('没通知到（{0}）{1}', o.note ?? t('在发'), o.retrying ? t('，会重试') : '')}</span></span>
+                  {#if o.status === 'paid' && !o.notified}<button class="small" onclick={() => tell(a, o)}>{t('再通知')}</button>{/if}<Amount value={o.amount} /></div>
+              {:else}<div class="row line footnote">{t('还没有人付过。')}</div>{/each}{/if}
               {#if told}<p class="footnote under" role="status">{told}</p>{/if}
             </div>{/if}
           </section>
         {/each}
-        <h2 class="section-head">怎么接</h2>
+        <h2 class="section-head">{t('怎么接')}</h2>
         <div class="group">
-          {#each [['易支付地址', 'https://drip.abnt.it/epay'], ['下单', 'https://drip.abnt.it/epay/pay/submit.php'], ['查单（GET）、退款（POST）', 'https://drip.abnt.it/epay/api.php']] as [k, v] (k)}
+          {#each [[t('易支付地址'), 'https://drip.abnt.it/epay'], [t('下单'), 'https://drip.abnt.it/epay/pay/submit.php'], [t('查单（GET）、退款（POST）'), 'https://drip.abnt.it/epay/api.php']] as [k, v] (k)}
             <div class="row"><span class="grow"><span class="footnote">{k}</span><span class="code v copy whole">{v}</span></span></div>
           {/each}
-          <div class="row small-text">type 填 epay，签名用 MD5。付完会 GET 你的通知地址，要回 success，没回会再试 5 次。没付的订单 30 分钟过期。买家 7 天内可以发起争议，你 7 天没处理就自动退款；争议中查单的 status 是 0。</div>
+          <div class="row small-text">{t('type 填 epay，签名用 MD5。付完会 GET 你的通知地址，要回 success，没回会再试 5 次。没付的订单 30 分钟过期。买家 7 天内可以发起争议，你 7 天没处理就自动退款；争议中查单的 status 是 0。')}</div>
         </div>
       {/if}
       {#if msg}<p class="footnote bad under" role="status">{msg}</p>{/if}

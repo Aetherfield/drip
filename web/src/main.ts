@@ -1,5 +1,9 @@
 import './app.css';
-import { mount } from 'svelte';
+import { mount, unmount } from 'svelte';
 import App from './App.svelte';
+import { useLang } from './lib/i18n.svelte';
 
-mount(App, { target: document.getElementById('app')! });
+const target = document.getElementById('app')!;
+await useLang();
+let app = mount(App, { target });
+addEventListener('drip:lang', () => { unmount(app); app = mount(App, { target }); });

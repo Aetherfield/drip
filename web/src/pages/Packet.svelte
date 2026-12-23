@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t, locale } from '../lib/i18n.svelte';
   import { onMount } from 'svelte';
   import { flip } from 'svelte/animate';
   import { fly, scale, slide } from 'svelte/transition';
@@ -21,13 +22,13 @@
   let now = $state(Date.now());
 
   const REASONS: Record<string, string> = {
-    gone: '手慢了，抢完了', already: '你已经抢过了', not_open: '还没到开抢时间', expired: '这个红包已经过期',
-    missing: '找不到这个红包', password: '口令不对，再想想', login: '要先登录', own: '自己发的 LDC 红包自己抢不了，Credit 不让付给自己', paused: '发的人那边付不出 LDC 了，先暂停', no_credit: '你的号还收不了 LDC：先去 credit.linux.do 登录一次。改过用户名的话，在这里重新登录', bad_origin: '请求来源不对', server: '服务器出错了，等会再试',
+    gone: t('手慢了，抢完了'), already: t('你已经抢过了'), not_open: t('还没到开抢时间'), expired: t('这个红包已经过期'),
+    missing: t('找不到这个红包'), password: t('口令不对，再想想'), login: t('要先登录'), own: t('自己发的 LDC 红包自己抢不了，Credit 不让付给自己'), paused: t('发的人那边付不出 LDC 了，先暂停'), no_credit: t('你的号还收不了 LDC：先去 credit.linux.do 登录一次。改过用户名的话，在这里重新登录'), bad_origin: t('请求来源不对'), server: t('服务器出错了，等会再试'),
   };
 
   async function load() {
-    try { p = await api<Packet>(`/packets/${code}`); document.title = `${p.title} · ${p.sender.username} 的红包`; }
-    catch (e) { err = e instanceof ApiError ? (REASONS[e.code] ?? e.code) : '网络不太好'; }
+    try { p = await api<Packet>(`/packets/${code}`); document.title = t('{0} · {1} 的红包', p.title, p.sender.username); }
+    catch (e) { err = e instanceof ApiError ? (REASONS[e.code] ?? e.code) : t('网络不太好'); }
   }
 
   onMount(() => {
@@ -68,9 +69,9 @@
     resuming = true; resumed = '';
     try {
       const r = await api<{ paused: string | null; unpaid: number; tried: number }>(`/packets/${code}/resume`, { body: {} });
-      resumed = !r.tried && r.unpaid ? '刚试过，过一分钟再来' : r.paused ? `还是不行：${r.paused}` : r.unpaid ? `还有 ${r.unpaid} 份在等 Credit 答复` : '都付出去了';
+      resumed = !r.tried && r.unpaid ? t('刚试过，过一分钟再来') : r.paused ? t('还是不行：{0}', r.paused) : r.unpaid ? t('还有 {0} 份在等 Credit 答复', r.unpaid) : t('都付出去了');
       await load();
-    } catch { resumed = '没连上，再试一次'; } finally { resuming = false; }
+    } catch { resumed = t('没连上，再试一次'); } finally { resuming = false; }
   }
 
   async function take() {
@@ -105,9 +106,9 @@
 
   const fmtLeft = (ms: number) => {
     const s = Math.ceil(ms / 1000), h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), x = s % 60;
-    return h ? `${h} 小时 ${m} 分` : m ? `${m} 分 ${x} 秒` : `${x} 秒`;
+    return h ? t('{0} 小时 {1} 分', h, m) : m ? t('{0} 分 {1} 秒', m, x) : t('{0} 秒', x);
   };
-  const time = (s: string) => new Date(s).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  const time = (s: string) => new Date(s).toLocaleTimeString(locale(), { hour: '2-digit', minute: '2-digit', second: '2-digit' });
   const drops = Array.from({ length: 34 }, (_, i) => ({ x: (i * 37 + 11) % 100, d: 0.35 + ((i * 7) % 11) * 0.09, s: 12 + ((i * 5) % 7) * 4, t: 1.1 + ((i * 3) % 5) * 0.16 }));
 
   // The last share is gone: check the final 手气王 once, spread out so a full room does not ask in the same instant.
@@ -118,7 +119,7 @@
     setTimeout(load, 300 + Math.random() * 1500);
   });
   const final = $derived(!!p && (p.over || p.left === 0));
-  const took = (ms: number) => ms < 60_000 ? `${(ms / 1000).toFixed(2)} 秒` : ms < 3600_000 ? `${Math.floor(ms / 60_000)} 分 ${Math.floor((ms % 60_000) / 1000)} 秒` : `${Math.floor(ms / 3600_000)} 小时 ${Math.floor((ms % 3600_000) / 60_000)} 分`;
+  const took = (ms: number) => ms < 60_000 ? t('{0} 秒', (ms / 1000).toFixed(2)) : ms < 3600_000 ? t('{0} 分 {1} 秒', Math.floor(ms / 60_000), Math.floor((ms % 60_000) / 1000)) : t('{0} 小时 {1} 分', Math.floor(ms / 3600_000), Math.floor((ms % 3600_000) / 60_000));
 
   let env = $state<HTMLElement>();
   let pwBox = $state<HTMLElement>();
@@ -133,15 +134,15 @@
     try {
       const r = await api<{ count: number }>(`/packets/${code}/passwords`, { body: { passwords: extra } });
       if (p) p.passwordCount = r.count;
-      adding = false; added = `加好了，现在有 ${r.count} 个口令`;
-    } catch (e) { added = e instanceof ApiError && e.code === 'cannot_add' ? '加不了：最多 32 个，而且要红包还没结束' : '没加上，再试一次'; }
+      adding = false; added = t('加好了，现在有 {0} 个口令', r.count);
+    } catch (e) { added = e instanceof ApiError && e.code === 'cannot_add' ? t('加不了：最多 32 个，而且要红包还没结束') : t('没加上，再试一次'); }
   }
 </script>
 
 <main class="page">
   {#if err}
     <h1 class="large-title">{err}</h1>
-    <p class="subhead"><a href="/" style="color: var(--blue)">回首页</a></p>
+    <p class="subhead"><a href="/" style="color: var(--blue)">{t('回首页')}</a></p>
   {:else if !p}
     <div class="env bone" aria-busy="true"></div>
   {:else}
@@ -149,28 +150,28 @@
       <div class="in">
       <div class="letter">
         {#if mine}
-          <span class="footnote">你抢到了</span>
+          <span class="footnote">{t('你抢到了')}</span>
           <Amount value={mine} size={54} {unit} tween from={got ? '0.00' : undefined} />
-          {#if !ldc}<span class="footnote ok"><Icon icon="check" size={11} /> {got ? '已进雨额' : '抢到时已存进雨额'}</span>
-          {:else if p.pay === 'done'}<span class="footnote ok"><Icon icon="check" size={11} /> 已付到你的 Credit，扣完手续费到账</span>
-          {:else if p.pay === 'failed'}<span class="footnote why">发的人暂时付不出来，这份给你留着，会自动补发</span>
-          {:else}<span class="footnote why">在等 Credit 确认</span>{/if}
+          {#if !ldc}<span class="footnote ok"><Icon icon="check" size={11} /> {got ? t('已进雨额') : t('抢到时已存进雨额')}</span>
+          {:else if p.pay === 'done'}<span class="footnote ok"><Icon icon="check" size={11} /> {t('已付到你的 Credit，扣完手续费到账')}</span>
+          {:else if p.pay === 'failed'}<span class="footnote why">{t('发的人暂时付不出来，这份给你留着，会自动补发')}</span>
+          {:else}<span class="footnote why">{t('在等 Credit 确认')}</span>{/if}
         {/if}
       </div>
       <div class="front"></div>
       <div class="flap">
         <div class="from">
           {#if avatar(p.sender.avatar, 96)}<img src={avatar(p.sender.avatar, 96)} alt="" width="44" height="44" />{/if}
-          <span>{p.sender.username} 的红包</span>
+          <span>{t('{0} 的红包', p.sender.username)}</span>
         </div>
         <h1 class="copy">{p.title}</h1>
-        <span class="kind">{ldc ? 'LDC · ' : ''}{p.kind === 'lucky' ? '拼手气' : '均分'}{p.rule === 'band' ? ` · 均值 ±${p.spread}%` : p.rule === 'cut' ? ' · 随机切' : p.rule === 'double' ? ' · 二倍均值' : ''}</span>
+        <span class="kind">{ldc ? 'LDC · ' : ''}{p.kind === 'lucky' ? t('拼手气') : t('均分')}{p.rule === 'band' ? t(' · 均值 ±{0}%', p.spread) : p.rule === 'cut' ? t(' · 随机切') : p.rule === 'double' ? t(' · 二倍均值') : ''}</span>
       </div>
       {#if !mine}
         {#if canGrab && session.me?.user}
-          <button class="coin" onclick={take} disabled={busy || (p.hasPassword && !pw.trim())} aria-label="拆红包"><span class="face">拆</span></button>
+          <button class="coin" onclick={take} disabled={busy || (p.hasPassword && !pw.trim())} aria-label={t('拆红包')}><span class="face">{t('拆')}</span></button>
         {:else}
-          <span class="coin still"><span class="face small">{p.over ? '结束' : p.left === 0 ? '抢完' : p.paused ? '暂停' : ldc && p.isSender ? '已发' : openIn > 0 ? '等等' : '拆'}</span></span>
+          <span class="coin still"><span class="face small">{p.over ? t('结束') : p.left === 0 ? t('抢完') : p.paused ? t('暂停') : ldc && p.isSender ? t('已发') : openIn > 0 ? t('等等') : t('拆')}</span></span>
         {/if}
       {/if}
       </div>
@@ -180,48 +181,48 @@
     <section class="action">
       {#if !mine && canGrab && session.me?.user && p.hasPassword}
         <div class="pw group" bind:this={pwBox} transition:slide={unfold()}>
-          <label><span class="lock"><Icon icon="lock" size={14} /></span><input bind:value={pw} placeholder="输入口令" autocomplete="off" onkeydown={(e) => { if (e.key === 'Enter' && !e.isComposing && pw.trim()) take(); }} /></label>
-          {#if p.hint}<p class="footnote">提示：<span class="copy">{p.hint}</span></p>{/if}
+          <label><span class="lock"><Icon icon="lock" size={14} /></span><input bind:value={pw} placeholder={t('输入口令')} autocomplete="off" onkeydown={(e) => { if (e.key === 'Enter' && !e.isComposing && pw.trim()) take(); }} /></label>
+          {#if p.hint}<p class="footnote">{t('提示：')}<span class="copy">{p.hint}</span></p>{/if}
         </div>
       {/if}
       {#if !mine && !session.me?.user && !session.loading && canGrab}
-        <a class="btn btn-dark wide" href={loginUrl()}>{embedded ? '去 Drip 抢' : '登录后抢'}</a>
+        <a class="btn btn-dark wide" href={loginUrl()}>{embedded ? t('去 Drip 抢') : t('登录后抢')}</a>
       {:else if !mine && openIn > 0 && !p.over}
-        <p class="count"><span class="footnote">开抢还有</span><span class="title2">{fmtLeft(openIn)}</span></p>
+        <p class="count"><span class="footnote">{t('开抢还有')}</span><span class="title2">{fmtLeft(openIn)}</span></p>
       {/if}
-      {#if ldc && p.paused && !p.isSender && !mine && p.left > 0}<p class="footnote why">发的人那边付不出 LDC 了。他补上以后，刷新就能继续抢。</p>{/if}
-      {#if ldc && p.isSender}<p class="footnote why">LDC 从你的 Credit 直接付给抢到的人。</p>{/if}
+      {#if ldc && p.paused && !p.isSender && !mine && p.left > 0}<p class="footnote why">{t('发的人那边付不出 LDC 了。他补上以后，刷新就能继续抢。')}</p>{/if}
+      {#if ldc && p.isSender}<p class="footnote why">{t('LDC 从你的 Credit 直接付给抢到的人。')}</p>{/if}
       {#if note}{#key note}<p class="note" role="status" in:fly={{ y: 8, duration: dur(260) }}>{note}</p>{/key}{/if}
     </section>
 
-    <section class="meter" aria-label="已抢 {p.count - p.left} 份，共 {p.count} 份">
-      <div class="line"><Amount value={p.total} size={22} {unit} /><span class="footnote">{#if p.over}已结束{:else}{#if p.left > 0}<span class="live"></span>{/if}还剩 {#key p.left}<span class="num tick">{p.left}</span>{/key} / {p.count} 份{/if}</span></div>
+    <section class="meter" aria-label={t('已抢 {0} 份，共 {1} 份', p.count - p.left, p.count)}>
+      <div class="line"><Amount value={p.total} size={22} {unit} /><span class="footnote">{#if p.over}{t('已结束')}{:else}{#if p.left > 0}<span class="live"></span>{/if}{t('还剩')} {#key p.left}<span class="num tick">{p.left}</span>{/key} {t('/ {0} 份', p.count)}{/if}</span></div>
       <div class="bar"><span style:transform="scaleX({pct / 100})"></span></div>
     </section>
 
-    <button class="btn btn-plain wide share" onclick={share}><Icon icon={copied ? 'check' : 'share'} size={16} />{copied ? '链接已复制' : '分享链接'}</button>
+    <button class="btn btn-plain wide share" onclick={share}><Icon icon={copied ? 'check' : 'share'} size={16} />{copied ? t('链接已复制') : t('分享链接')}</button>
 
     {#if p.isSender && ldc && (p.unpaid > 0 || p.paused)}
       <section class="stuck" transition:slide={unfold()}>
-        <span class="headline">{p.pausedWhy ? `付不出去：${p.pausedWhy}` : '有几份还没付清'}</span>
-        <span class="subhead">{p.unpaid} 份等着付{p.paused ? '，红包先暂停了' : ''}。余额或密钥弄好后点一下，不点的话大约每半小时也会自动重试。</span>
-        <button class="btn btn-dark" disabled={resuming} onclick={resume}>{resuming ? '在付…' : '现在补发'}</button>
+        <span class="headline">{p.pausedWhy ? t('付不出去：{0}', p.pausedWhy) : t('有几份还没付清')}</span>
+        <span class="subhead">{t('{0} 份等着付{1}。余额或密钥弄好后点一下，不点的话大约每半小时也会自动重试。', p.unpaid, p.paused ? t('，红包先暂停了') : '')}</span>
+        <button class="btn btn-dark" disabled={resuming} onclick={resume}>{resuming ? t('在付…') : t('现在补发')}</button>
         {#if resumed}<span class="footnote" role="status">{resumed}</span>{/if}
       </section>
     {/if}
 
     {#if p.isSender && p.hasPassword && !p.over}
-      <h2 class="section-head">口令 · 现在有 {p.passwordCount} 个</h2>
+      <h2 class="section-head">{t('口令 · 现在有 {0} 个', p.passwordCount)}</h2>
       <div class="group">
         {#if adding}
           <div transition:slide={unfold()}><Passwords bind:values={extra} bind:problem={extraBad} />
-            <div class="two"><button class="btn btn-plain" onclick={() => (adding = false)}>算了</button><button class="btn btn-dark" disabled={!!extraBad} onclick={addMore}>加进去</button></div>
+            <div class="two"><button class="btn btn-plain" onclick={() => (adding = false)}>{t('算了')}</button><button class="btn btn-dark" disabled={!!extraBad} onclick={addMore}>{t('加进去')}</button></div>
           </div>
         {:else}
-          <button class="row add" onclick={() => { adding = true; added = ''; }}><Icon icon="key" size={15} />再加几个口令</button>
+          <button class="row add" onclick={() => { adding = true; added = ''; }}><Icon icon="key" size={15} />{t('再加几个口令')}</button>
         {/if}
       </div>
-      <p class="footnote under">{added || '口令只存了哈希，加过的看不到原文。'}</p>
+      <p class="footnote under">{added || t('口令只存了哈希，加过的看不到原文。')}</p>
     {/if}
 
     {#snippet king(k: King, title: string, luck: boolean, i: number)}
@@ -236,20 +237,20 @@
       </div>
     {/snippet}
     {#if p.luckiest || p.fastest}
-      <section class="kings" aria-label="手气王和手速王">
-        {#if p.luckiest}{#key p.luckiest.username}{@render king(p.luckiest, final ? '手气王' : '手气王 · 暂时领先', true, 0)}{/key}{/if}
-        {#if p.fastest}{#key p.fastest.username}{@render king(p.fastest, '手速王', false, p.luckiest ? 1 : 0)}{/key}{/if}
+      <section class="kings" aria-label={t('手气王和手速王')}>
+        {#if p.luckiest}{#key p.luckiest.username}{@render king(p.luckiest, final ? t('手气王') : t('手气王 · 暂时领先'), true, 0)}{/key}{/if}
+        {#if p.fastest}{#key p.fastest.username}{@render king(p.fastest, t('手速王'), false, p.luckiest ? 1 : 0)}{/key}{/if}
       </section>
     {/if}
 
     {#if p.takers.length}
-      <h2 class="section-head">谁抢到了</h2>
+      <h2 class="section-head">{t('谁抢到了')}</h2>
       <div class="group">
-        {#each p.takers as t (t.username)}
+        {#each p.takers as k (k.username)}
           <div class="row" animate:flip={{ duration: dur(380) }} in:fly={{ y: -22, duration: dur(460), easing: backOut }}>
-            {#if avatar(t.avatar, 64)}<img class="av" src={avatar(t.avatar, 64)} alt="" width="32" height="32" />{:else}<span class="av"></span>{/if}
-            <span class="who"><span class="nm">{t.username}{#if t.username === p.luckiest?.username}<span class="tag luck">手气王</span>{/if}{#if t.username === p.fastest?.username}<span class="tag">手速王</span>{/if}</span><span class="footnote num">{time(t.at)}</span></span>
-            <Amount value={t.amount} {unit} />
+            {#if avatar(k.avatar, 64)}<img class="av" src={avatar(k.avatar, 64)} alt="" width="32" height="32" />{:else}<span class="av"></span>{/if}
+            <span class="who"><span class="nm">{k.username}{#if k.username === p.luckiest?.username}<span class="tag luck">{t('手气王')}</span>{/if}{#if k.username === p.fastest?.username}<span class="tag">{t('手速王')}</span>{/if}</span><span class="footnote num">{time(k.at)}</span></span>
+            <Amount value={k.amount} {unit} />
           </div>
         {/each}
       </div>

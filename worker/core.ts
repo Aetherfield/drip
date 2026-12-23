@@ -38,6 +38,14 @@ export type NewPacket = {
   openAt: Date | null;
   ttlHours: number;
   topicId?: number | null;
+  /** Lowest LINUX DO trust level that may grab, 0 = anyone. */
+  minLevel?: number;
+  /** false = not with a 个人令牌. */
+  tokensOk?: boolean;
+  /** Set by sendPacket (tokens.ts). */
+  requestId?: string | null;
+  requestHash?: string | null;
+  tokenId?: string | null;
 };
 
 /** Debit the sender and create the packet with its shares. null = not enough 💧, or the account owes some. `held`: frozen 💧 that must stay. */
@@ -51,12 +59,13 @@ export async function createPacket(sql: Sql, p: NewPacket, held = 0): Promise<{ 
       where user_id = ${p.senderId} and balance >= ${p.total + held} and owed = 0
       returning balance
     ), pk as (
-      insert into packets (code, sender_id, kind, title, total, count, passwords, hint, public, open_at, expires_at, topic_id, rule, spread)
+      insert into packets (code, sender_id, kind, title, total, count, passwords, hint, public, open_at, expires_at, topic_id, rule, spread, request_id, request_hash, token_id, min_level, tokens_ok)
       select ${code}, ${p.senderId}, ${p.kind}, ${p.title}, ${p.total}, ${p.count},
              ${p.passwords.length ? pgArray(p.passwords) : null}::text[], ${p.hint ?? null}, ${p.public},
              coalesce(${p.openAt}::timestamptz, now()),
              coalesce(${p.openAt}::timestamptz, now()) + make_interval(hours => ${p.ttlHours}),
-             ${p.topicId ?? null}::bigint, ${p.rule?.name ?? null}, ${p.rule?.name === 'band' ? p.rule.spread : null}::int
+             ${p.topicId ?? null}::bigint, ${p.rule?.name ?? null}, ${p.rule?.name === 'band' ? p.rule.spread : null}::int,
+             ${p.requestId ?? null}, ${p.requestHash ?? null}, ${p.tokenId ?? null}::uuid, ${p.minLevel ?? 0}::int, ${p.tokensOk ?? true}::boolean
       from debit
       returning id
     ), sh as (
@@ -73,19 +82,23 @@ export async function createPacket(sql: Sql, p: NewPacket, held = 0): Promise<{ 
 
 export type GrabResult =
   | { ok: true; amount: number; balance: number; left: number; ms: number } // ms: how long after opening
-  | { ok: false; reason: 'gone' | 'already' | 'not_open' | 'expired' | 'missing' | 'password' };
+  | { ok: false; reason: 'gone' | 'already' | 'not_open' | 'expired' | 'missing' | 'password' | 'level' | 'token' };
+
+/** What the sender asks of whoever grabs, as SQL on `packets`. */
+export const letIn = (sql: Sql, userId: number, tokenId: string | null) =>
+  sql`min_level <= (select trust_level from users where id = ${userId}) and (tokens_ok or ${tokenId}::uuid is null)`;
 
 /**
  * Take one free share: lock it with SKIP LOCKED, give it to the user, credit the wallet,
  * write the ledger row. One statement.
  */
-export async function grab(sql: Sql, code: string, userId: number, passwordHash: string | null = null): Promise<GrabResult> {
+export async function grab(sql: Sql, code: string, userId: number, passwordHash: string | null = null, tokenId: string | null = null): Promise<GrabResult> {
   try {
     const rows = await sql`
       with p as (
         select id, open_at from packets
         where code = ${code} and currency = 'drip' and refunded_at is null and open_at <= now() and expires_at > now()
-          and (passwords is null or ${passwordHash}::text = any(passwords))
+          and (passwords is null or ${passwordHash}::text = any(passwords)) and ${letIn(sql, userId, tokenId)}
         for key share -- a grab and the refund of what is left never overlap (refundExpired)
       ), s as (
         select sh.packet_id, sh.idx from shares sh, p
@@ -93,7 +106,7 @@ export async function grab(sql: Sql, code: string, userId: number, passwordHash:
         order by sh.idx limit 1
         for update of sh skip locked
       ), t as (
-        update shares sh set taker_id = ${userId}, taken_at = now() from s
+        update shares sh set taker_id = ${userId}, taken_at = now(), token_id = ${tokenId}::uuid from s
         where sh.packet_id = s.packet_id and sh.idx = s.idx
         returning sh.amount
       ), w as (
@@ -120,13 +133,16 @@ export async function grab(sql: Sql, code: string, userId: number, passwordHash:
   const [p] = await sql`
     select open_at > now() as early, expires_at <= now() or refunded_at is not null as over,
       passwords is not null and not coalesce(${passwordHash}::text = any(passwords), false) as badpw,
+      min_level > (select trust_level from users where id = ${userId}) as low, not tokens_ok and ${tokenId}::uuid is not null as notoken,
       exists (select 1 from shares where packet_id = packets.id and taker_id = ${userId}) as mine
     from packets where code = ${code}`;
   if (!p) return { ok: false, reason: 'missing' };
   if (p.mine) return { ok: false, reason: 'already' };
+  if (p.over) return { ok: false, reason: 'expired' };
+  if (p.low) return { ok: false, reason: 'level' };
+  if (p.notoken) return { ok: false, reason: 'token' };
   if (p.badpw) return { ok: false, reason: 'password' };
   if (p.early) return { ok: false, reason: 'not_open' };
-  if (p.over) return { ok: false, reason: 'expired' };
   return { ok: false, reason: 'gone' };
 }
 
@@ -145,9 +161,28 @@ export async function refundExpired(sql: Sql): Promise<number> {
     order by expires_at limit 200
     for update skip locked`;
   if (!due.length) return 0;
+  return closeLocked(t, due.map((r) => r.id));
+  }) as Promise<number>;
+}
+
+/** The sender ends a 红包 early: nobody can grab any more and what is left comes back at once. */
+export async function closePacket(sql: Sql, code: string, senderId: number): Promise<'ok' | 'missing' | 'over'> {
+  return sql.begin(async (tx) => {
+    const t = tx as unknown as Sql;
+    const [p] = await t`select id, refunded_at is not null as over from packets where code = ${code} and sender_id = ${senderId} for update`;
+    if (!p) return 'missing';
+    if (p.over) return 'over';
+    await t`update packets set expires_at = least(expires_at, now()) where id = ${p.id}`;
+    await closeLocked(t, [p.id]);
+    return 'ok';
+  }) as Promise<'ok' | 'missing' | 'over'>;
+}
+
+/** The packets are locked by the statement before this one, so what is left cannot change any more. */
+async function closeLocked(t: Sql, ids: string[]): Promise<number> {
   const rows = await t`
     with marked as (
-      update packets p set refunded_at = now() where p.id = any(${pgArray(due.map((r) => r.id))}::uuid[]) returning p.id, p.sender_id, p.currency
+      update packets p set refunded_at = now() where p.id = any(${pgArray(ids)}::uuid[]) returning p.id, p.sender_id, p.currency
     ), left_ as (
       select m.id, m.sender_id, coalesce(sum(s.amount), 0)::bigint as amount
       from marked m left join shares s on s.packet_id = m.id and s.taker_id is null
@@ -167,7 +202,6 @@ export async function refundExpired(sql: Sql): Promise<number> {
     )
     select count(*)::int as n from marked`;
   return rows[0].n as number;
-  }) as Promise<number>;
 }
 
 /** Test-environment only: create 💧 out of nothing. Guarded by env in the route. */

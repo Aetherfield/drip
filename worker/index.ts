@@ -2,13 +2,14 @@ import { connect } from 'cloudflare:sockets';
 import { Hono, type Context } from 'hono';
 import { getCookie, setCookie, deleteCookie } from 'hono/cookie';
 import postgres from 'postgres';
-import { addPasswords, adjust, balanceOf, createPacket, grab, kings, MAX_PASSWORDS, type King, mint, refundExpired, upsertUser } from './core.ts';
+import { addPasswords, adjust, balanceOf, closePacket, grab, kings, MAX_PASSWORDS, type King, mint, refundExpired, upsertUser } from './core.ts';
 import { createDeposit, epayVerify, feeOf, getMerchant, openSecret, payOut, queryOrder, reconcile, reserve, sealSecret, settleDeposit, startWithdraw, watchDeposits, collectOwed, giveBack, withdrawnToday, orderApp, rememberApp, unpaidDeposits, MAX_UNPAID, type Merchant } from './credit.ts';
 import { createLdcPacket, forgetSecrets, grabLdc, payShare, retryPayouts } from './ldc.ts';
 import { appOf, createKey, newPid, newSecret, MAX_APPS, openDispute, withdrawDispute, refuseDispute, refundSilent, DISPUTE_DAYS, payOrder, pointsBalance, pointsQuery, pointsTransfer, readUrl, refundOrder, sendNotifies, submitOrder, wayBack } from './open.ts';
 import { heldFor, namesOf, noticesFor, traceDisputes } from './trace.ts';
 import { DAILY, RELAY, sendLetters, writeLetters } from './letters.ts';
 import { MAX_TOTAL, type Rule, formatAmount, hashPassword, parseAmount } from './money.ts';
+import { allowed, createToken, readToken, sendPacket, sentToday, type Token } from './tokens.ts';
 import { sign, verify } from './session.ts';
 export { PacketRoom } from './room.ts';
 
@@ -29,7 +30,8 @@ type Env = {
   ADMIN_IDS?: string;
 };
 type Session = { uid: number; exp: number };
-type C = Context<{ Bindings: Env; Variables: { sql: postgres.Sql; uid: number | null } }>;
+type Vars = { sql: postgres.Sql; uid: number | null; token: Token | null };
+type C = Context<{ Bindings: Env; Variables: Vars }>;
 
 const CONNECT = {
   authorize: 'https://connect.linux.do/oauth2/authorize',
@@ -40,7 +42,7 @@ const SESSION_COOKIE = '__Host-drip';
 const STATE_COOKIE = '__Host-drip-state';
 const SESSION_DAYS = 30;
 
-const app = new Hono<{ Bindings: Env; Variables: { sql: postgres.Sql; uid: number | null } }>();
+const app = new Hono<{ Bindings: Env; Variables: Vars }>();
 
 const db = (env: Env) =>
   postgres(env.HYPERDRIVE.connectionString, { max: 5, fetch_types: false, onnotice: () => {} });
@@ -107,15 +109,24 @@ app.post('/epay/api.php', async (c) => {
 });
 
 app.use('/api/*', async (c, next) => {
-  // Writes must come from our own pages.
-  if (c.req.method !== 'GET' && c.req.header('Origin') !== c.env.APP_ORIGIN) {
+  // A program with a 个人令牌: that alone says who it is, the cookie is not looked at.
+  const bearer = c.req.header('Authorization');
+  // Writes must otherwise come from our own pages.
+  if (bearer === undefined && c.req.method !== 'GET' && c.req.header('Origin') !== c.env.APP_ORIGIN) {
     return c.json({ error: 'bad_origin' }, 403);
   }
-  const s = await verify<Session>(c.env.SESSION_SECRET, getCookie(c, SESSION_COOKIE));
+  if (bearer !== undefined && !allowed(c.req.method, c.req.path)) return c.json({ error: 'token_scope' }, 403);
+  const s = bearer === undefined ? await verify<Session>(c.env.SESSION_SECRET, getCookie(c, SESSION_COOKIE)) : null;
   c.set('uid', s?.uid ?? null);
+  c.set('token', null);
   const sql = db(c.env);
   c.set('sql', sql);
   try {
+    if (bearer !== undefined) {
+      const token = await readToken(sql, /^Bearer (\S{1,200})$/.exec(bearer)?.[1] ?? '');
+      if (!token) return c.json({ error: 'token_invalid' }, 401);
+      c.set('token', token); c.set('uid', token.userId);
+    }
     await next();
   } finally {
     c.executionCtx.waitUntil(sql.end());
@@ -215,6 +226,15 @@ app.get('/api/me', async (c) => {
     select u.id, u.username, u.name, u.avatar, w.balance, w.owed, u.letters, u.mail_enc is not null as reachable
     from users u join wallets w on w.user_id = u.id where u.id = ${uid}`;
   if (!u) return c.json({ user: null });
+  const token = c.get('token');
+  if (token) {
+    const frozen = Math.min(Number(u.balance), await heldFor(sql, uid));
+    return c.json({
+      user: { id: Number(u.id), username: u.username, name: u.name, avatar: u.avatar },
+      balance: formatAmount(u.balance), held: frozen ? formatAmount(frozen) : null, owed: Number(u.owed) ? formatAmount(u.owed) : null,
+      token: { name: token.name, send: token.dailyLimit !== null, limit: token.dailyLimit === null ? null : formatAmount(token.dailyLimit), sentToday: formatAmount(await sentToday(sql, token.id)) },
+    });
+  }
   const notices = await noticesFor(sql, uid);
   const claims = await sql`
     select o.id, o.pid, o.name, o.amount, o.out_trade_no, o.dispute_at, o.dispute_reason, a.name as app, b.username as buyer
@@ -237,15 +257,39 @@ app.get('/api/me', async (c) => {
   });
 });
 
+// 我发的 and 我抢的, 30 at a time; `after` is the code of the last one shown.
+app.get('/api/mine', async (c) => {
+  const uid = needUser(c);
+  const sql = c.get('sql');
+  const after = c.req.query('after') ?? null;
+  const got = c.req.query('kind') === 'got';
+  const rows = got
+    ? await sql`
+      select ${listCols(sql)}, p.refunded_at is not null or p.expires_at <= now() as over, s.amount, s.taken_at as at
+      from shares s join packets p on p.id = s.packet_id join users u on u.id = p.sender_id
+      where s.taker_id = ${uid} and (${after}::text is null or (s.taken_at, s.packet_id) <
+        (select x.taken_at, x.packet_id from shares x join packets y on y.id = x.packet_id where y.code = ${after} and x.taker_id = ${uid}))
+      order by s.taken_at desc, s.packet_id desc limit 31`
+    : await sql`
+      select ${listCols(sql)}, p.refunded_at is not null or p.expires_at <= now() as over, null::bigint as amount, p.created_at as at
+      from packets p join users u on u.id = p.sender_id
+      where p.sender_id = ${uid} and (${after}::text is null or (p.created_at, p.id) < (select created_at, id from packets where code = ${after} and sender_id = ${uid}))
+      order by p.created_at desc, p.id desc limit 31`;
+  return c.json({ items: rows.slice(0, 30).map((r) => ({ ...listItem(r), over: r.over, amount: r.amount === null ? null : formatAmount(r.amount), at: r.at })), more: rows.length > 30 });
+});
+
 app.get('/api/wallet/ledger', async (c) => {
   const uid = needUser(c);
+  const q = c.req.query('before');
+  const before = q && /^\d{1,15}$/.test(q) ? q : null;
   const rows = await c.get('sql')`
     select l.id, l.delta, l.balance_after, l.kind, l.ref, l.created_at, p.title, p.code,
       t.remark, (select id from pay_orders where transfer_id = t.id) as order_id, (select username from users where id = case when l.delta < 0 then t.to_id else t.from_id end) as peer
     from ledger l left join packets p on p.id::text = l.ref left join transfers t on t.id = l.ref
-    where l.user_id = ${uid} order by l.id desc limit 50`;
+    where l.user_id = ${uid} and (${before}::bigint is null or l.id < ${before}::bigint) order by l.id desc limit 51`;
   return c.json({
-    items: rows.map((r) => ({
+    more: rows.length > 50,
+    items: rows.slice(0, 50).map((r) => ({
       id: Number(r.id), delta: formatAmount(r.delta), after: formatAmount(r.balance_after),
       kind: r.kind, at: r.created_at, title: r.title, code: r.code, order: r.kind === 'transfer_out' ? r.order_id : null,
       note: r.kind === 'adjust' ? r.ref : r.peer ? `@${r.peer}${r.remark ? `（${r.remark}）` : ''}` : null,
@@ -349,12 +393,14 @@ app.post('/api/credit/withdraw', async (c) => {
 app.get('/api/connect', async (c) => {
   const uid = needUser(c);
   const sql = c.get('sql');
-  const [keys, apps] = await Promise.all([
+  const [keys, apps, tokens] = await Promise.all([
     sql`select id, name, tail, daily_limit, created_at, used_at from api_keys where user_id = ${uid} and revoked_at is null order by created_at desc`,
     sql`select a.*, (select count(*)::int from pay_orders where pid = a.pid and status = 'paid') as paid,
           (select coalesce(sum(amount), 0)::bigint from pay_orders where pid = a.pid and status = 'paid') as sum
-        from pay_apps a where owner_id = ${uid} and closed_at is null order by created_at desc`]);
+        from pay_apps a where owner_id = ${uid} and closed_at is null order by created_at desc`,
+    sql`select id, name, tail, daily_limit, used_at from tokens where user_id = ${uid} and revoked_at is null order by created_at desc`]);
   return c.json({
+    tokens: tokens.map((k) => ({ id: k.id, name: k.name, tail: k.tail, limit: k.daily_limit === null ? null : formatAmount(k.daily_limit), usedAt: k.used_at })),
     keys: keys.map((k) => ({ id: k.id, name: k.name, tail: k.tail, limit: k.daily_limit === null ? null : formatAmount(k.daily_limit), at: k.created_at, usedAt: k.used_at })),
     apps: apps.map((a) => ({ pid: a.pid, name: a.name, homeUrl: a.home_url, notifyUrl: a.notify_url, returnUrl: a.return_url, paid: a.paid, sum: formatAmount(a.sum) })),
   });
@@ -370,9 +416,40 @@ app.post('/api/keys', async (c) => {
   if (!key) throw new HttpError(409, 'too_many');
   return c.json({ key });
 });
+/** Change what a 密钥 or 令牌 may move a day. null: a 密钥 has no limit, a 令牌 may not send. */
+for (const [path, table] of [['keys', 'api_keys'], ['tokens', 'tokens']] as const) {
+  app.post(`/api/${path}/:id`, async (c) => {
+    const uid = needUser(c);
+    const b = (await c.req.json().catch(() => ({}))) as { limit?: unknown };
+    const limit = b.limit === null ? null : typeof b.limit === 'string' ? parseAmount(b.limit) || undefined : undefined;
+    if (limit === undefined) throw new HttpError(400, 'bad_input');
+    const sql = c.get('sql');
+    const r = await sql`update ${sql(table)} set daily_limit = ${limit}::bigint where id::text = ${c.req.param('id')} and user_id = ${uid} and revoked_at is null returning id`;
+    if (!r.length) throw new HttpError(404, 'missing');
+    return c.json({ ok: true });
+  });
+}
 app.delete('/api/keys/:id', async (c) => {
   const uid = needUser(c);
   const r = await c.get('sql')`update api_keys set revoked_at = now() where id::text = ${c.req.param('id')} and user_id = ${uid} and revoked_at is null returning id`;
+  if (!r.length) throw new HttpError(404, 'missing');
+  return c.json({ ok: true });
+});
+
+app.post('/api/tokens', async (c) => {
+  const uid = needUser(c);
+  const b = (await c.req.json().catch(() => ({}))) as { name?: unknown; limit?: unknown };
+  const name = typeof b.name === 'string' ? b.name.trim() : '';
+  // No limit given = it may not send. Sending always has one.
+  const limit = b.limit == null ? null : typeof b.limit === 'string' ? parseAmount(b.limit) || undefined : undefined;
+  if (!name || [...name].length > 30 || limit === undefined) throw new HttpError(400, 'bad_input');
+  const token = await createToken(c.get('sql'), uid, name, limit);
+  if (!token) throw new HttpError(409, 'too_many');
+  return c.json({ token });
+});
+app.delete('/api/tokens/:id', async (c) => {
+  const uid = needUser(c);
+  const r = await c.get('sql')`update tokens set revoked_at = now() where id::text = ${c.req.param('id')} and user_id = ${uid} and revoked_at is null returning id`;
   if (!r.length) throw new HttpError(404, 'missing');
   return c.json({ ok: true });
 });
@@ -709,28 +786,49 @@ app.post('/api/packets', async (c) => {
   const ttlHours = b.ttlHours == null ? 24 : Number(b.ttlHours);
   const openAt = typeof b.openAt === 'string' ? new Date(b.openAt) : null;
   const topicId = b.topicId == null ? null : Number(b.topicId);
+  const minLevel = b.minLevel == null ? 0 : Number(b.minLevel);
   if (!kind || !rule || !total || total > MAX_TOTAL || !Number.isInteger(count) || count < 1 || count > 1000 || total < count
-      || !title || [...title].length > 40 || !passwords || [...hint].length > 100 || !TTL_HOURS.includes(ttlHours)
+      || !title || [...title].length > 40 || !passwords || [...hint].length > 100 || !TTL_HOURS.includes(ttlHours) || ![0, 1, 2, 3, 4].includes(minLevel)
       || (openAt && (isNaN(+openAt) || +openAt > Date.now() + 7 * 86400_000))
       || (topicId !== null && (!Number.isSafeInteger(topicId) || topicId <= 0))) {
     throw new HttpError(400, 'bad_input');
   }
   const ldc = b.currency === 'ldc';
-  const held = ldc ? 0 : await heldFor(c.get('sql'), uid);
-  const made = await (ldc ? createLdcPacket : createPacket)(c.get('sql'), {
+  const token = c.get('token');
+  const requestId = b.requestId == null ? null : typeof b.requestId === 'string' && /^[A-Za-z0-9_-]{8,64}$/.test(b.requestId) ? b.requestId : undefined;
+  if (requestId === undefined) throw new HttpError(400, 'bad_input');
+  if (token) {
+    if (token.dailyLimit === null) throw new HttpError(403, 'token_scope');
+    if (ldc) throw new HttpError(403, 'token_scope'); // LDC comes from their Credit account, which this limit does not cover
+    if (!requestId) throw new HttpError(400, 'need_request_id');
+  }
+  const packet = {
     senderId: uid, kind, rule: kind === 'lucky' ? rule : undefined, title, total, count,
     passwords, hint: passwords.length && hint ? hint : null,
     public: b.public === true,
-    openAt: openAt && +openAt > Date.now() ? openAt : null,
-    ttlHours,
-    topicId,
-  }, held);
-  if (!made && ldc) throw new HttpError(409, 'no_merchant');
-  if (!made) {
+    openAt, ttlHours, topicId, minLevel, tokensOk: b.tokensOk !== false,
+  } as const;
+  const made = await sendPacket(c.get('sql'), { ...packet, openAt: openAt && +openAt > Date.now() ? openAt : null }, {
+    request: requestId ? { id: requestId, body: { ...packet, passwords: [...passwords].sort(), currency: ldc ? 'ldc' : 'drip' } } : null,
+    token, held: ldc ? 0 : await heldFor(c.get('sql'), uid), make: ldc ? createLdcPacket : undefined,
+  });
+  if (!made.ok) {
+    if (made.reason === 'no_token') throw new HttpError(401, 'token_invalid');
+    if (made.reason !== 'balance') throw new HttpError(409, made.reason);
+    if (ldc) throw new HttpError(409, 'no_merchant');
     const [w] = await c.get('sql')`select owed > 0 as owes, balance >= ${total} as enough from wallets where user_id = ${uid}`;
     throw new HttpError(409, w?.owes ? 'frozen' : w?.enough ? 'held' : 'balance');
   }
-  return c.json({ code: made.code });
+  return c.json({ code: made.code, again: made.again });
+});
+
+app.post('/api/packets/:code/close', async (c) => {
+  const uid = needUser(c);
+  const code = c.req.param('code');
+  const r = await closePacket(c.get('sql'), code, uid);
+  if (r === 'missing') throw new HttpError(404, 'missing');
+  if (r === 'ok') c.executionCtx.waitUntil(c.env.ROOM.get(c.env.ROOM.idFromName(code)).publish({ over: true }).catch(() => {}));
+  return c.json({ balance: formatAmount(await balanceOf(c.get('sql'), uid)) });
 });
 
 app.post('/api/packets/:code/passwords', async (c) => {
@@ -748,7 +846,8 @@ app.get('/api/packets/:code', async (c) => {
   const uid = c.get('uid');
   const sql = c.get('sql');
   const [p] = await sql`
-    select p.id, p.code, p.kind, p.title, p.total, p.count, p.public, p.open_at, p.expires_at, p.refunded_at, p.currency, p.paused, p.rule, p.spread,
+    select p.id, p.code, p.kind, p.title, p.total, p.count, p.public, p.open_at, p.expires_at, p.refunded_at, p.currency, p.paused, p.rule, p.spread, p.min_level, p.tokens_ok,
+      coalesce(p.min_level > (select trust_level from users where id = ${uid ?? 0}), false) as too_low,
       (select status from payouts where packet_id = p.id and user_id = ${uid ?? 0} and status <> 'void') as pay,
       (select count(*)::int from payouts where packet_id = p.id and status in ('pending', 'failed')) as unpaid,
       p.passwords is not null as has_password, coalesce(cardinality(p.passwords), 0) as pw_count, p.hint, p.sender_id,
@@ -759,7 +858,7 @@ app.get('/api/packets/:code', async (c) => {
   if (!p) throw new HttpError(404, 'missing');
   const over = p.refunded_at !== null || new Date(p.expires_at) <= new Date();
   const [takers, k] = await Promise.all([sql`
-    select u.username, u.avatar, s.amount, s.taken_at from shares s join users u on u.id = s.taker_id
+    select u.username, u.avatar, s.amount, s.taken_at, s.token_id is not null as token from shares s join users u on u.id = s.taker_id
     where s.packet_id = ${p.id} and s.taker_id is not null order by s.taken_at desc limit 30`,
     kings(sql, p.id, p.kind === 'lucky')]);
   const king = (x: King | null) => x && { ...x, amount: formatAmount(x.amount) };
@@ -768,19 +867,19 @@ app.get('/api/packets/:code', async (c) => {
     // Why, and how many wait, is the sender's business.
     pausedWhy: Number(p.sender_id) === uid ? p.paused : null, unpaid: Number(p.sender_id) === uid ? p.unpaid : 0,
     kind: p.kind, rule: p.rule, spread: p.spread, title: p.title, total: formatAmount(p.total), count: p.count, left: p.left,
-    openAt: p.open_at, expiresAt: p.expires_at, over, hasPassword: p.has_password, hint: p.hint,
+    openAt: p.open_at, expiresAt: p.expires_at, over, minLevel: p.min_level, tooLow: p.too_low, tokensOk: p.tokens_ok, hasPassword: p.has_password, hint: p.hint,
     isSender: uid !== null && Number(p.sender_id) === uid,
     passwordCount: Number(p.sender_id) === uid ? p.pw_count : null,
     sender: { username: p.sender, name: p.sender_name, avatar: p.sender_avatar },
     mine: p.mine === null ? null : formatAmount(p.mine),
-    takers: takers.map((t) => ({ username: t.username, avatar: t.avatar, amount: formatAmount(t.amount), at: t.taken_at })),
+    takers: takers.map((t) => ({ username: t.username, avatar: t.avatar, amount: formatAmount(t.amount), at: t.taken_at, token: t.token })),
     fastest: king(k.fastest), luckiest: king(k.luckiest),
   });
 });
 
 async function grabWithLdc(c: C, code: string, uid: number, pw: string | null) {
   const sql = c.get('sql');
-  const r = await grabLdc(sql, code, uid, pw);
+  const r = await grabLdc(sql, code, uid, pw, c.get('token')?.id);
   if (!r.ok) return c.json({ error: r.reason }, 409);
   const [me] = await sql`select username, avatar from users where id = ${uid}`;
   const pay = await payShare(sql, r.pid, await openSecret(c.env.SESSION_SECRET, r.secretEnc), { id: r.payout, userId: uid, username: me.username, amount: r.amount });
@@ -788,7 +887,7 @@ async function grabWithLdc(c: C, code: string, uid: number, pw: string | null) {
   const room = c.env.ROOM.get(c.env.ROOM.idFromName(code));
   c.executionCtx.waitUntil(room.publish({
     left: r.left, paused: pay.status === 'failed',
-    taker: { username: me.username, avatar: me.avatar, amount: formatAmount(r.amount), at: new Date().toISOString(), ms: r.ms },
+    taker: { username: me.username, avatar: me.avatar, amount: formatAmount(r.amount), at: new Date().toISOString(), ms: r.ms, token: !!c.get('token') },
   }).catch(() => {}));
   return c.json({ amount: formatAmount(r.amount), left: r.left, pay: pay.status });
 }
@@ -854,12 +953,12 @@ app.post('/api/packets/:code/grab', async (c) => {
   const pw = typeof b.password === 'string' && b.password.trim() ? await hashPassword(b.password) : null;
   const [kind] = await c.get('sql')`select currency from packets where code = ${code}`;
   if (kind?.currency === 'ldc') return grabWithLdc(c, code, uid, pw);
-  const r = await grab(c.get('sql'), code, uid, pw);
+  const r = await grab(c.get('sql'), code, uid, pw, c.get('token')?.id);
   if (!r.ok) return c.json({ error: r.reason }, r.reason === 'missing' ? 404 : 409);
   const room = c.env.ROOM.get(c.env.ROOM.idFromName(code));
   const [me] = await c.get('sql')`select username, avatar from users where id = ${uid}`;
   c.executionCtx.waitUntil(room.publish({
-    left: r.left, taker: { username: me.username, avatar: me.avatar, amount: formatAmount(r.amount), at: new Date().toISOString(), ms: r.ms },
+    left: r.left, taker: { username: me.username, avatar: me.avatar, amount: formatAmount(r.amount), at: new Date().toISOString(), ms: r.ms, token: !!c.get('token') },
   }).catch(() => {}));
   return c.json({ amount: formatAmount(r.amount), balance: formatAmount(r.balance), left: r.left });
 });
@@ -872,9 +971,9 @@ app.get('/api/packets/:code/live', (c) => {
 
 // Lists for the home search box: the 红包 of a forum topic, or the live 红包 behind a 口令.
 const listCols = (sql: postgres.Sql) => sql`
-  p.code, p.currency, p.kind, p.title, p.total, p.count, p.open_at, u.username as sender,
+  p.code, p.currency, p.kind, p.title, p.total, p.count, p.open_at, p.min_level, p.tokens_ok, p.passwords is not null as has_password, u.username as sender,
   (select count(*)::int from shares where packet_id = p.id and taker_id is null) as left`;
-const listItem = (r: any) => ({ code: r.code, currency: r.currency, kind: r.kind, title: r.title, total: formatAmount(r.total), count: r.count, left: r.left, openAt: r.open_at, sender: r.sender });
+const listItem = (r: any) => ({ code: r.code, currency: r.currency, kind: r.kind, title: r.title, total: formatAmount(r.total), count: r.count, left: r.left, openAt: r.open_at, sender: r.sender, hasPassword: r.has_password, minLevel: r.min_level, tokensOk: r.tokens_ok });
 
 app.get('/api/topic/:id', async (c) => {
   const id = Number(c.req.param('id'));

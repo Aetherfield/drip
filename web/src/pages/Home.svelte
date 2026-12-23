@@ -31,6 +31,7 @@
   const COMMANDS = $derived([
     { cmd: '/square', title: t('红包广场'), sub: t('大家公开发的红包'), to: '/square' },
     { cmd: '/send', title: t('发红包'), sub: t('拼手气或均分，可加口令'), to: '/send' },
+    { cmd: '/mine', title: t('我的红包'), sub: t('我发的和我抢到的'), to: '/mine' },
     { cmd: '/wallet', title: t('我的雨额'), sub: t('余额和记录'), to: '/wallet' },
     { cmd: '/merchant', title: t('LDC 商户'), sub: t('填自己的 Credit 应用，直接发 LDC'), to: '/merchant' },
     { cmd: '/connect', title: t('接入别的站'), sub: t('给 lafish 红包站用的密钥、收 💧 的应用'), to: '/connect' },

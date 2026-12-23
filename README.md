@@ -40,11 +40,15 @@
 
 转入转出在 `/admin` 的「商户」里配置，密钥用 `SESSION_SECRET` 派生的密钥加密存库，所以换了 `SESSION_SECRET` 要重新填一次。只要还开着 `ALLOW_MINT` 或账上有测试雨额，这两个开关就打不开。
 
+## API
+
+个人令牌能让自己的程序看、领、发红包，见 [docs/api.md](docs/api.md)。
+
 ## 本地跑
 
 ```sh
 npm install
-createdb drip_dev && psql drip_dev -f db/migrations/0001_init.sql
+createdb drip_dev && cat db/migrations/*.sql | psql drip_dev
 cp .dev.vars.example .dev.vars   # 填 SESSION_SECRET 等
 npx wrangler dev                  # API + 静态文件，8787
 npm run dev                       # 前端热更新，5173，/api 代理到 8787

@@ -11,6 +11,8 @@
 
   type Item = { id: number; delta: string; after: string; kind: string; at: string; title: string | null; code: string | null; order: string | null; note: string | null };
   let items = $state<Item[] | null>(null);
+  let more = $state(false);
+  let reading = $state(false);
   let credit = $state<Credit | null>(null);
   let panel = $state<'in' | 'out' | null>(null);
   let banner = $state('');
@@ -19,8 +21,13 @@
 
   async function load() {
     if (!session.me?.user) return;
-    const [l, c] = await Promise.all([api<{ items: Item[] }>('/wallet/ledger'), api<Credit>('/credit')]);
-    items = l.items; credit = c;
+    const [l, c] = await Promise.all([api<{ items: Item[]; more: boolean }>('/wallet/ledger'), api<Credit>('/credit')]);
+    items = l.items; more = l.more; credit = c;
+  }
+  async function older() {
+    if (!items?.length || reading) return;
+    reading = true;
+    try { const l = await api<{ items: Item[]; more: boolean }>(`/wallet/ledger?before=${items.at(-1)!.id}`); items = [...items, ...l.items]; more = l.more; } catch {} finally { reading = false; }
   }
   // Back from Credit's cashier: ask a few times until the 转入 is in.
   async function followUp() {
@@ -79,6 +86,7 @@
           {#if it.code || it.order}<a class="row rise" style="--i:{Math.min(i, 12)}" href={it.code ? `/r/${it.code}` : `/pay/${it.order}`}>{@render body()}</a>{:else}<div class="row rise" style="--i:{Math.min(i, 12)}">{@render body()}</div>{/if}
         {/each}
       </div>
+      {#if more}<button class="btn btn-plain older" disabled={reading} onclick={older}>{t('再往前')}</button>{/if}
     {:else if items}
       <p class="footnote under">{t('还没有记录。')}</p>
     {:else}

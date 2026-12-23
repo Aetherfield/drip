@@ -26,14 +26,14 @@ export type Packet = {
   /** LDC 红包: my payment, whether it is stopped, and (for the sender) why and how many still wait. */
   pay: 'done' | 'pending' | 'failed' | null; paused: boolean; pausedWhy: string | null; unpaid: number;
   kind: 'lucky' | 'equal'; rule: 'double' | 'band' | 'cut' | null; spread: number | null; title: string; total: string; count: number; left: number;
-  openAt: string; expiresAt: string; over: boolean; hasPassword: boolean; hint: string | null;
+  openAt: string; expiresAt: string; over: boolean; minLevel: number; tooLow: boolean; tokensOk: boolean; hasPassword: boolean; hint: string | null;
   isSender: boolean; passwordCount: number | null;
   sender: { username: string; name: string | null; avatar: string | null };
   mine: string | null;
-  takers: { username: string; avatar: string | null; amount: string; at: string }[];
+  takers: { username: string; avatar: string | null; amount: string; at: string; token?: boolean }[];
   fastest: King | null; luckiest: King | null;
 };
-export type SquareItem = { code: string; currency: 'drip' | 'ldc'; kind: 'lucky' | 'equal'; title: string; total: string; count: number; left: number; openAt: string; sender: string };
+export type SquareItem = { code: string; currency: 'drip' | 'ldc'; kind: 'lucky' | 'equal'; title: string; total: string; count: number; left: number; openAt: string; sender: string; hasPassword: boolean; minLevel: number };
 
 /** Shown inside another site: nobody can be logged in here, so logging in means opening Drip itself. */
 export const embedded = (() => { try { return window.self !== window.top; } catch { return true; } })();

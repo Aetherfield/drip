@@ -23,7 +23,7 @@
 
   const REASONS: Record<string, string> = {
     gone: t('手慢了，抢完了'), already: t('你已经抢过了'), not_open: t('还没到开抢时间'), expired: t('这个红包已经过期'),
-    missing: t('找不到这个红包'), password: t('口令不对，再想想'), login: t('要先登录'), own: t('自己发的 LDC 红包自己抢不了，Credit 不让付给自己'), paused: t('发的人那边付不出 LDC 了，先暂停'), no_credit: t('你的号还收不了 LDC：先去 credit.linux.do 登录一次。改过用户名的话，在这里重新登录'), bad_origin: t('请求来源不对'), server: t('服务器出错了，等会再试'),
+    missing: t('找不到这个红包'), password: t('口令不对，再想想'), login: t('要先登录'), own: t('自己发的 LDC 红包自己抢不了，Credit 不让付给自己'), level: t('你的信任等级不够。刚升级的话，重新登录一次'), token: t('发的人不让程序领'), paused: t('发的人那边付不出 LDC 了，先暂停'), no_credit: t('你的号还收不了 LDC：先去 credit.linux.do 登录一次。改过用户名的话，在这里重新登录'), bad_origin: t('请求来源不对'), server: t('服务器出错了，等会再试'),
   };
 
   async function load() {
@@ -44,6 +44,7 @@
         if (!p) return;
         if (typeof d.left === 'number') p.left = Math.min(p.left, d.left);
         if (d.paused) p.paused = true;
+        if (d.over) p.over = true;
         const own = d.taker?.username === session.me?.user?.username && !got; // not before the coin stops
         if (d.taker && !own && typeof d.taker.ms === 'number' && (!p.fastest || d.taker.ms < p.fastest.ms)) p.fastest = d.taker;
         if (d.taker && !own && p.kind === 'lucky' && (!p.luckiest || Number(d.taker.amount) > Number(p.luckiest.amount))) p.luckiest = d.taker;
@@ -61,7 +62,7 @@
   const mine = $derived(got ?? p?.mine ?? null);
   const ldc = $derived(p?.currency === 'ldc');
   const unit = $derived(p?.currency ?? 'drip');
-  const canGrab = $derived(!!p && !p.over && p.left > 0 && openIn <= 0 && !mine && !p.paused && !(p.currency === 'ldc' && p.isSender));
+  const canGrab = $derived(!!p && !p.over && p.left > 0 && openIn <= 0 && !mine && !p.paused && !p.tooLow && !(p.currency === 'ldc' && p.isSender));
 
   let resuming = $state(false);
   let resumed = $state('');
@@ -121,6 +122,16 @@
   const final = $derived(!!p && (p.over || p.left === 0));
   const took = (ms: number) => ms < 60_000 ? t('{0} 秒', (ms / 1000).toFixed(2)) : ms < 3600_000 ? t('{0} 分 {1} 秒', Math.floor(ms / 60_000), Math.floor((ms % 60_000) / 1000)) : t('{0} 小时 {1} 分', Math.floor(ms / 3600_000), Math.floor((ms % 3600_000) / 60_000));
 
+  // The sender ends it early.
+  let sure = $state(false);
+  let ending = $state('');
+  async function end() {
+    if (!sure) { sure = true; setTimeout(() => (sure = false), 4000); return; }
+    sure = false; ending = '';
+    try { const r = await api<{ balance: string }>(`/packets/${code}/close`, { body: {} }); if (session.me) session.me.balance = r.balance; await load(); }
+    catch { ending = t('没成功，再试一次'); }
+  }
+
   let env = $state<HTMLElement>();
   let pwBox = $state<HTMLElement>();
 
@@ -165,7 +176,7 @@
           <span>{t('{0} 的红包', p.sender.username)}</span>
         </div>
         <h1 class="copy">{p.title}</h1>
-        <span class="kind">{ldc ? 'LDC · ' : ''}{p.kind === 'lucky' ? t('拼手气') : t('均分')}{p.rule === 'band' ? t(' · 均值 ±{0}%', p.spread) : p.rule === 'cut' ? t(' · 随机切') : p.rule === 'double' ? t(' · 二倍均值') : ''}</span>
+        <span class="kind">{ldc ? 'LDC · ' : ''}{p.kind === 'lucky' ? t('拼手气') : t('均分')}{p.rule === 'band' ? t(' · 均值 ±{0}%', p.spread) : p.rule === 'cut' ? t(' · 随机切') : p.rule === 'double' ? t(' · 二倍均值') : ''}{p.minLevel ? t(' · {0} 级以上', p.minLevel) : ''}</span>
       </div>
       {#if !mine}
         {#if canGrab && session.me?.user}
@@ -192,6 +203,7 @@
       {/if}
       {#if ldc && p.paused && !p.isSender && !mine && p.left > 0}<p class="footnote why">{t('发的人那边付不出 LDC 了。他补上以后，刷新就能继续抢。')}</p>{/if}
       {#if ldc && p.isSender}<p class="footnote why">{t('LDC 从你的 Credit 直接付给抢到的人。')}</p>{/if}
+      {#if p.tooLow && !mine && !p.over && p.left > 0}<p class="footnote why">{t('这个红包要 LINUX DO 信任等级 {0} 级以上。刚升级的话，重新登录一次就行。', p.minLevel)}</p>{/if}
       {#if note}{#key note}<p class="note" role="status" in:fly={{ y: 8, duration: dur(260) }}>{note}</p>{/key}{/if}
     </section>
 
@@ -225,6 +237,11 @@
       <p class="footnote under">{added || t('口令只存了哈希，加过的看不到原文。')}</p>
     {/if}
 
+    {#if p.isSender && !p.over && p.left > 0}
+      <button class="btn btn-plain wide end" onclick={end}>{sure ? t('再点一次，结束红包') : t('提前结束')}</button>
+      <p class="footnote under">{ending || (ldc ? t('结束后没人能再抢，已经抢到的照付。') : t('结束后没人能再抢，剩下的立刻退回雨额。'))}</p>
+    {/if}
+
     {#snippet king(k: King, title: string, luck: boolean, i: number)}
       <div class={['king', { luck }]} in:scale={{ start: 0.7, duration: dur(560), delay: dur(i * 140), easing: backOut }}>
         <span class="face2">
@@ -249,7 +266,7 @@
         {#each p.takers as k (k.username)}
           <div class="row" animate:flip={{ duration: dur(380) }} in:fly={{ y: -22, duration: dur(460), easing: backOut }}>
             {#if avatar(k.avatar, 64)}<img class="av" src={avatar(k.avatar, 64)} alt="" width="32" height="32" />{:else}<span class="av"></span>{/if}
-            <span class="who"><span class="nm">{k.username}{#if k.username === p.luckiest?.username}<span class="tag luck">{t('手气王')}</span>{/if}{#if k.username === p.fastest?.username}<span class="tag">{t('手速王')}</span>{/if}</span><span class="footnote num">{time(k.at)}</span></span>
+            <span class="who"><span class="nm">{k.username}{#if k.username === p.luckiest?.username}<span class="tag luck">{t('手气王')}</span>{/if}{#if k.username === p.fastest?.username}<span class="tag">{t('手速王')}</span>{/if}{#if k.token}<span class="tag bot">{t('令牌')}</span>{/if}</span><span class="footnote num">{time(k.at)}</span></span>
             <Amount value={k.amount} {unit} />
           </div>
         {/each}
@@ -333,6 +350,9 @@
   .val { font-size: 15px; }
   .nm { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
   .tag { padding: 1px 7px; border-radius: 8px; font-size: 12px; font-weight: 600; color: #0062cc; background: color-mix(in srgb, #0a84ff 16%, transparent); }
+  .end { margin-top: 14px; }
+  .tag.bot { color: var(--label2) !important; background: var(--fill); }
+  .nm .tag { margin-left: 6px; }
   .tag.luck { color: #9a5b00; background: color-mix(in srgb, #f5a300 22%, transparent); }
   @media (prefers-color-scheme: dark) { :global(html:not([data-theme='light'])) .tag { color: #6cb6ff; } :global(html:not([data-theme='light'])) .tag.luck { color: #ffc55c; } }
   :global(html[data-theme='dark']) .tag { color: #6cb6ff; }

@@ -34,6 +34,8 @@
   let openAt = $state('');
   let topic = $state('');
   const topicId = $derived(Number(/\/t\/(?:[^/\s]+\/)?(\d+)/.exec(topic)?.[1] ?? 0) || null);
+  let level = $state<'0' | '1' | '2' | '3'>('0');
+  let tokensOk = $state(true);
   let busy = $state(false);
   let err = $state('');
 
@@ -56,17 +58,21 @@
     : '');
   const step = (d: number) => (count = Math.min(1000, Math.max(1, count + d)));
 
+  // One number per 红包. Sending the same form again, after a lost answer, cannot make a second one.
+  let last = { form: '', id: '' };
   async function submit(e: SubmitEvent) {
     e.preventDefault();
     if (problem || busy) return;
     busy = true; err = '';
     try {
-      const r = await api<{ code: string }>('/packets', {
-        body: {
+      const body = {
           currency, kind, rule, spread, total: f(cents), count, title: title.trim(), public: pub,
           passwords: pwOn ? pws : [], hint: pwOn ? hint.trim() : '', ttlHours: Number(ttl), topicId, openAt: timeOn && openAt ? new Date(openAt).toISOString() : null,
-        },
-      });
+          minLevel: Number(level), tokensOk,
+      };
+      const form = JSON.stringify(body);
+      if (form !== last.form) last = { form, id: crypto.randomUUID() };
+      const r = await api<{ code: string }>('/packets', { body: { ...body, requestId: last.id } });
       refreshMe();
       go(`/r/${r.code}`, button);
     } catch (e) {
@@ -111,6 +117,8 @@
         <Passwords bind:values={pws} bind:problem={pwBad} />
         <label class="row line"><span class="k">{t('提示')}</span><input bind:value={hint} maxlength="100" placeholder={t('可选：口令藏在一楼最后一句')} /></label>
       </div>{/if}
+      <div class="row wrap"><span class="k grow">{t('谁能抢')}<span class="footnote sub">{level === '0' ? t('不限信任等级') : t('LINUX DO 信任等级 {0} 级以上', level)}</span></span><Seg small label={t('谁能抢')} bind:value={level} options={[['0', t('都行')], ['1', '1+'], ['2', '2+'], ['3', '3+']]} /></div>
+      <label class="row"><span class="k grow">{t('允许令牌领')}<span class="footnote sub">{tokensOk ? t('hb 这类程序也能领，名单上会标出来') : t('只能在网页上手动领')}</span></span><input type="checkbox" class="switch" bind:checked={tokensOk} /></label>
       <label class="row"><span class="k grow">{t('定时开抢')}</span><input type="checkbox" class="switch" bind:checked={timeOn} /></label>
       {#if timeOn}<label class="row line" transition:slide={unfold()}><input type="datetime-local" bind:value={openAt} /></label>{/if}
     </div>
@@ -136,6 +144,7 @@
   .stepper button:active { transform: scale(0.8); }
   .grow { flex: 1; display: flex; flex-direction: column; }
   .sub { margin-top: 2px; }
+  .wrap { flex-wrap: wrap; }
   .row input:not([type=checkbox]) { flex: 1; min-width: 0; border: 0; outline: none; background: transparent; font-size: 17px; text-align: right; padding: 6px 0; }
   .row input.big { font-size: 22px; }
   .row input[type=datetime-local] { text-align: left; }

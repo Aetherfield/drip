@@ -2,7 +2,7 @@
 // A taken share is a promise: it is paid, or retried, or (when the taker cannot receive LDC) given back.
 import type { Sql } from 'postgres';
 import { split, newCode } from './money.ts';
-import { pgArray, type GrabResult, type NewPacket } from './core.ts';
+import { letIn, pgArray, type GrabResult, type NewPacket } from './core.ts';
 import { distribute, queryOrder } from './credit.ts';
 
 /** null = the sender has no 商户 saved. */
@@ -11,12 +11,12 @@ export async function createLdcPacket(sql: Sql, p: NewPacket): Promise<{ id: str
   const code = newCode();
   const rows = await sql`
     with pk as (
-      insert into packets (code, sender_id, kind, title, total, count, passwords, hint, public, open_at, expires_at, topic_id, rule, spread, currency, pid, secret_enc)
+      insert into packets (code, sender_id, kind, title, total, count, passwords, hint, public, open_at, expires_at, topic_id, rule, spread, request_id, request_hash, min_level, tokens_ok, currency, pid, secret_enc)
       select ${code}, m.user_id, ${p.kind}, ${p.title}, ${p.total}, ${p.count},
              ${p.passwords.length ? pgArray(p.passwords) : null}::text[], ${p.hint ?? null}, ${p.public},
              coalesce(${p.openAt}::timestamptz, now()),
              coalesce(${p.openAt}::timestamptz, now()) + make_interval(hours => ${p.ttlHours}),
-             ${p.topicId ?? null}::bigint, ${p.rule?.name ?? null}, ${p.rule?.name === 'band' ? p.rule.spread : null}::int, 'ldc', m.pid, m.secret_enc
+             ${p.topicId ?? null}::bigint, ${p.rule?.name ?? null}, ${p.rule?.name === 'band' ? p.rule.spread : null}::int, ${p.requestId ?? null}, ${p.requestHash ?? null}, ${p.minLevel ?? 0}::int, ${p.tokensOk ?? true}::boolean, 'ldc', m.pid, m.secret_enc
       from user_merchants m where m.user_id = ${p.senderId}
       returning id
     ), sh as (
@@ -32,7 +32,7 @@ export type LdcGrab =
   | { ok: true; amount: number; left: number; ms: number; payout: string; pid: string; secretEnc: string }
   | { ok: false; reason: Extract<GrabResult, { ok: false }>['reason'] | 'own' | 'paused' };
 
-export async function grabLdc(sql: Sql, code: string, userId: number, passwordHash: string | null = null): Promise<LdcGrab> {
+export async function grabLdc(sql: Sql, code: string, userId: number, passwordHash: string | null = null, tokenId: string | null = null): Promise<LdcGrab> {
   const payout = `drip_hb_${crypto.randomUUID().replaceAll('-', '')}`;
   try {
     const rows = await sql`
@@ -40,14 +40,14 @@ export async function grabLdc(sql: Sql, code: string, userId: number, passwordHa
         select id, open_at, pid, secret_enc from packets
         where code = ${code} and currency = 'ldc' and paused is null and secret_enc is not null and sender_id <> ${userId}
           and refunded_at is null and open_at <= now() and expires_at > now()
-          and (passwords is null or ${passwordHash}::text = any(passwords))
+          and (passwords is null or ${passwordHash}::text = any(passwords)) and ${letIn(sql, userId, tokenId)}
       ), s as (
         select sh.packet_id, sh.idx from shares sh, p
         where sh.packet_id = p.id and sh.taker_id is null
         order by sh.idx limit 1
         for update of sh skip locked
       ), t as (
-        update shares sh set taker_id = ${userId}, taken_at = now() from s
+        update shares sh set taker_id = ${userId}, taken_at = now(), token_id = ${tokenId}::uuid from s
         where sh.packet_id = s.packet_id and sh.idx = s.idx
         returning sh.packet_id, sh.idx, sh.amount
       ), o as (
@@ -69,15 +69,18 @@ export async function grabLdc(sql: Sql, code: string, userId: number, passwordHa
     select sender_id = ${userId} as own, paused is not null as paused, open_at > now() as early,
       expires_at <= now() or refunded_at is not null as over,
       passwords is not null and not coalesce(${passwordHash}::text = any(passwords), false) as badpw,
+      min_level > (select trust_level from users where id = ${userId}) as low, not tokens_ok and ${tokenId}::uuid is not null as notoken,
       exists (select 1 from shares where packet_id = packets.id and taker_id = ${userId}) as mine,
       exists (select 1 from shares where packet_id = packets.id and taker_id is null) as some_left
     from packets where code = ${code}`;
   if (!p) return { ok: false, reason: 'missing' };
   if (p.mine) return { ok: false, reason: 'already' };
   if (p.own) return { ok: false, reason: 'own' };
+  if (p.over) return { ok: false, reason: 'expired' };
+  if (p.low) return { ok: false, reason: 'level' };
+  if (p.notoken) return { ok: false, reason: 'token' };
   if (p.badpw) return { ok: false, reason: 'password' };
   if (p.early) return { ok: false, reason: 'not_open' };
-  if (p.over) return { ok: false, reason: 'expired' };
   if (p.paused && p.some_left) return { ok: false, reason: 'paused' };
   return { ok: false, reason: 'gone' };
 }
@@ -108,7 +111,7 @@ export async function payShare(sql: Sql, pid: string, secret: string, o: Pay, f:
         update payouts set status = 'void', note = ${r.msg}, done_at = now() where id = ${o.id} and status in ('pending', 'failed')
         returning packet_id, idx, user_id
       )
-      update shares s set taker_id = null, taken_at = null from o
+      update shares s set taker_id = null, taken_at = null, token_id = null from o
       where s.packet_id = o.packet_id and s.idx = o.idx and s.taker_id = o.user_id`;
     return { status: 'void', note: r.msg };
   }

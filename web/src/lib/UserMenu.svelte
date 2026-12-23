@@ -41,6 +41,7 @@
       </div>
       <div class="items">
         <button role="menuitem" class="rise" style="--i:1" onclick={() => nav('/wallet')}><Icon icon="drop" size={16} /><span>{t('雨额和记录')}</span><span class="path num">/wallet</span></button>
+        <button role="menuitem" class="rise" style="--i:1" onclick={() => nav('/mine')}><Icon icon="history" size={16} /><span>{t('我的红包')}</span><span class="path num">/mine</span></button>
         <button role="menuitem" class="rise" style="--i:2" onclick={() => nav('/send')}><Icon icon="plus" size={16} /><span>{t('发红包')}</span><span class="path num">/send</span></button>
         <button role="menuitem" class="rise" style="--i:3" onclick={() => nav('/square')}><Icon icon="grid" size={16} /><span>{t('红包广场')}</span><span class="path num">/square</span></button>
         <button role="menuitem" class="rise" style="--i:4" onclick={() => nav('/merchant')}><Icon icon="store" size={16} /><span>{t('LDC 商户')}</span><span class="path num">/merchant</span></button>

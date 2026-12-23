@@ -755,3 +755,85 @@ test('unpaid 转入 cannot delay looking up a 转出, and each order is asked of
   assert.equal((await db`select status from credit_orders where id = ${d.id}`)[0].status, 'disputed');
   await db`update merchant set pid = 'p', secret_enc = 'x'`;
 });
+
+const basic = (senderId: number, total: number, count: number, more: object = {}) =>
+  ({ senderId, kind: 'equal', title: 't', total, count, passwords: [], public: false, openAt: null, ttlHours: 1, ...more }) as any;
+
+test('one requestId makes one 红包, however often and however fast it arrives', { skip: !sql }, async () => {
+  const db = sql!;
+  const { sendPacket } = await import('../worker/tokens.ts');
+  await upsertUser(db, user(720)); await mint(db, 720, 10_00);
+  const go = (id: string, total = 6_00) => sendPacket(db, basic(720, total, 2), { request: { id, body: { total } } });
+  const all = await Promise.all(Array.from({ length: 12 }, () => go('same-request')));
+  assert.ok(all.every((r) => r.ok), JSON.stringify(all));
+  assert.equal(new Set(all.map((r) => r.ok && r.code)).size, 1);
+  assert.equal(all.filter((r) => r.ok && !r.again).length, 1);
+  assert.equal(await balanceOf(db, 720), 4_00);
+  assert.deepEqual(await go('same-request', 3_00), { ok: false, reason: 'conflict' });
+  assert.deepEqual(await go('another-one'), { ok: false, reason: 'balance' });
+  await mint(db, 720, 10_00);
+  assert.ok((await go('another-one')).ok); // a refusal made nothing, so the number is still free
+});
+
+test('令牌: opens only its routes, keeps its daily limit under a rush, stops when deleted', { skip: !sql }, async () => {
+  const db = sql!;
+  const { allowed, createToken, readToken, sendPacket, sentToday, MAX_TOKENS } = await import('../worker/tokens.ts');
+  for (const [m, path] of [['GET', '/api/me'], ['GET', '/api/packets/abcd1234'], ['POST', '/api/packets/abcd1234/grab'], ['POST', '/api/packets']]) assert.ok(allowed(m, path), path);
+  for (const [m, path] of [['POST', '/api/credit/withdraw'], ['POST', '/api/tokens'], ['POST', '/api/keys'], ['GET', '/api/connect'], ['POST', '/api/packets/x/close'], ['POST', '/api/packets/x/passwords'], ['POST', '/api/admin/adjust'], ['GET', '/api/packets/x/live'], ['DELETE', '/api/me'], ['POST', '/api/merchant'], ['POST', '/api/packets/../credit/withdraw/grab']]) assert.ok(!allowed(m, path), path);
+  await upsertUser(db, user(730)); await mint(db, 730, 100_00);
+  const looks = (await readToken(db, (await createToken(db, 730, 'looks', null))!))!;
+  const raw = (await createToken(db, 730, 'hb', 10_00))!;
+  const sends = (await readToken(db, raw))!;
+  assert.equal(sends.userId, 730);
+  assert.equal(await readToken(db, raw.slice(0, -1) + (raw.endsWith('0') ? '1' : '0')), null);
+  const go = (token: any, id: string) => sendPacket(db, basic(730, 3_00, 1), { token, request: { id, body: {} } });
+  assert.deepEqual(await go(looks, 'req-looks'), { ok: false, reason: 'no_token' });
+  const rush = await Promise.all(Array.from({ length: 10 }, (_, i) => go(sends, `req-rush-${i}`)));
+  assert.equal(rush.filter((r) => r.ok).length, 3);
+  assert.ok(rush.every((r) => r.ok || r.reason === 'limit'));
+  assert.equal(await sentToday(db, sends.id), 9_00);
+  assert.equal(await balanceOf(db, 730), 91_00);
+  const again = await go(sends, `req-rush-${rush.findIndex((r) => r.ok)}`);
+  assert.ok(again.ok && again.again); // over the limit now, but nothing new is sent
+  await db`update tokens set revoked_at = now() where id = ${sends.id}`;
+  assert.equal(await readToken(db, raw), null);
+  assert.deepEqual(await go(sends, 'req-late'), { ok: false, reason: 'no_token' }); // read before it was deleted
+  for (let i = 0; i < MAX_TOKENS; i++) await createToken(db, 730, 'x', null);
+  assert.equal(await createToken(db, 730, 'one too many', null), null);
+});
+
+test('the sender decides who may grab: trust level, and whether programs may', { skip: !sql }, async () => {
+  const db = sql!;
+  const { createToken, readToken } = await import('../worker/tokens.ts');
+  await upsertUser(db, user(740)); await mint(db, 740, 10_00);
+  await upsertUser(db, { ...user(741), trust_level: 1 }); await upsertUser(db, { ...user(742), trust_level: 2 });
+  const token = (await readToken(db, (await createToken(db, 742, 'hb', null))!))!.id;
+  const p = (await createPacket(db, basic(740, 3_00, 3, { minLevel: 2, tokensOk: false })))!;
+  assert.deepEqual(await grab(db, p.code, 741), { ok: false, reason: 'level' });
+  assert.deepEqual(await grab(db, p.code, 742, null, token), { ok: false, reason: 'token' });
+  assert.ok((await grab(db, p.code, 742)).ok);
+  await upsertUser(db, { ...user(741), trust_level: 2 }); // logged in again after going up
+  assert.ok((await grab(db, p.code, 741)).ok);
+  const open = (await createPacket(db, basic(740, 1_00, 1)))!;
+  assert.ok((await grab(db, open.code, 742, null, token)).ok);
+  assert.equal((await db`select token_id from shares where packet_id = ${open.id}`)[0].token_id, token);
+});
+
+test('ending a 红包 early while people grab: every 分 goes to exactly one of them', { skip: !sql }, async () => {
+  const db = sql!;
+  const { closePacket } = await import('../worker/core.ts');
+  await upsertUser(db, user(750)); await mint(db, 750, 100_00);
+  for (let i = 0; i < 40; i++) await upsertUser(db, user(7500 + i));
+  const p = (await createPacket(db, basic(750, 40_00, 40)))!;
+  assert.equal(await closePacket(db, p.code, 7500), 'missing'); // not theirs
+  const grabs = Array.from({ length: 40 }, (_, i) => new Promise((ok) => setTimeout(ok, i)).then(() => grab(db, p.code, 7500 + i)));
+  await new Promise((ok) => setTimeout(ok, 12));
+  const [ends, ...rs] = await Promise.all([Promise.all([closePacket(db, p.code, 750), closePacket(db, p.code, 750), refundExpired(db)]), ...grabs]);
+  assert.deepEqual([ends[0], ends[1]].filter((x) => x === 'ok').length <= 1, true);
+  const took = rs.filter((r) => r.ok).length;
+  assert.equal(await balanceOf(db, 750), 100_00 - took * 1_00);
+  assert.ok(rs.every((r) => r.ok || r.reason === 'expired'), JSON.stringify(rs.filter((r) => !r.ok)));
+  assert.equal(await closePacket(db, p.code, 750), 'over');
+  const [sum] = await db`select (select sum(balance) from wallets)::bigint as w, (select sum(delta) from ledger)::bigint as l, (select coalesce(sum(s.amount), 0) from shares s join packets p on p.id = s.packet_id where s.taker_id is null and p.refunded_at is null and p.currency = 'drip')::bigint as open`;
+  assert.equal(sum.w, sum.l);
+});

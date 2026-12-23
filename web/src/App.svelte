@@ -7,6 +7,7 @@
   import Home from './pages/Home.svelte';
   import Square from './pages/Square.svelte';
   import PacketPage from './pages/Packet.svelte';
+  import Mine from './pages/Mine.svelte';
   import Send from './pages/Send.svelte';
   import Wallet from './pages/Wallet.svelte';
   import MyMerchant from './pages/MyMerchant.svelte';
@@ -23,7 +24,7 @@
   const payId = $derived(/^\/pay\/(drip_p_[0-9a-f]{32})\/?$/.exec(route.path)?.[1] ?? null);
   const alert = $derived(!!(session.me?.notices?.length || session.me?.claims?.length));
   // The 红包 page names itself once it has loaded.
-  const TITLES: Record<string, string> = { '/': t('Drip 红包'), '/square': t('广场 · Drip'), '/send': t('发红包 · Drip'), '/wallet': t('雨额 · Drip'), '/merchant': t('LDC 商户 · Drip'), '/connect': t('接入 · Drip'), '/admin': t('管理后台 · Drip') };
+  const TITLES: Record<string, string> = { '/': t('Drip 红包'), '/square': t('广场 · Drip'), '/send': t('发红包 · Drip'), '/wallet': t('雨额 · Drip'), '/mine': t('我的红包 · Drip'), '/merchant': t('LDC 商户 · Drip'), '/connect': t('接入 · Drip'), '/admin': t('管理后台 · Drip') };
   $effect(() => { if (!code) document.title = payId ? t('付款 · Drip') : TITLES[route.path] ?? t('Drip 红包'); });
   let scrolled = $state(false);
   onMount(() => {
@@ -55,6 +56,8 @@
   <Send />
 {:else if route.path === '/wallet'}
   <Wallet />
+{:else if route.path === '/mine'}
+  <Mine />
 {:else if route.path === '/merchant'}
   <MyMerchant />
 {:else if route.path === '/connect'}

@@ -10,10 +10,11 @@
   import { session, refreshMe } from '../lib/state.svelte';
 
   type Key = { id: string; name: string; tail: string; limit: string | null; at: string; usedAt: string | null };
+  type Token = Omit<Key, 'at'>;
   type App = { pid: string; name: string; homeUrl: string; notifyUrl: string; returnUrl: string; paid: number; sum: string };
   type Order = { id: string; no: string; name: string; amount: string; status: 'paid' | 'refunded'; disputed: boolean; payer: string; at: string; notified: boolean; note: string | null; retrying: boolean };
-  let tab = $state<'keys' | 'apps'>('keys');
-  let d = $state<{ keys: Key[]; apps: App[] } | null>(null);
+  let tab = $state<'keys' | 'apps' | 'tokens'>(new URLSearchParams(location.search).get('tab') === 'tokens' ? 'tokens' : 'keys');
+  let d = $state<{ keys: Key[]; apps: App[]; tokens: Token[] } | null>(null);
   let made = $state<[string, string][] | null>(null);
   let busy = $state(false);
   let msg = $state('');
@@ -22,6 +23,11 @@
 
   let keyName = $state(t('lafish 红包站'));
   let limit = $state('100');
+  let tokenName = $state('hb');
+  let maySend = $state(false);
+  let tokenLimit = $state('20');
+  let changing = $state('');
+  let newLimit = $state('');
   const BLANK = { name: '', homeUrl: '', notifyUrl: '', returnUrl: '' };
   let form = $state({ ...BLANK });
   let editing = $state<string | null>(null);
@@ -45,6 +51,11 @@
     const r = await api<{ key: string }>('/keys', { body: { name: keyName, limit: limit.trim() || null } });
     made = [[t('密钥'), r.key]];
   }); };
+  const makeToken = (e: SubmitEvent) => { e.preventDefault(); run(async () => {
+    const r = await api<{ token: string }>('/tokens', { body: { name: tokenName, limit: maySend ? tokenLimit.trim() : null } });
+    made = [[t('令牌'), r.token]]; maySend = false;
+  }); };
+  const saveLimit = (kind: 'keys' | 'tokens', id: string) => run(async () => { await api(`/${kind}/${id}`, { body: { limit: newLimit.trim() || null } }); changing = ''; });
   const saveApp = (e: SubmitEvent) => { e.preventDefault(); run(async () => {
     if (editing) { await api(`/apps/${editing}`, { body: form }); editing = null; }
     else { const r = await api<{ pid: string; secret: string }>('/apps', { body: form }); made = [['pid', r.pid], ['key', r.secret]]; }
@@ -69,6 +80,22 @@
   }
 </script>
 
+{#snippet held(k: Token, kind: 'keys' | 'tokens')}
+  <div transition:slide={unfold()}>
+    <div class="row">
+      <span class="grow"><span>{k.name} <span class="footnote code">…{k.tail}</span></span><span class="footnote">{kind === 'keys' ? (k.limit ? t('每天最多 {0}', k.limit) : t('不限额')) : k.limit ? t('每天最多发 {0}', k.limit) : t('只能看和领')} · {k.usedAt ? t('{0} 用过', when(k.usedAt)) : t('还没用过')}</span></span>
+      <button class="small" aria-expanded={changing === k.id} onclick={() => { changing = changing === k.id ? '' : k.id; newLimit = k.limit ?? ''; }}>{t('改上限')}</button>
+      <button class="small del" disabled={busy} onclick={() => twice(k.id, async () => { await api(`/${kind}/${k.id}`, { method: 'DELETE', body: {} }); })}>{sure === k.id ? t('确认删除') : t('删除')}</button>
+    </div>
+    {#if changing === k.id}
+      <form class="row line change" onsubmit={(e) => { e.preventDefault(); saveLimit(kind, k.id); }} transition:slide={unfold()}>
+        <span class="k">{t('每天最多')}</span><input class="num" inputmode="decimal" bind:value={newLimit} placeholder={kind === 'keys' ? t('不限') : t('不能发')} /><span class="drop" aria-hidden="true"></span>
+        <button class="small" disabled={busy}>{t('保存')}</button>
+      </form>
+    {/if}
+  </div>
+{/snippet}
+
 <main class="page">
   <h1 class="large-title">{t('接入别的站')}</h1>
   {#if !session.me?.user}
@@ -77,7 +104,7 @@
     <div class="bone" style="height: 200px; margin-top: 20px" aria-busy="true"></div>
   {:else}
     <div class="stack">
-      <Seg label={t('接入方式')} bind:value={tab} options={[['keys', t('密钥##tab')], ['apps', t('收款应用')]]} onpick={() => (msg = '')} />
+      <Seg label={t('接入方式')} bind:value={tab} options={[['keys', t('密钥##tab')], ['apps', t('收款应用')], ['tokens', t('令牌##tab')]]} onpick={() => (msg = '')} />
       {#if made}<Secret items={made} ondone={() => (made = null)} />{/if}
 
       {#if tab === 'keys'}
@@ -92,14 +119,22 @@
         </form>
         {#if d.keys.length}
           <div class="group">
-            {#each d.keys as k (k.id)}
-              <div class="row" transition:slide={unfold()}>
-                <span class="grow"><span>{k.name} <span class="footnote code">…{k.tail}</span></span><span class="footnote">{k.limit ? t('每天最多 {0}', k.limit) : t('不限额')} · {k.usedAt ? t('{0} 用过', when(k.usedAt)) : t('还没用过')}</span></span>
-                <button class="small del" disabled={busy} onclick={() => twice(k.id, async () => { await api(`/keys/${k.id}`, { method: 'DELETE', body: {} }); })}>{sure === k.id ? t('确认删除') : t('删除')}</button>
-              </div>
-            {/each}
+            {#each d.keys as k (k.id)}{@render held(k, 'keys')}{/each}
           </div>
         {/if}
+      {:else if tab === 'tokens'}
+        <p class="subhead lead">{t('给你自己的程序用，比如 hb：看广场、看红包、领红包、查余额。它碰不到转出和设置。')}</p>
+        <form onsubmit={makeToken}>
+          <div class="group">
+            <label class="row"><span class="k">{t('名字')}</span><input bind:value={tokenName} maxlength="30" /></label>
+            <label class="row"><span class="grow"><span>{t('也能发红包')}</span><span class="footnote">{t('只能发雨额，不能发 LDC')}</span></span><input type="checkbox" class="switch" bind:checked={maySend} /></label>
+            {#if maySend}<label class="row line" transition:slide={unfold()}><span class="k">{t('每天最多发')}</span><input class="num" inputmode="decimal" bind:value={tokenLimit} /><span class="drop" aria-hidden="true"></span></label>{/if}
+          </div>
+          <p class="footnote warn">{t('令牌等于你本人，别贴到别人的站。漏了就在这里删，马上失效。')}</p>
+          <button class="btn btn-dark" bind:this={button} disabled={busy || !tokenName.trim() || (maySend && !tokenLimit.trim())}>{t('建一个令牌')}</button>
+        </form>
+        {#if d.tokens.length}<div class="group">{#each d.tokens as k (k.id)}{@render held(k, 'tokens')}{/each}</div>{/if}
+        <p class="footnote warn">{t('怎么调用：')}<a class="go" href="https://github.com/Aetherfield/drip/blob/main/docs/api.md" target="_blank" rel="noopener">docs/api.md</a></p>
       {:else}
         <p class="subhead lead">{t('让你的站能收雨额，用的是易支付接口，跟 LINUX DO Credit 一个样子。付的雨额直接进你的余额，不收手续费。')}</p>
         <form onsubmit={saveApp}>
@@ -150,7 +185,8 @@
   .lead, .warn, .under { margin: 0 16px; }
   .lead { color: var(--label2); }
   .k { flex: none; min-width: 72px; }
-  .row input { flex: 1; min-width: 0; min-height: 40px; border: 0; outline: none; background: transparent; text-align: right; font-size: 17px; }
+  .group > div + div > .row:first-child { box-shadow: inset 0 0.5px 0 var(--sep); }
+  .row input:not(.switch) { flex: 1; min-width: 0; min-height: 40px; border: 0; outline: none; background: transparent; text-align: right; font-size: 17px; }
   .grow { flex: 1; min-width: 0; display: flex; flex-direction: column; }
   .end { display: flex; flex-direction: column; align-items: flex-end; }
   .v { font-size: 13px; overflow-wrap: anywhere; }
@@ -158,6 +194,8 @@
   .acts { flex-wrap: wrap; gap: 8px; }
   .line { box-shadow: inset 0 0.5px 0 var(--sep); }
   .small-text { font-size: 15px; }
+  .change { flex-direction: row; align-items: center; gap: 10px; }
+  .go { color: var(--blue); }
   .del, .bad { color: var(--red); }
   .under { padding-bottom: 12px; }
 </style>

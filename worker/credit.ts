@@ -1,0 +1,286 @@
+// LINUX DO Credit: 转入 (the user pays our Credit app) and 转出 (our app distributes to the user).
+// Money rule: 💧 is credited only for what really reaches the merchant account, and a 转出 is
+// refunded only once Credit itself says the order does not exist.
+import { createHash, timingSafeEqual } from 'node:crypto';
+import type { Sql } from 'postgres';
+import { formatAmount, parseAmount } from './money.ts';
+
+const BASE = 'https://credit.linux.do';
+export const SUBMIT_URL = `${BASE}/epay/pay/submit.php`;
+
+export type Merchant = {
+  pid: string | null; secretEnc: string | null; feeIn: number; feeOut: number;
+  dailyOut: number; minAmount: number; depositOn: boolean; withdrawOn: boolean;
+};
+
+export async function getMerchant(sql: Sql): Promise<Merchant> {
+  const [m] = await sql`select * from merchant`;
+  return {
+    pid: m.pid, secretEnc: m.secret_enc, feeIn: m.fee_in, feeOut: m.fee_out,
+    dailyOut: Number(m.daily_out), minAmount: Number(m.min_amount), depositOn: m.deposit_on, withdrawOn: m.withdraw_on,
+  };
+}
+
+/** Credit's fee: amount × rate, rounded half up to 分, taken from the receiver. */
+export const feeOf = (cents: number, percent: number) => Math.floor((cents * percent + 50) / 100);
+
+// ---------- the app secret, encrypted at rest ----------
+async function aesKey(sessionSecret: string) {
+  const base = await crypto.subtle.importKey('raw', new TextEncoder().encode(sessionSecret), 'HKDF', false, ['deriveKey']);
+  return crypto.subtle.deriveKey(
+    { name: 'HKDF', hash: 'SHA-256', salt: new Uint8Array(0), info: new TextEncoder().encode('drip/merchant-secret/v1') },
+    base, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+}
+export async function sealSecret(sessionSecret: string, plain: string): Promise<string> {
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, await aesKey(sessionSecret), new TextEncoder().encode(plain));
+  return `${Buffer.from(iv).toString('base64')}.${Buffer.from(ct).toString('base64')}`;
+}
+export async function openSecret(sessionSecret: string, sealed: string): Promise<string> {
+  const [iv, ct] = sealed.split('.').map((s) => Buffer.from(s, 'base64'));
+  return new TextDecoder().decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv }, await aesKey(sessionSecret), ct));
+}
+
+// ---------- epay signature ----------
+export function epaySign(params: Record<string, string>, secret: string): string {
+  const s = Object.keys(params).filter((k) => k !== 'sign' && k !== 'sign_type' && params[k] !== '').sort()
+    .map((k) => `${k}=${params[k]}`).join('&');
+  return createHash('md5').update(s + secret).digest('hex');
+}
+export function epayVerify(params: Record<string, string>, secret: string): boolean {
+  const a = Buffer.from(epaySign(params, secret)), b = Buffer.from((params.sign ?? '').toLowerCase());
+  return a.length === b.length && timingSafeEqual(a, b);
+}
+
+const newOrderId = (dir: 'in' | 'out') => `drip_${dir}_${crypto.randomUUID().replaceAll('-', '')}`;
+
+// ---------- 转入 ----------
+export async function createDeposit(sql: Sql, m: Merchant, secret: string, userId: number, gross: number, origin: string) {
+  const id = newOrderId('in');
+  const net = gross - feeOf(gross, m.feeIn);
+  await sql`insert into credit_orders (id, user_id, dir, gross, net) values (${id}, ${userId}, 'in', ${gross}, ${net})`;
+  const fields: Record<string, string> = {
+    pid: m.pid!, type: 'epay', out_trade_no: id, name: 'Drip 雨额转入', money: formatAmount(gross),
+    notify_url: `${origin}/api/credit/notify`, return_url: `${origin}/wallet`,
+  };
+  fields.sign = epaySign(fields, secret);
+  fields.sign_type = 'MD5';
+  return { id, action: SUBMIT_URL, fields };
+}
+
+/** Credit a paid 转入 exactly once. True when this call did it. */
+export async function settleDeposit(sql: Sql, id: string, paid: number, tradeNo: string): Promise<boolean> {
+  const rows = await sql`
+    with o as (
+      update credit_orders set status = 'done', done_at = now(), trade_no = ${tradeNo}
+      where id = ${id} and dir = 'in' and status = 'pending' and gross = ${paid}
+      returning user_id, net
+    ), w as (
+      update wallets set balance = balance + o.net from o where wallets.user_id = o.user_id
+      returning wallets.user_id, wallets.balance
+    )
+    insert into ledger (user_id, delta, balance_after, kind, ref)
+    select o.user_id, o.net, w.balance, 'deposit', ${id} from o, w returning id`;
+  return rows.length > 0;
+}
+
+// ---------- 转出 ----------
+/** Credit counts the day in Beijing time. */
+const today = (sql: Sql) => sql`(date_trunc('day', now() at time zone 'Asia/Shanghai') at time zone 'Asia/Shanghai')`;
+
+export async function withdrawnToday(sql: Sql): Promise<number> {
+  const [r] = await sql`
+    select coalesce(sum(gross), 0)::bigint as n from credit_orders
+    where dir = 'out' and status <> 'failed' and created_at >= ${today(sql)}`;
+  return Number(r.n);
+}
+
+export type WithdrawStart = { ok: true; id: string; net: number } | { ok: false; reason: 'off' | 'min' | 'daily' | 'balance' | 'frozen' };
+
+/** Take the 💧 and record the order. Locking the merchant row makes the daily cap exact. */
+export async function startWithdraw(sql: Sql, userId: number, gross: number): Promise<WithdrawStart> {
+  const id = newOrderId('out');
+  return sql.begin(async (tx) => {
+    const t = tx as unknown as Sql;
+    const [m] = await t`select fee_out, daily_out, min_amount, withdraw_on from merchant for update`;
+    if (!m.withdraw_on) return { ok: false, reason: 'off' } as const;
+    const net = gross - feeOf(gross, m.fee_out);
+    if (gross < Number(m.min_amount) || net < 1) return { ok: false, reason: 'min' } as const;
+    if (await withdrawnToday(t) + gross > Number(m.daily_out)) return { ok: false, reason: 'daily' } as const;
+    const [debt] = await t`select 1 from wallets where user_id = ${userId} and owed > 0`;
+    if (debt) return { ok: false, reason: 'frozen' } as const;
+    const [w] = await t`update wallets set balance = balance - ${gross} where user_id = ${userId} and balance >= ${gross} returning balance`;
+    if (!w) return { ok: false, reason: 'balance' } as const;
+    await t`insert into credit_orders (id, user_id, dir, gross, net) values (${id}, ${userId}, 'out', ${gross}, ${net})`;
+    await t`insert into ledger (user_id, delta, balance_after, kind, ref) values (${userId}, ${-gross}, ${w.balance}, 'withdraw', ${id})`;
+    return { ok: true, id, net } as const;
+  }) as Promise<WithdrawStart>;
+}
+
+export async function finishWithdraw(sql: Sql, id: string, tradeNo: string) {
+  await sql`update credit_orders set status = 'done', done_at = now(), trade_no = ${tradeNo} where id = ${id} and dir = 'out' and status = 'pending'`;
+}
+
+/** Give the 💧 back, once. */
+export async function failWithdraw(sql: Sql, id: string, note: string) {
+  await sql`
+    with o as (
+      update credit_orders set status = 'failed', done_at = now(), note = ${note.slice(0, 200)}
+      where id = ${id} and dir = 'out' and status = 'pending' returning user_id, gross
+    ), w as (
+      update wallets set balance = balance + o.gross from o where wallets.user_id = o.user_id
+      returning wallets.user_id, wallets.balance
+    )
+    insert into ledger (user_id, delta, balance_after, kind, ref)
+    select o.user_id, o.gross, w.balance, 'withdraw', ${id} from o, w`;
+}
+
+// ---------- 争议 ----------
+/**
+ * A paid 转入 is no longer "paid" at Credit: disputed or refunded. Credit takes the full amount back
+ * from the merchant, fee included, so the user gives back `gross`, not the smaller `net` they got.
+ */
+export async function takeBack(sql: Sql, id: string): Promise<boolean> {
+  return sql.begin(async (tx) => {
+    const t = tx as unknown as Sql;
+    const [o] = await t`
+      update credit_orders set status = 'disputed', disputed_at = now(), checked_at = now()
+      where id = ${id} and dir = 'in' and status = 'done' returning user_id, gross`;
+    if (!o) return false;
+    const [w] = await t`select balance from wallets where user_id = ${o.user_id} for update`;
+    const gross = Number(o.gross), take = Math.min(Number(w.balance), gross);
+    await t`update wallets set balance = balance - ${take}, owed = owed + ${gross - take} where user_id = ${o.user_id}`;
+    if (take) await t`insert into ledger (user_id, delta, balance_after, kind, ref) values (${o.user_id}, ${-take}, ${Number(w.balance) - take}, 'dispute', ${id})`;
+    // Shares nobody took yet come back to pay the debt (the refund cron returns them).
+    if (gross > take) await t`update packets set expires_at = now() where sender_id = ${o.user_id} and refunded_at is null and expires_at > now()`;
+    return true;
+  }) as Promise<boolean>;
+}
+
+/** The payer withdrew the dispute and the order is paid again: undo takeBack. */
+export async function giveBack(sql: Sql, id: string): Promise<boolean> {
+  return sql.begin(async (tx) => {
+    const t = tx as unknown as Sql;
+    const [o] = await t`
+      update credit_orders set status = 'done', disputed_at = null, checked_at = now()
+      where id = ${id} and dir = 'in' and status = 'disputed' returning user_id, gross`;
+    if (!o) return false;
+    const [w] = await t`select balance, owed from wallets where user_id = ${o.user_id} for update`;
+    const off = Math.min(Number(w.owed), Number(o.gross)), back = Number(o.gross) - off;
+    await t`update wallets set balance = balance + ${back}, owed = owed - ${off} where user_id = ${o.user_id}`;
+    if (back) await t`insert into ledger (user_id, delta, balance_after, kind, ref) values (${o.user_id}, ${back}, ${Number(w.balance) + back}, 'dispute', ${id})`;
+    return true;
+  }) as Promise<boolean>;
+}
+
+/** Whatever has come in since pays off what is owed. */
+export async function collectOwed(sql: Sql) {
+  await sql`
+    with d as (
+      select user_id, least(balance, owed) as take from wallets where owed > 0 and balance > 0 for update
+    ), w as (
+      update wallets set balance = balance - d.take, owed = owed - d.take from d where wallets.user_id = d.user_id
+      returning wallets.user_id, wallets.balance, d.take
+    )
+    insert into ledger (user_id, delta, balance_after, kind, ref) select user_id, -take, balance, 'dispute', null from w`;
+}
+
+/** Look at paid 转入 again. Credit reports 1 only while an order is paid, so 0 means disputed or refunded. */
+export async function watchDeposits(sql: Sql, pid: string, secret: string, opt: { userId?: number; limit: number }, f: typeof fetch = fetch) {
+  const rows = await sql`
+    select id, status from credit_orders
+    where dir = 'in' and status in ('done', 'disputed') and done_at > now() - interval '15 days'
+      and (${opt.userId ?? null}::bigint is null or user_id = ${opt.userId ?? null})
+    order by checked_at nulls first limit ${opt.limit}`;
+  await Promise.all(rows.map(async (o) => {
+    const q = await queryOrder(pid, secret, o.id, f);
+    if (q.state === 'unpaid' && o.status === 'done') await takeBack(sql, o.id);
+    else if (q.state === 'paid' && o.status === 'disputed') await giveBack(sql, o.id);
+    else await sql`update credit_orders set checked_at = now() where id = ${o.id}`;
+  }));
+}
+
+/**
+ * How much LDC the merchant account must hold. Every 💧 can be asked for, and Credit takes exactly
+ * that much per 转出; a disputed order can still be pulled back in full for some days.
+ */
+export async function reserve(sql: Sql) {
+  const [r] = await sql`
+    select (select coalesce(sum(balance), 0) from wallets)::bigint as wallets,
+      (select coalesce(sum(s.amount), 0) from shares s join packets p on p.id = s.packet_id where s.taker_id is null and p.refunded_at is null)::bigint as packets,
+      (select coalesce(sum(gross), 0) from credit_orders where dir = 'out' and status = 'pending')::bigint as sending,
+      (select coalesce(sum(gross), 0) from credit_orders where status = 'disputed' and disputed_at > now() - interval '8 days')::bigint as disputed,
+      (select coalesce(sum(owed), 0) from wallets)::bigint as owed,
+      (select daily_out from merchant)::bigint as cap`;
+  const n = { wallets: Number(r.wallets), packets: Number(r.packets), sending: Number(r.sending), disputed: Number(r.disputed), owed: Number(r.owed) };
+  const total = n.wallets + n.packets + n.sending + n.disputed;
+  // Today's 转出 come out of 可用 only; a refund does too.
+  const out = Math.min(n.wallets + n.packets, Math.max(0, Number(r.cap) - await withdrawnToday(sql)));
+  return { ...n, total, available: out + n.sending + n.disputed };
+}
+
+// ---------- talking to Credit ----------
+export type Remote = { state: 'paid'; money: number; tradeNo: string } | { state: 'unpaid' } | { state: 'missing' } | { state: 'unknown'; why: string };
+
+export async function queryOrder(pid: string, secret: string, id: string, f: typeof fetch = fetch): Promise<Remote> {
+  try {
+    const u = `${BASE}/epay/api.php?${new URLSearchParams({ act: 'order', pid, key: secret, out_trade_no: id })}`;
+    const r = await f(u, { redirect: 'manual', signal: AbortSignal.timeout(10_000), headers: { Accept: 'application/json' } });
+    const d = (await r.json().catch(() => null)) as any;
+    if (r.status === 404 && d?.code === -1) return { state: 'missing' };
+    if (r.status !== 200 || d?.code !== 1 || d.out_trade_no !== id) return { state: 'unknown', why: `HTTP ${r.status} ${typeof d?.msg === 'string' ? d.msg : ''}`.trim() };
+    if (Number(d.status) !== 1) return { state: 'unpaid' };
+    const money = parseAmount(String(d.money));
+    return money ? { state: 'paid', money, tradeNo: String(d.trade_no) } : { state: 'unknown', why: 'bad money' };
+  } catch (e) {
+    return { state: 'unknown', why: e instanceof Error ? e.name : 'network' };
+  }
+}
+
+/** Send a 转出. "sent" needs a trade number; every other answer is checked by queryOrder before any refund. */
+export async function distribute(pid: string, secret: string, o: { id: string; userId: number; username: string; gross: number }, f: typeof fetch = fetch)
+  : Promise<{ sent: true; tradeNo: string } | { sent: false; answered: boolean; msg: string }> {
+  try {
+    const r = await f(`${BASE}/lpay/distribute`, {
+      method: 'POST', redirect: 'manual', signal: AbortSignal.timeout(15_000),
+      headers: { Authorization: `Basic ${Buffer.from(`${pid}:${secret}`).toString('base64')}`, 'Content-Type': 'application/json', Accept: 'application/json' },
+      // amount as a bare JSON number with two decimals, never a float we computed
+      body: `{"user_id":${o.userId},"username":${JSON.stringify(o.username)},"amount":${formatAmount(o.gross)},"out_trade_no":${JSON.stringify(o.id)},"remark":"Drip 雨额转出"}`,
+    });
+    const d = (await r.json().catch(() => null)) as any;
+    if (r.status === 200 && d?.data?.trade_no && d.data.out_trade_no === o.id) return { sent: true, tradeNo: String(d.data.trade_no) };
+    // A JSON error with a message is Credit's own refusal: the request is over, nothing is in flight.
+    const refused = (r.status === 400 || r.status === 401) && typeof d?.error_msg === 'string' && d.error_msg !== '';
+    return { sent: false, answered: refused, msg: refused ? d.error_msg : `HTTP ${r.status}` };
+  } catch (e) {
+    return { sent: false, answered: false, msg: e instanceof Error ? e.name : 'network' };
+  }
+}
+
+export type PayoutResult = { status: 'done' | 'failed' | 'pending'; note?: string };
+
+export async function payOut(sql: Sql, pid: string, secret: string, o: { id: string; userId: number; username: string; gross: number }, f: typeof fetch = fetch): Promise<PayoutResult> {
+  const r = await distribute(pid, secret, o, f);
+  if (r.sent) { await finishWithdraw(sql, o.id, r.tradeNo); return { status: 'done' }; }
+  console.error('credit distribute', o.id, r.msg.slice(0, 200));
+  const q = await queryOrder(pid, secret, o.id, f);
+  if (q.state === 'paid') { await finishWithdraw(sql, o.id, q.tradeNo); return { status: 'done' }; }
+  // 401 means the key is wrong, so the query cannot answer either; the refusal itself is the proof.
+  if (r.answered && (q.state === 'missing' || r.msg === '认证失败')) { await failWithdraw(sql, o.id, r.msg); return { status: 'failed', note: r.msg }; }
+  return { status: 'pending', note: r.msg };
+}
+
+/** Cron: ask Credit about orders that never got a clear answer. */
+export async function reconcile(sql: Sql, pid: string, secret: string, f: typeof fetch = fetch) {
+  const rows = await sql`
+    select id, dir from credit_orders
+    where status = 'pending' and created_at < now() - interval '5 minutes'
+      and (dir = 'out' or created_at > now() - interval '1 day')
+    order by checked_at nulls first, created_at limit 10`;
+  for (const o of rows) {
+    const q = await queryOrder(pid, secret, o.id, f);
+    if (q.state === 'paid') o.dir === 'in' ? await settleDeposit(sql, o.id, q.money, q.tradeNo) : await finishWithdraw(sql, o.id, q.tradeNo);
+    else if (q.state === 'missing' && o.dir === 'out') await failWithdraw(sql, o.id, 'Credit 没有收到这笔转出');
+    else await sql`update credit_orders set checked_at = now() where id = ${o.id}`;
+  }
+}

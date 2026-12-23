@@ -4,7 +4,7 @@ import type { Sql } from 'postgres';
 import { split, newCode } from './money.ts';
 
 /** Array literal as text, so it works with fetch_types: false (Workers). */
-const pgArray = (xs: number[]) => `{${xs.join(',')}}`;
+const pgArray = (xs: (number | string)[]) => `{${xs.join(',')}}`;
 
 export type User = { id: number; username: string; name: string | null; avatar: string | null; trust_level: number };
 
@@ -31,14 +31,15 @@ export type NewPacket = {
   title: string;
   total: number; // 分
   count: number;
-  password: string | null; // already hashed
+  passwords: string[]; // sha-256 hex; any of them opens it. [] = no 口令
+  hint?: string | null;
   public: boolean;
   openAt: Date | null;
   ttlHours: number;
   topicId?: number | null;
 };
 
-/** Debit the sender and create the packet with its shares. null = not enough 💧. */
+/** Debit the sender and create the packet with its shares. null = not enough 💧, or the account owes some. */
 export async function createPacket(sql: Sql, p: NewPacket): Promise<{ id: string; code: string } | null> {
   const amounts = split(p.total, p.count, p.kind);
   const idx = amounts.map((_, i) => i);
@@ -46,11 +47,12 @@ export async function createPacket(sql: Sql, p: NewPacket): Promise<{ id: string
   const rows = await sql`
     with debit as (
       update wallets set balance = balance - ${p.total}
-      where user_id = ${p.senderId} and balance >= ${p.total}
+      where user_id = ${p.senderId} and balance >= ${p.total} and owed = 0
       returning balance
     ), pk as (
-      insert into packets (code, sender_id, kind, title, total, count, password, public, open_at, expires_at, topic_id)
-      select ${code}, ${p.senderId}, ${p.kind}, ${p.title}, ${p.total}, ${p.count}, ${p.password}, ${p.public},
+      insert into packets (code, sender_id, kind, title, total, count, passwords, hint, public, open_at, expires_at, topic_id)
+      select ${code}, ${p.senderId}, ${p.kind}, ${p.title}, ${p.total}, ${p.count},
+             ${p.passwords.length ? pgArray(p.passwords) : null}::text[], ${p.hint ?? null}, ${p.public},
              coalesce(${p.openAt}::timestamptz, now()),
              coalesce(${p.openAt}::timestamptz, now()) + make_interval(hours => ${p.ttlHours}),
              ${p.topicId ?? null}::bigint
@@ -82,7 +84,7 @@ export async function grab(sql: Sql, code: string, userId: number, passwordHash:
       with p as (
         select id from packets
         where code = ${code} and refunded_at is null and open_at <= now() and expires_at > now()
-          and (password is null or password = ${passwordHash})
+          and (passwords is null or ${passwordHash}::text = any(passwords))
       ), s as (
         select sh.packet_id, sh.idx from shares sh, p
         where sh.packet_id = p.id and sh.taker_id is null
@@ -114,7 +116,7 @@ export async function grab(sql: Sql, code: string, userId: number, passwordHash:
   // Nothing taken: work out why (cheap, rare path).
   const [p] = await sql`
     select open_at > now() as early, expires_at <= now() or refunded_at is not null as over,
-      password is not null and password is distinct from ${passwordHash} as badpw,
+      passwords is not null and not coalesce(${passwordHash}::text = any(passwords), false) as badpw,
       exists (select 1 from shares where packet_id = packets.id and taker_id = ${userId}) as mine
     from packets where code = ${code}`;
   if (!p) return { ok: false, reason: 'missing' };
@@ -178,4 +180,21 @@ export async function adjust(sql: Sql, userId: number, amount: number, reason: s
     )
     select balance from w`;
   return rows.length ? Number(rows[0].balance) : null;
+}
+
+export const MAX_PASSWORDS = 32;
+
+/** The sender adds more 口令 to a live 口令红包. Returns how many it has now, or null if not allowed. */
+export async function addPasswords(sql: Sql, code: string, senderId: number, hashes: string[]): Promise<number | null> {
+  const rows = await sql`
+    with n as (
+      select p.id, array(select distinct x from unnest(p.passwords || ${pgArray(hashes)}::text[]) x) as all_
+      from packets p
+      where p.code = ${code} and p.sender_id = ${senderId} and p.passwords is not null
+        and p.refunded_at is null and p.expires_at > now()
+    )
+    update packets p set passwords = n.all_ from n
+    where p.id = n.id and cardinality(n.all_) <= ${MAX_PASSWORDS}
+    returning cardinality(n.all_) as n`;
+  return rows.length ? rows[0].n : null;
 }

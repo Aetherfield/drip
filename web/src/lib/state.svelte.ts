@@ -1,5 +1,6 @@
 import { flushSync } from 'svelte';
 import { api, type Me } from './api';
+import { reduced } from './motion';
 
 export const session = $state<{ me: Me | null; loading: boolean }>({ me: null, loading: true });
 
@@ -10,13 +11,17 @@ export async function refreshMe() {
 
 // A tiny history router.
 export const route = $state({ path: location.pathname });
-export function go(path: string) {
+function swapTo(path: string, top: boolean) {
+  const swap = () => flushSync(() => { route.path = path; if (top) window.scrollTo(0, 0); });
+  if (document.startViewTransition && !reduced()) document.startViewTransition(swap);
+  else swap();
+}
+/** `from`: the thing on this page that becomes the envelope on the next one. */
+export function go(path: string, from?: HTMLElement | null) {
   if (path === location.pathname) return;
   history.pushState(null, '', path);
-  const swap = () => flushSync(() => { route.path = path; window.scrollTo(0, 0); });
-  const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
-  if (document.startViewTransition && !reduce) document.startViewTransition(swap);
-  else swap();
+  if (from && path.startsWith('/r/')) from.style.viewTransitionName = 'packet';
+  swapTo(path, true);
 }
 
 // Appearance: 'system' | 'light' | 'dark'
@@ -27,7 +32,7 @@ export function setTheme(v: 'system' | 'light' | 'dark') {
   if (v === 'system') delete document.documentElement.dataset.theme;
   else document.documentElement.dataset.theme = v;
 }
-addEventListener('popstate', () => { route.path = location.pathname; });
+addEventListener('popstate', () => swapTo(location.pathname, false));
 
 // Same-origin links stay in the app.
 addEventListener('click', (e) => {
@@ -37,5 +42,5 @@ addEventListener('click', (e) => {
   const href = a.getAttribute('href');
   if (!href || !href.startsWith('/') || href.startsWith('//') || href.startsWith('/api/')) return;
   e.preventDefault();
-  go(href);
+  go(href, a);
 });

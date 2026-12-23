@@ -1,8 +1,13 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { faLock, faShareNodes, faCheck } from '@fortawesome/free-solid-svg-icons';
+  import { flip } from 'svelte/animate';
+  import { fly, slide } from 'svelte/transition';
+  import { backOut } from 'svelte/easing';
+  import { faLock, faShareNodes, faCheck, faKey } from '@fortawesome/free-solid-svg-icons';
   import Icon from '../lib/Icon.svelte';
   import Amount from '../lib/Amount.svelte';
+  import Passwords from '../lib/Passwords.svelte';
+  import { dur, reduced, shake, unfold } from '../lib/motion';
   import { api, ApiError, avatar, loginUrl, type Packet } from '../lib/api';
   import { session } from '../lib/state.svelte';
 
@@ -18,7 +23,7 @@
 
   const REASONS: Record<string, string> = {
     gone: '手慢了，抢完了', already: '你已经抢过了', not_open: '还没到开抢时间', expired: '这个红包已经过期',
-    missing: '找不到这个红包', password: '口令不对', login: '要先登录', bad_origin: '请求来源不对', server: '服务器出错了，等会再试',
+    missing: '找不到这个红包', password: '口令不对，再想想', login: '要先登录', bad_origin: '请求来源不对', server: '服务器出错了，等会再试',
   };
 
   async function load() {
@@ -36,7 +41,9 @@
       ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/api/packets/${code}/live`);
       ws.onmessage = (m) => {
         const d = JSON.parse(m.data);
-        if (p && typeof d.left === 'number') p.left = Math.min(p.left, d.left);
+        if (!p) return;
+        if (typeof d.left === 'number') p.left = Math.min(p.left, d.left);
+        if (d.taker && !(d.taker.username === session.me?.user?.username && !got) && !p.takers.some((t) => t.username === d.taker.username)) p.takers = [d.taker, ...p.takers].slice(0, 30);
       };
       ws.onopen = () => (wait = 1000);
       ws.onclose = () => { if (!stop) setTimeout(connect, (wait = Math.min(wait * 2, 30000))); };
@@ -53,15 +60,20 @@
   async function take() {
     if (!p || busy) return;
     busy = true; note = '';
+    // Let the coin make at least one full turn, even when the answer is instant.
+    const spin = new Promise((ok) => setTimeout(ok, reduced() ? 0 : 750));
     try {
       const r = await api<{ amount: string; balance: string; left: number }>(`/packets/${code}/grab`, { body: { password: pw } });
+      await spin;
       got = r.amount;
       p.left = Math.min(p.left, r.left);
       if (session.me) session.me.balance = r.balance;
       load();
     } catch (e) {
+      await spin;
       const c = e instanceof ApiError ? e.code : 'server';
       note = REASONS[c] ?? c;
+      shake(c === 'password' ? pwBox : env);
       if (c === 'already' || c === 'gone') load();
     } finally { busy = false; }
   }
@@ -79,58 +91,103 @@
     return h ? `${h} 小时 ${m} 分` : m ? `${m} 分 ${x} 秒` : `${x} 秒`;
   };
   const time = (s: string) => new Date(s).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
-  const drops = Array.from({ length: 14 }, (_, i) => ({ x: (i * 37) % 100, d: (i % 5) * 0.12, s: 14 + (i % 4) * 6 }));
+  const drops = Array.from({ length: 34 }, (_, i) => ({ x: (i * 37 + 11) % 100, d: 0.35 + ((i * 7) % 11) * 0.09, s: 12 + ((i * 5) % 7) * 4, t: 1.1 + ((i * 3) % 5) * 0.16 }));
+
+  let env = $state<HTMLElement>();
+  let pwBox = $state<HTMLElement>();
+
+  // The sender can add more 口令 while it is live.
+  let adding = $state(false);
+  let extra = $state<string[]>([]);
+  let extraBad = $state('');
+  let added = $state('');
+  async function addMore() {
+    added = '';
+    try {
+      const r = await api<{ count: number }>(`/packets/${code}/passwords`, { body: { passwords: extra } });
+      if (p) p.passwordCount = r.count;
+      adding = false; added = `加好了，现在有 ${r.count} 个口令`;
+    } catch (e) { added = e instanceof ApiError && e.code === 'cannot_add' ? '加不了：最多 32 个，而且要红包还没结束' : '没加上，再试一次'; }
+  }
 </script>
 
 <main class="page">
   {#if err}
     <h1 class="large-title">{err}</h1>
+    <p class="subhead"><a href="/" style="color: var(--blue)">回首页</a></p>
   {:else if !p}
-    <div class="skeleton" aria-busy="true"></div>
+    <div class="env bone" aria-busy="true"></div>
   {:else}
-    <section class="hero rise">
-      <div class="from">
-        {#if avatar(p.sender.avatar, 48)}<img src={avatar(p.sender.avatar, 48)} alt="" width="24" height="24" />{/if}
-        <span>{p.sender.username} 的红包 · {p.kind === 'lucky' ? '拼手气' : '均分'}</span>
+    <div class={['env', { opened: !!mine, live: !!got, busy, dim: !mine && (p.over || p.left === 0) }]} bind:this={env} style="view-transition-name: packet">
+      <div class="in">
+      <div class="letter">
+        {#if mine}
+          <span class="footnote">你抢到了</span>
+          <Amount value={mine} size={54} tween from={got ? '0.00' : undefined} />
+          <span class="footnote ok"><Icon icon={faCheck} size={11} /> 已进雨额</span>
+        {/if}
       </div>
-      <h1 class="large-title">{p.title}</h1>
-      <div class="total"><Amount value={p.total} size={40} /></div>
-      <div class="meter" aria-label="已抢 {p.count - p.left} 份，共 {p.count} 份">
-        <div class="bar"><span style:width="{pct}%"></span></div>
-        <div class="footnote">{#if p.over}已结束{:else}<span class="live"></span>还剩 <span class="num">{p.left}</span> / {p.count} 份{/if}</div>
+      <div class="front"></div>
+      <div class="flap">
+        <div class="from">
+          {#if avatar(p.sender.avatar, 96)}<img src={avatar(p.sender.avatar, 96)} alt="" width="44" height="44" />{/if}
+          <span>{p.sender.username} 的红包</span>
+        </div>
+        <h1>{p.title}</h1>
+        <span class="kind">{p.kind === 'lucky' ? '拼手气' : '均分'}</span>
       </div>
-    </section>
+      {#if !mine}
+        {#if canGrab && session.me?.user}
+          <button class="coin" onclick={take} disabled={busy || (p.hasPassword && !pw.trim())} aria-label="拆红包"><span class="face">拆</span></button>
+        {:else}
+          <span class="coin still"><span class="face small">{p.over ? '结束' : p.left === 0 ? '抢完' : openIn > 0 ? '等等' : '拆'}</span></span>
+        {/if}
+      {/if}
+      </div>
+    </div>
+    {#if got}<div class="rain" aria-hidden="true">{#each drops as d}<span style="left:{d.x}%; animation-delay:{d.d}s; animation-duration:{d.t}s; width:{d.s}px; height:{d.s * 1.3}px"></span>{/each}</div>{/if}
 
     <section class="action">
-      {#if mine}
-        <div class="got">
-          {#if got}<div class="rain" aria-hidden="true">{#each drops as d}<span style:left="{d.x}%" style:animation-delay="{d.d}s" style:width="{d.s}px" style:height="{d.s * 1.3}px"></span>{/each}</div>{/if}
-          <div class="footnote">你抢到了</div>
-          <div class="mine"><Amount value={mine} size={56} /></div>
-          <div class="footnote"><Icon icon={faCheck} size={11} /> 已进雨额</div>
+      {#if !mine && canGrab && session.me?.user && p.hasPassword}
+        <div class="pw group" bind:this={pwBox} transition:slide={unfold()}>
+          <label><span class="lock"><Icon icon={faLock} size={14} /></span><input bind:value={pw} placeholder="输入口令" autocomplete="off" onkeydown={(e) => { if (e.key === 'Enter' && !e.isComposing && pw.trim()) take(); }} /></label>
+          {#if p.hint}<p class="footnote">提示：{p.hint}</p>{/if}
         </div>
-      {:else if !session.me?.user}
-        <a class="btn btn-dark wide" href={loginUrl()}>登录后抢</a>
-      {:else if openIn > 0}
-        <button class="btn btn-plain wide" disabled>{fmtLeft(openIn)}后开抢</button>
-      {:else if canGrab}
-        {#if p.hasPassword}
-          <label class="pw group"><span class="lock"><Icon icon={faLock} size={14} /></span><input bind:value={pw} placeholder="输入口令" autocomplete="off" /></label>
-        {/if}
-        <button class="open" onclick={take} disabled={busy || (p.hasPassword && !pw.trim())} aria-label="拆红包">拆</button>
-      {:else}
-        <button class="btn btn-plain wide" disabled>{p.over ? '已结束' : '抢完了'}</button>
       {/if}
-      {#if note}<p class="note" role="status">{note}</p>{/if}
+      {#if !mine && !session.me?.user && !session.loading && canGrab}
+        <a class="btn btn-dark wide" href={loginUrl()}>登录后抢</a>
+      {:else if !mine && openIn > 0 && !p.over}
+        <p class="count"><span class="footnote">开抢还有</span><span class="title2">{fmtLeft(openIn)}</span></p>
+      {/if}
+      {#if note}{#key note}<p class="note" role="status" in:fly={{ y: 8, duration: dur(260) }}>{note}</p>{/key}{/if}
+    </section>
+
+    <section class="meter" aria-label="已抢 {p.count - p.left} 份，共 {p.count} 份">
+      <div class="line"><Amount value={p.total} size={22} /><span class="footnote">{#if p.over}已结束{:else}{#if p.left > 0}<span class="live"></span>{/if}还剩 {#key p.left}<span class="num tick">{p.left}</span>{/key} / {p.count} 份{/if}</span></div>
+      <div class="bar"><span style:transform="scaleX({pct / 100})"></span></div>
     </section>
 
     <button class="btn btn-plain wide share" onclick={share}><Icon icon={copied ? faCheck : faShareNodes} size={16} />{copied ? '链接已复制' : '分享链接'}</button>
 
+    {#if p.isSender && p.hasPassword && !p.over}
+      <h2 class="section-head">口令 · 现在有 {p.passwordCount} 个</h2>
+      <div class="group">
+        {#if adding}
+          <div transition:slide={unfold()}><Passwords bind:values={extra} bind:problem={extraBad} />
+            <div class="two"><button class="btn btn-plain" onclick={() => (adding = false)}>算了</button><button class="btn btn-dark" disabled={!!extraBad} onclick={addMore}>加进去</button></div>
+          </div>
+        {:else}
+          <button class="row add" onclick={() => { adding = true; added = ''; }}><Icon icon={faKey} size={15} />再加几个口令</button>
+        {/if}
+      </div>
+      <p class="footnote under">{added || '口令只存了哈希，加过的看不到原文。'}</p>
+    {/if}
+
     {#if p.takers.length}
       <h2 class="section-head">谁抢到了</h2>
       <div class="group">
-        {#each p.takers as t, i (t.username)}
-          <div class="row rise" style="--i:{i}">
+        {#each p.takers as t (t.username)}
+          <div class="row" animate:flip={{ duration: dur(380) }} in:fly={{ y: -22, duration: dur(460), easing: backOut }}>
             {#if avatar(t.avatar, 64)}<img class="av" src={avatar(t.avatar, 64)} alt="" width="32" height="32" />{:else}<span class="av"></span>{/if}
             <span class="who"><span>{t.username}</span><span class="footnote num">{time(t.at)}</span></span>
             <Amount value={t.amount} />
@@ -142,37 +199,66 @@
 </main>
 
 <style>
-  .skeleton { height: 280px; border-radius: var(--r-card); background: var(--fill); }
-  .hero { text-align: center; padding: 12px 0 8px; }
-  .from { display: inline-flex; align-items: center; gap: 8px; font-size: 15px; color: var(--label2); margin-bottom: 8px; }
+  /* The envelope: letter at the back, a pocket in front, a flap on top, the coin on the seam. */
+  .env { position: relative; width: min(320px, 100%); height: 420px; margin: 4px auto 0; border-radius: 28px; background: #a81f17; box-shadow: 0 22px 50px rgba(150, 30, 20, 0.28); transition: box-shadow 0.6s ease, background 0.2s linear 0.6s, filter 0.4s ease; }
+  /* Nothing here is clipped by the parent (that leaves dark corners while a 3D child moves): each layer has its own shape. */
+  .in { position: absolute; inset: 0; perspective: 900px; }
+  .env.bone { background-color: var(--fill); box-shadow: none; }
+  .env.dim { filter: saturate(0.35) brightness(0.92); }
+  .env.opened { background: var(--card); box-shadow: 0 18px 44px rgba(0, 0, 0, 0.14); }
+  .letter { position: absolute; inset: 0; border-radius: 28px; background: var(--card); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; padding-bottom: 60px; opacity: 0; }
+  .opened .letter { opacity: 1; }
+  .ok { display: inline-flex; align-items: center; gap: 6px; }
+  .front { position: absolute; left: 0; right: 0; bottom: 0; height: 52%; border-radius: 0 0 28px 28px; clip-path: inset(0 0 0 0); background: linear-gradient(180deg, #b3241a 30%, #cf3024 42%, #c62a1f); }
+  .flap { position: absolute; left: 0; right: 0; top: 0; height: 66%; padding: 44px 24px 0; text-align: center; color: #fff; background: linear-gradient(180deg, #e8463a, #dd382c); border-radius: 28px 28px 0 0; clip-path: ellipse(98% 100% at 50% 0); transform-origin: top; backface-visibility: hidden; }
+  .opened .flap { transform: rotateX(100deg); opacity: 0; }
+  .opened .front { clip-path: inset(68% 0 0 0); }
+  .live .flap { transition: transform 0.75s cubic-bezier(0.5, 0, 0.2, 1), opacity 0.2s linear 0.5s; }
+  .live .front { transition: clip-path 0.8s cubic-bezier(0.3, 1.1, 0.4, 1) 0.28s; }
+  .live .letter > :global(*) { animation: letter 0.7s cubic-bezier(0.2, 1.2, 0.3, 1) 0.2s both; }
+  @keyframes letter { from { opacity: 0; transform: translateY(70px) scale(0.85); } }
+  .from { display: flex; flex-direction: column; align-items: center; gap: 8px; font-size: 15px; color: rgba(255, 255, 255, 0.9); }
   .from img { border-radius: 50%; }
-  .total { margin-top: 12px; }
-  .meter { max-width: 320px; margin: 20px auto 0; }
-  .bar { height: 6px; border-radius: 3px; background: var(--fill); overflow: hidden; }
-  .bar span { display: block; height: 100%; background: var(--red); border-radius: 3px; transition: width 0.5s cubic-bezier(.2,.8,.2,1); }
-  .meter .footnote { margin-top: 8px; }
-  .live { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--green); margin-right: 6px; vertical-align: 1px; animation: pulse 2s ease-in-out infinite; }
-  @keyframes pulse { 50% { opacity: 0.3; } }
-  .action { display: flex; flex-direction: column; align-items: center; gap: 16px; margin: 36px 0 16px; min-height: 140px; justify-content: center; }
-  .open {
-    width: 128px; height: 128px; border-radius: 50%; background: var(--red); color: #fff;
-    font-size: 44px; font-weight: 700; box-shadow: 0 12px 32px rgba(224, 52, 42, 0.35);
-    transition: transform 0.15s ease;
-  }
-  .open:active { transform: scale(0.94); }
-  .open[disabled] { opacity: 0.5; }
+  h1 { margin: 14px 0 6px; font-size: 26px; line-height: 1.25; font-weight: 700; text-wrap: balance; overflow-wrap: anywhere; }
+  .env h1 { display: -webkit-box; -webkit-line-clamp: 3; line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+  .kind { font-size: 13px; color: rgba(255, 255, 255, 0.85); }
+  .coin { position: absolute; left: 50%; top: 66%; width: 96px; height: 96px; margin: -48px 0 0 -48px; border-radius: 50%; perspective: 500px; transition: transform 0.35s cubic-bezier(0.3, 1.8, 0.4, 1); }
+  .face { display: flex; align-items: center; justify-content: center; width: 100%; height: 100%; border-radius: 50%; font-size: 38px; font-weight: 700; color: #7a4310; background: radial-gradient(circle at 35% 28%, #ffeec4, #f3cf86 55%, #e2b25c); box-shadow: 0 8px 20px rgba(90, 10, 5, 0.4), inset 0 0 0 4px rgba(255, 255, 255, 0.35); }
+  .face.small { font-size: 22px; }
+  button.coin:not([disabled]) .face { animation: beat 2.4s ease-in-out infinite; }
+  button.coin:hover:not([disabled]) { transform: scale(1.06); }
+  button.coin:active:not([disabled]) { transform: scale(0.88); transition-duration: 0.08s; }
+  button.coin[disabled] { cursor: default; }
+  .busy .coin .face, .busy .coin[disabled] .face { animation: spin 0.75s linear infinite; }
+  .live .coin { transform: scale(0); }
+  @keyframes beat { 0%, 100% { transform: none; } 50% { transform: scale(1.05); } }
+  @keyframes spin { to { transform: rotateY(360deg); } }
+
+  .rain { position: fixed; inset: 0; pointer-events: none; overflow: hidden; z-index: 30; }
+  .rain span { position: absolute; top: -50px; background: url(/drop.svg) center / contain no-repeat; animation: pour 1.3s cubic-bezier(0.5, 0.1, 0.8, 0.6) both; }
+  @keyframes pour { to { transform: translateY(112vh); opacity: 0.35; } }
+
+  .action { display: flex; flex-direction: column; align-items: center; gap: 12px; margin: 20px 0; }
+  .count { display: flex; flex-direction: column; align-items: center; margin: 0; font-variant-numeric: tabular-nums; }
   .wide { width: 100%; max-width: 360px; }
   .share { display: flex; margin: 0 auto; }
-  .pw { display: flex; align-items: center; gap: 10px; width: 100%; max-width: 360px; padding: 0 16px; height: 50px; }
-  .pw input { flex: 1; border: 0; outline: none; background: transparent; font-size: 17px; }
+  .pw { width: 100%; max-width: 360px; }
+  .pw label { display: flex; align-items: center; gap: 10px; padding: 0 16px; height: 50px; }
+  .pw input { flex: 1; min-width: 0; height: 100%; border: 0; outline: none; background: transparent; font-size: 17px; }
+  .pw p { margin: 0; padding: 0 16px 12px; }
   .lock { color: var(--label2); display: inline-flex; }
   .note { margin: 0; color: var(--red); font-size: 15px; }
-  .got { position: relative; text-align: center; }
-  .mine { animation: pop 0.5s cubic-bezier(.2,1.4,.4,1) both; margin: 4px 0; }
-  @keyframes pop { from { transform: scale(0.6); opacity: 0; } }
-  .rain { position: fixed; inset: 0; pointer-events: none; overflow: hidden; z-index: 30; }
-  .rain span { position: absolute; top: -40px; background: url(/drop.svg) center / contain no-repeat; animation: fall 1.4s cubic-bezier(.4,0,.7,1) both; }
-  @keyframes fall { to { transform: translateY(110vh); opacity: 0.2; } }
+  .meter { max-width: 360px; margin: 0 auto 20px; }
+  .line { display: flex; align-items: baseline; justify-content: space-between; margin-bottom: 8px; }
+  .bar { height: 6px; border-radius: 3px; background: var(--fill); overflow: hidden; }
+  .bar span { display: block; height: 100%; background: var(--red); border-radius: 3px; transform-origin: left; transition: transform 0.7s cubic-bezier(0.2, 0.9, 0.2, 1); }
+  .line .live { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--green); margin-right: 6px; vertical-align: 1px; animation: pulse 2s ease-in-out infinite; }
+  @keyframes pulse { 50% { opacity: 0.3; } }
+  .tick { display: inline-block; animation: tick 0.42s cubic-bezier(0.3, 1.8, 0.4, 1); }
+  @keyframes tick { from { transform: translateY(-9px) scale(1.25); opacity: 0; } }
+  .add { width: 100%; color: var(--blue); }
+  .two { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; padding: 12px 16px 16px; }
+  .under { margin: 8px 16px 0; }
   .av { width: 32px; height: 32px; border-radius: 50%; background: var(--fill); flex: none; }
   .who { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 </style>

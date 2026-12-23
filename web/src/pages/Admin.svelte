@@ -2,15 +2,17 @@
   import { onMount } from 'svelte';
   import { faMagnifyingGlass } from '@fortawesome/free-solid-svg-icons';
   import Icon from '../lib/Icon.svelte';
+  import Seg from '../lib/Seg.svelte';
+  import Merchant from '../lib/Merchant.svelte';
   import Amount from '../lib/Amount.svelte';
   import { api, ApiError, avatar } from '../lib/api';
   import { session, refreshMe } from '../lib/state.svelte';
 
-  type Overview = { users: number; usersToday: number; packets: number; packetsLive: number; grabsToday: number; inWallets: string; inPackets: string; issued: string };
-  type U = { id: number; username: string; name: string | null; avatar: string | null; trust: number; seenAt: string; balance: string };
+  type Overview = { users: number; usersToday: number; packets: number; packetsLive: number; grabsToday: number; inWallets: string; inPackets: string; issued: string; keep: Record<'total' | 'available' | 'wallets' | 'packets' | 'sending' | 'disputed' | 'owed', string> };
+  type U = { id: number; username: string; name: string | null; avatar: string | null; trust: number; seenAt: string; balance: string; owed: string | null };
   type L = { id: number; user: string; delta: string; after: string; kind: string; ref: string | null; at: string };
 
-  let tab = $state<'overview' | 'users' | 'ledger'>('overview');
+  let tab = $state<'overview' | 'users' | 'ledger' | 'merchant'>('overview');
   let ov = $state<Overview | null>(null);
   let users = $state<U[]>([]);
   let ledger = $state<L[]>([]);
@@ -21,7 +23,7 @@
   let msg = $state('');
   let denied = $state(false);
 
-  const KIND: Record<string, string> = { send: '发红包', grab: '抢到', refund: '退回', mint: '测试发放', adjust: '站长调整', transfer_in: '收到转账', transfer_out: '转账', deposit: '转入', withdraw: '转出' };
+  const KIND: Record<string, string> = { send: '发红包', grab: '抢到', refund: '退回', mint: '测试发放', adjust: '站长调整', transfer_in: '收到转账', transfer_out: '转账', deposit: '转入', withdraw: '转出', dispute: '争议' };
   const when = (s: string) => new Date(s).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 
   async function guard<T>(f: () => Promise<T>) {
@@ -56,22 +58,31 @@
   {#if denied}
     <p class="subhead">这里只有站长能进。</p>
   {:else}
-    <div class="seg" role="tablist">
-      {#each [['overview', '总览'], ['users', '用户'], ['ledger', '流水']] as [v, label]}
-        <button role="tab" aria-selected={tab === v} class={{ on: tab === v }} onclick={() => (tab = v as typeof tab)}>{label}</button>
-      {/each}
-    </div>
+    <div class="tabs"><Seg label="栏目" bind:value={tab} options={[['overview', '总览'], ['users', '用户'], ['ledger', '流水'], ['merchant', '商户']]} /></div>
+    {#if tab === 'merchant'}<Merchant />{/if}
 
     {#if tab === 'overview' && ov}
+      <section class="keep rise">
+        <span class="subhead">你的 Credit 号里至少留</span>
+        <span class="huge"><span class="num">{ov.keep.total}</span> <span class="title2">LDC</span></span>
+        <span class="subhead">可用加未来的 LDC 合计。其中<b>可用</b>要有 <span class="num">{ov.keep.available}</span>，够今天转出。</span>
+        <dl>
+          <div><dt>大家钱包里</dt><dd class="num">{ov.keep.wallets}</dd></div>
+          <div><dt>红包里没抢的</dt><dd class="num">{ov.keep.packets}</dd></div>
+          <div><dt>正在转出</dt><dd class="num">{ov.keep.sending}</dd></div>
+          <div><dt>争议里，会被退走</dt><dd class="num">{ov.keep.disputed}</dd></div>
+        </dl>
+        {#if ov.keep.owed !== '0.00'}<span class="footnote">另外有人因为争议还欠着 {ov.keep.owed}，这部分已经是你垫的。</span>{/if}
+      </section>
       <div class="tiles">
         <div class="tile rise" style="--i:0"><span class="footnote">用户</span><span class="big num">{ov.users}</span><span class="footnote">今天来过 {ov.usersToday}</span></div>
         <div class="tile rise" style="--i:1"><span class="footnote">红包</span><span class="big num">{ov.packets}</span><span class="footnote">进行中 {ov.packetsLive}</span></div>
         <div class="tile rise" style="--i:2"><span class="footnote">今天被抢</span><span class="big num">{ov.grabsToday}</span><span class="footnote">份</span></div>
         <div class="tile rise" style="--i:3"><span class="footnote">钱包里</span><span class="big"><Amount value={ov.inWallets} tween /></span><span class="footnote">所有人余额合计</span></div>
         <div class="tile rise" style="--i:4"><span class="footnote">红包里</span><span class="big"><Amount value={ov.inPackets} tween /></span><span class="footnote">还没被抢的</span></div>
-        <div class="tile rise" style="--i:5"><span class="footnote">凭空发出</span><span class="big"><Amount value={ov.issued} tween /></span><span class="footnote">测试发放 + 站长调整</span></div>
+        <div class="tile rise" style="--i:5"><span class="footnote">应有总量</span><span class="big"><Amount value={ov.issued} tween /></span><span class="footnote">发放 + 调整 + 转入 − 转出</span></div>
       </div>
-      <p class="footnote">钱包里 + 红包里，应该等于凭空发出（接上 Credit 之后再加上转入减转出）。对不上就是有 bug。</p>
+      <p class="footnote">钱包里 + 红包里，应该正好等于应有总量。对不上就是有 bug。</p>
     {/if}
 
     {#if tab === 'users'}
@@ -80,7 +91,7 @@
         {#each users as u, i (u.id)}
           <button class={["row rise", { sel: picked?.id === u.id }]} style="--i:{Math.min(i, 12)}" onclick={() => { picked = u; msg = ''; }}>
             {#if avatar(u.avatar, 64)}<img class="av" src={avatar(u.avatar, 64)} alt="" />{:else}<span class="av"></span>{/if}
-            <span class="grow"><span>{u.username} <span class="footnote">L{u.trust} · #{u.id}</span></span><span class="footnote">最近 {when(u.seenAt)}</span></span>
+            <span class="grow"><span>{u.username} <span class="footnote">L{u.trust} · #{u.id}{u.owed ? ` · 欠 ${u.owed}` : ''}</span></span><span class="footnote">最近 {when(u.seenAt)}</span></span>
             <Amount value={u.balance} />
           </button>
         {/each}
@@ -114,9 +125,12 @@
 
 <style>
   .wide { max-width: 860px; }
-  .seg { display: inline-grid; grid-auto-flow: column; padding: 2px; border-radius: 10px; background: var(--fill); margin: 16px 0 20px; }
-  .seg button { height: 32px; padding: 0 18px; border-radius: 8px; font-size: 15px; }
-  .seg .on { background: var(--card); box-shadow: 0 1px 4px rgba(0, 0, 0, 0.12); font-weight: 600; }
+  .tabs { max-width: 420px; margin: 16px 0 20px; }
+  .keep { display: flex; flex-direction: column; gap: 6px; padding: 20px; margin-bottom: 12px; border-radius: var(--r-card); background: var(--card); }
+  .huge { font-size: 44px; line-height: 1.15; }
+  dl { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 12px; margin: 10px 0 0; padding-top: 14px; border-top: 0.5px solid var(--sep); }
+  dt { font-size: 13px; color: var(--label2); }
+  dd { margin: 0; }
   .tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 12px; }
   .tile { display: flex; flex-direction: column; gap: 4px; padding: 16px; border-radius: var(--r-card); background: var(--card); }
   .big { font-family: var(--mono); font-weight: 600; font-size: 28px; }

@@ -14,7 +14,7 @@ export class PacketRoom extends DurableObject {
   }
 
   /** Called by the Worker (RPC) after a grab. */
-  async publish(msg: { left: number; taker?: string; amount?: string }) {
+  async publish(msg: { left: number; taker?: { username: string; avatar: string | null; amount: string; at: string } }) {
     const text = JSON.stringify(msg);
     for (const ws of this.ctx.getWebSockets()) {
       try { ws.send(text); } catch { /* closed */ }

@@ -1,0 +1,74 @@
+<script lang="ts">
+  import { fly } from 'svelte/transition';
+  import Amount from './Amount.svelte';
+  import { dur, shake } from './motion';
+  import { api, ApiError, fee, money, toCents, type Credit } from './api';
+
+  let { dir, credit, balance, ondone }: { dir: 'in' | 'out'; credit: Credit; balance: string; ondone: () => void } = $props();
+  let amount = $state('');
+  let busy = $state(false);
+  let msg = $state('');
+  let bad = $state(false);
+  let button = $state<HTMLButtonElement>();
+
+  const cents = $derived(toCents(amount));
+  const rate = $derived(dir === 'in' ? credit.feeIn : credit.feeOut);
+  const cut = $derived(cents > 0 ? fee(cents, rate) : 0);
+  const net = $derived(cents > 0 ? cents - cut : 0);
+  const problem = $derived(
+    !(cents > 0) ? ' '
+    : cents < toCents(credit.min) ? `最少 ${credit.min}`
+    : dir === 'out' && cents > toCents(balance) ? '雨额不够'
+    : dir === 'out' && cents > toCents(credit.leftToday) ? `全站今天只剩 ${credit.leftToday} 可以转出` : '');
+  const ERR: Record<string, string> = { off: '现在没开放', min: '金额太小', daily: '全站今天的转出额度用完了，明天再来', balance: '雨额不够', frozen: '有争议没还清，先不能转出' };
+
+  async function submit() {
+    if (problem || busy) return;
+    busy = true; msg = ''; bad = false;
+    try {
+      if (dir === 'in') {
+        const r = await api<{ id: string; action: string; fields: Record<string, string> }>('/credit/deposit', { body: { amount: money(cents) } });
+        try { sessionStorage.setItem('drip.deposit', r.id); } catch {}
+        // Credit's cashier takes a form post.
+        const f = Object.assign(document.createElement('form'), { method: 'POST', action: r.action });
+        for (const [name, value] of Object.entries(r.fields)) f.append(Object.assign(document.createElement('input'), { type: 'hidden', name, value }));
+        document.body.append(f);
+        f.submit();
+        return;
+      }
+      const r = await api<{ status: string; note: string | null; net: string }>('/credit/withdraw', { body: { amount: money(cents) } });
+      bad = r.status === 'failed';
+      msg = r.status === 'done' ? `转出去了，${r.net} LDC 会先进 Credit 的待到账`
+        : r.status === 'failed' ? `Credit 没收：${r.note ?? ''}。雨额已退回`
+        : 'Credit 没有明确答复，几分钟内会自动查清：要么到账，要么退回';
+      if (r.status !== 'failed') amount = '';
+      ondone();
+    } catch (e) {
+      bad = true; msg = e instanceof ApiError ? (ERR[e.code] ?? '出错了，等会再试') : '网络不太好';
+    } finally { busy = false; if (bad) shake(button); }
+  }
+</script>
+
+<form class="panel" onsubmit={(e) => { e.preventDefault(); submit(); }}>
+  <div class="group">
+    <label class="row"><span class="k">{dir === 'in' ? '付多少 LDC' : '转出多少'}</span><input class="num" inputmode="decimal" bind:value={amount} placeholder="0.00" />{#if dir === 'out'}<button type="button" class="all" onclick={() => (amount = money(Math.min(toCents(balance), toCents(credit.leftToday))))}>全部</button>{/if}</label>
+    <div class="row"><span class="k">Credit 手续费 {rate}%</span><span class="num v">{money(cut)}</span></div>
+    <div class="row"><span class="k headline">{dir === 'in' ? '到账雨额' : '对方到账 LDC'}</span><span class="v">{#if dir === 'in'}<Amount value={money(net)} tween />{:else}<span class="num">{money(net)}</span>{/if}</span></div>
+  </div>
+  <p class="footnote">
+    {#if dir === 'in'}手续费是 Credit 从收款里扣的，本站不另外收。付款时会跳到 Credit 输支付密码。付完在 Credit 发起争议，会按原价扣回 {cents > 0 ? money(cents) : '付的'} 雨额，不够扣就冻结账号。
+    {:else}全站今天还能转出 {credit.leftToday} / {credit.dailyOut}。转出要扣 {rate}%，站内发红包不扣。{/if}
+  </p>
+  <button class="btn btn-dark" bind:this={button} disabled={!!problem || busy}>{busy ? '稍等…' : problem.trim() || (dir === 'in' ? '去 Credit 付款' : '确认转出')}</button>
+  {#if msg}<p class={['footnote', { bad }]} role="status" in:fly={{ y: 8, duration: dur(260) }}>{msg}</p>{/if}
+</form>
+
+<style>
+  .panel { display: flex; flex-direction: column; gap: 12px; padding: 16px 0 4px; }
+  .k { flex: none; }
+  .row input { flex: 1; min-width: 0; min-height: 40px; border: 0; outline: none; background: transparent; text-align: right; font-size: 22px; }
+  .v { margin-left: auto; }
+  .all { min-height: 44px; padding: 0 4px; color: var(--blue); font-size: 15px; }
+  p { margin: 0 16px; }
+  .bad { color: var(--red); }
+</style>

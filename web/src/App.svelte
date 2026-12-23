@@ -62,6 +62,10 @@
   }
   .brand { display: flex; align-items: center; gap: 8px; height: 40px; padding-right: 12px; border-radius: 20px; font-weight: 700; font-size: 19px; letter-spacing: -0.02em; }
   .brand img { display: block; border-radius: 50%; width: 40px; height: 40px; }
+  .brand img { transition: transform 0.5s cubic-bezier(0.3, 1.8, 0.4, 1); }
+  .brand:hover img { transform: rotate(-14deg) scale(1.06); }
+  .brand:active img { transform: scale(0.88); }
+  .nav.scrolled { box-shadow: 0 10px 34px rgba(0, 0, 0, 0.2), inset 0 0.5px 0 var(--shine); }
   .spacer { flex: 1; }
   .pill { display: inline-flex; align-items: center; height: 40px; padding: 0 16px; border-radius: 20px; background: var(--fill); font-size: 16px; }
   .pill.login { background: var(--ink); color: var(--on-ink); font-weight: 600; font-size: 15px; }

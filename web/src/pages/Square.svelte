@@ -21,15 +21,18 @@
         </a>
       {/each}
     </div>
-  {:else if items}
+  {:else if !items}
+    <div class="list" aria-busy="true">{#each [0, 1, 2] as i}<div class="bone" style="height: 116px; opacity: {1 - i * 0.3}"></div>{/each}</div>
+  {:else}
     <p class="subhead empty">广场上暂时没有红包。</p>
   {/if}
 </main>
 
 <style>
   .list { display: grid; gap: 12px; margin-top: 20px; }
-  .card { display: flex; flex-direction: column; gap: 4px; padding: 16px; border-radius: var(--r-card); background: var(--card); transition: transform 0.15s ease; }
-  .card:active { transform: scale(0.985); }
+  .card { display: flex; flex-direction: column; gap: 4px; padding: 16px; border-radius: var(--r-card); background: var(--card); transition: transform 0.4s cubic-bezier(0.3, 1.5, 0.4, 1), box-shadow 0.3s ease; }
+  .card:hover { transform: translateY(-3px); box-shadow: 0 12px 30px rgba(0, 0, 0, 0.1); }
+  .card:active { transform: scale(0.975); }
   .meta { display: flex; align-items: baseline; justify-content: space-between; margin-top: 6px; }
   .empty { margin-top: 32px; color: var(--label2); }
 </style>

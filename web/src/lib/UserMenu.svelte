@@ -1,6 +1,7 @@
 <script lang="ts">
   import { faDroplet, faPlus, faTableCellsLarge, faGaugeHigh, faRightFromBracket } from '@fortawesome/free-solid-svg-icons';
   import Icon from './Icon.svelte';
+  import Seg from './Seg.svelte';
   import { api, avatar } from './api';
   import { session, refreshMe, go, theme, setTheme } from './state.svelte';
 
@@ -38,20 +39,16 @@
         <span class="who"><span class="headline">{me.name || me.username}</span><span class="footnote">@{me.username}</span></span>
       </div>
       <div class="items">
-        <button role="menuitem" onclick={() => nav('/wallet')}><Icon icon={faDroplet} size={16} /><span>雨额和记录</span><span class="path num">/wallet</span></button>
-        <button role="menuitem" onclick={() => nav('/send')}><Icon icon={faPlus} size={16} /><span>发红包</span><span class="path num">/send</span></button>
-        <button role="menuitem" onclick={() => nav('/square')}><Icon icon={faTableCellsLarge} size={16} /><span>红包广场</span><span class="path num">/square</span></button>
+        <button role="menuitem" class="rise" style="--i:1" onclick={() => nav('/wallet')}><Icon icon={faDroplet} size={16} /><span>雨额和记录</span><span class="path num">/wallet</span></button>
+        <button role="menuitem" class="rise" style="--i:2" onclick={() => nav('/send')}><Icon icon={faPlus} size={16} /><span>发红包</span><span class="path num">/send</span></button>
+        <button role="menuitem" class="rise" style="--i:3" onclick={() => nav('/square')}><Icon icon={faTableCellsLarge} size={16} /><span>红包广场</span><span class="path num">/square</span></button>
         {#if session.me?.isAdmin}
-          <button role="menuitem" onclick={() => nav('/admin')}><Icon icon={faGaugeHigh} size={16} /><span>管理后台</span><span class="path num">/admin</span></button>
+          <button role="menuitem" class="rise" style="--i:4" onclick={() => nav('/admin')}><Icon icon={faGaugeHigh} size={16} /><span>管理后台</span><span class="path num">/admin</span></button>
         {/if}
       </div>
       <div class="theme">
         <span class="subhead">外观</span>
-        <span class="seg" role="radiogroup" aria-label="外观">
-          {#each THEMES as [v, label]}
-            <button role="radio" aria-checked={theme.value === v} class={{ on: theme.value === v }} onclick={() => setTheme(v)}>{label}</button>
-          {/each}
-        </span>
+        <Seg small label="外观" value={theme.value as 'system' | 'light' | 'dark'} options={THEMES} onpick={setTheme} />
       </div>
       <button class="logout" role="menuitem" onclick={logout}><Icon icon={faRightFromBracket} size={15} />退出登录</button>
     </div>
@@ -60,7 +57,7 @@
 {/if}
 
 <style>
-  .wrap { position: relative; }
+  .wrap { position: relative; display: flex; }
   .me { width: 40px; height: 40px; border-radius: 50%; overflow: hidden; background: var(--fill); display: inline-flex; align-items: center; justify-content: center; font-weight: 700; transition: transform 0.15s ease; }
   .me:active { transform: scale(0.92); }
   .me img { width: 100%; height: 100%; object-fit: cover; }
@@ -81,8 +78,5 @@
   .items :global(svg) { color: var(--label2); }
   .path { font-size: 12px; font-weight: 500; color: var(--label2); }
   .theme { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 12px; }
-  .seg { display: inline-flex; padding: 2px; border-radius: 10px; background: var(--fill); }
-  .seg button { height: 28px; padding: 0 10px; border-radius: 8px; font-size: 13px; }
-  .seg .on { background: var(--card); box-shadow: 0 1px 4px rgba(0, 0, 0, 0.15); font-weight: 600; }
   .logout { color: var(--red); }
 </style>

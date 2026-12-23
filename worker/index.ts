@@ -1,7 +1,8 @@
 import { Hono, type Context } from 'hono';
 import { getCookie, setCookie, deleteCookie } from 'hono/cookie';
 import postgres from 'postgres';
-import { adjust, balanceOf, createPacket, grab, mint, refundExpired, upsertUser } from './core.ts';
+import { addPasswords, adjust, balanceOf, createPacket, grab, MAX_PASSWORDS, mint, refundExpired, upsertUser } from './core.ts';
+import { createDeposit, epayVerify, feeOf, getMerchant, openSecret, payOut, queryOrder, reconcile, reserve, sealSecret, settleDeposit, startWithdraw, watchDeposits, collectOwed, withdrawnToday, type Merchant } from './credit.ts';
 import { formatAmount, hashPassword, parseAmount } from './money.ts';
 import { sign, verify } from './session.ts';
 export { PacketRoom } from './room.ts';
@@ -58,7 +59,7 @@ const needUser = (c: C) => {
   return uid;
 };
 class HttpError extends Error {
-  constructor(public status: 400 | 401 | 403 | 404 | 409, public code: string) { super(code); }
+  constructor(public status: 400 | 401 | 403 | 404 | 409 | 502, public code: string) { super(code); }
 }
 app.onError((e, c) => {
   if (e instanceof HttpError) return c.json({ error: e.code }, e.status);
@@ -70,7 +71,7 @@ app.onError((e, c) => {
 app.get('/api/auth/login', async (c) => {
   const state = crypto.randomUUID();
   const back = c.req.query('back') ?? '/';
-  setCookie(c, STATE_COOKIE, await sign(c.env.SESSION_SECRET, { state, back: back.startsWith('/') ? back : '/', exp: Date.now() / 1000 + 600 }), {
+  setCookie(c, STATE_COOKIE, await sign(c.env.SESSION_SECRET, { state, back: /^\/(?![/\\])/.test(back) ? back : '/', exp: Date.now() / 1000 + 600 }), {
     path: '/', secure: true, httpOnly: true, sameSite: 'Lax', maxAge: 600,
   });
   const u = new URL(CONNECT.authorize);
@@ -135,12 +136,13 @@ app.get('/api/me', async (c) => {
   if (!uid) return c.json({ user: null });
   const sql = c.get('sql');
   const [u] = await sql`
-    select u.id, u.username, u.name, u.avatar, w.balance
+    select u.id, u.username, u.name, u.avatar, w.balance, w.owed
     from users u join wallets w on w.user_id = u.id where u.id = ${uid}`;
   if (!u) return c.json({ user: null });
   return c.json({
     user: { id: Number(u.id), username: u.username, name: u.name, avatar: u.avatar },
     balance: formatAmount(u.balance),
+    owed: Number(u.owed) ? formatAmount(u.owed) : null,
     canMint: c.env.ALLOW_MINT === '1',
     isAdmin: isAdmin(c.env, uid),
   });
@@ -149,13 +151,14 @@ app.get('/api/me', async (c) => {
 app.get('/api/wallet/ledger', async (c) => {
   const uid = needUser(c);
   const rows = await c.get('sql')`
-    select l.id, l.delta, l.balance_after, l.kind, l.created_at, p.title, p.code
+    select l.id, l.delta, l.balance_after, l.kind, l.ref, l.created_at, p.title, p.code
     from ledger l left join packets p on p.id::text = l.ref
     where l.user_id = ${uid} order by l.id desc limit 50`;
   return c.json({
     items: rows.map((r) => ({
       id: Number(r.id), delta: formatAmount(r.delta), after: formatAmount(r.balance_after),
       kind: r.kind, at: r.created_at, title: r.title, code: r.code,
+      note: r.kind === 'adjust' ? r.ref : null,
     })),
   });
 });
@@ -165,6 +168,84 @@ app.post('/api/dev/mint', async (c) => {
   const uid = needUser(c);
   await mint(c.get('sql'), uid, 100_00);
   return c.json({ balance: formatAmount(await balanceOf(c.get('sql'), uid)) });
+});
+
+// ---------- 转入 / 转出 with LINUX DO Credit ----------
+const secretOf = (env: Env, m: Merchant) => openSecret(env.SESSION_SECRET, m.secretEnc!);
+
+app.get('/api/credit', async (c) => {
+  const uid = needUser(c);
+  const sql = c.get('sql');
+  const m = await getMerchant(sql);
+  const used = await withdrawnToday(sql);
+  const orders = await sql`
+    select id, dir, gross, net, status, note, created_at from credit_orders
+    where user_id = ${uid} and (dir = 'out' or status = 'done' or created_at > now() - interval '30 minutes')
+    order by created_at desc limit 10`;
+  return c.json({
+    depositOn: m.depositOn, withdrawOn: m.withdrawOn, feeIn: m.feeIn, feeOut: m.feeOut, min: formatAmount(m.minAmount),
+    dailyOut: formatAmount(m.dailyOut), leftToday: formatAmount(Math.max(0, m.dailyOut - used)),
+    orders: orders.map((o) => ({ id: o.id, dir: o.dir, gross: formatAmount(o.gross), net: formatAmount(o.net), status: o.status, note: o.note, at: o.created_at })),
+  });
+});
+
+app.post('/api/credit/deposit', async (c) => {
+  const uid = needUser(c);
+  const b = (await c.req.json().catch(() => ({}))) as { amount?: unknown };
+  const gross = typeof b.amount === 'string' ? parseAmount(b.amount) : null;
+  const m = await getMerchant(c.get('sql'));
+  if (!m.depositOn) throw new HttpError(409, 'off');
+  if (!gross || gross < m.minAmount || gross - feeOf(gross, m.feeIn) < 1) throw new HttpError(400, 'min');
+  return c.json(await createDeposit(c.get('sql'), m, await secretOf(c.env, m), uid, gross, c.env.APP_ORIGIN));
+});
+
+/** Back from Credit's cashier: ask Credit ourselves instead of waiting for the callback. */
+app.post('/api/credit/check/:id', async (c) => {
+  const uid = needUser(c);
+  const sql = c.get('sql');
+  const id = c.req.param('id');
+  const [o] = await sql`select status, dir from credit_orders where id = ${id} and user_id = ${uid}`;
+  if (!o) throw new HttpError(404, 'missing');
+  if (o.status === 'pending' && o.dir === 'in') {
+    const m = await getMerchant(sql);
+    const q = m.pid && m.secretEnc ? await queryOrder(m.pid, await secretOf(c.env, m), id) : null;
+    if (q?.state === 'paid') await settleDeposit(sql, id, q.money, q.tradeNo);
+  }
+  const [n] = await sql`select status from credit_orders where id = ${id}`;
+  return c.json({ status: n.status });
+});
+
+/** Credit's async callback. Signed with the app secret; safe to receive any number of times. */
+app.get('/api/credit/notify', async (c) => {
+  const q = c.req.query();
+  const sql = c.get('sql');
+  const m = await getMerchant(sql);
+  if (!m.pid || !m.secretEnc || q.pid !== m.pid || !epayVerify(q, await secretOf(c.env, m))) return c.text('bad sign', 400);
+  const paid = parseAmount(q.money ?? '');
+  if (q.trade_status !== 'TRADE_SUCCESS' || !paid || !q.out_trade_no) return c.text('ignored', 400);
+  if (!(await settleDeposit(sql, q.out_trade_no, paid, q.trade_no ?? ''))) {
+    const [o] = await sql`select status from credit_orders where id = ${q.out_trade_no} and dir = 'in' and gross = ${paid}`;
+    if (o?.status !== 'done') { console.error('credit notify mismatch', q.out_trade_no, q.money); return c.text('mismatch', 400); }
+  }
+  return c.text('success');
+});
+
+app.post('/api/credit/withdraw', async (c) => {
+  const uid = needUser(c);
+  const sql = c.get('sql');
+  const b = (await c.req.json().catch(() => ({}))) as { amount?: unknown };
+  const gross = typeof b.amount === 'string' ? parseAmount(b.amount) : null;
+  if (!gross) throw new HttpError(400, 'min');
+  const m = await getMerchant(sql);
+  if (!m.withdrawOn) throw new HttpError(409, 'off');
+  const secret = await secretOf(c.env, m); // before any 💧 moves
+  const [u] = await sql`select username from users where id = ${uid}`;
+  // Their own 转入 must still stand before anything leaves.
+  await watchDeposits(sql, m.pid!, secret, { userId: uid, limit: 10 });
+  const s = await startWithdraw(sql, uid, gross);
+  if (!s.ok) throw new HttpError(s.reason === 'min' ? 400 : 409, s.reason);
+  const r = await payOut(sql, m.pid!, secret, { id: s.id, userId: uid, username: u.username, gross });
+  return c.json({ status: r.status, note: r.note ?? null, net: formatAmount(s.net), balance: formatAmount(await balanceOf(sql, uid)) });
 });
 
 // ---------- admin ----------
@@ -188,10 +269,12 @@ app.get('/api/admin/overview', async (c) => {
       (select count(*)::int from packets) as packets,
       (select count(*)::int from packets where refunded_at is null and expires_at > now()) as packets_live,
       (select count(*)::int from shares where taken_at > now() - interval '1 day') as grabs_today,
-      (select coalesce(sum(delta), 0)::bigint from ledger where kind in ('mint', 'adjust')) as issued`;
+      (select coalesce(sum(delta), 0)::bigint from ledger where kind in ('mint', 'adjust', 'deposit', 'withdraw', 'dispute')) as issued`;
+  const keep = await reserve(c.get('sql'));
   return c.json({
     users: r.users, usersToday: r.users_today, packets: r.packets, packetsLive: r.packets_live, grabsToday: r.grabs_today,
     inWallets: formatAmount(r.in_wallets), inPackets: formatAmount(r.in_packets), issued: formatAmount(r.issued),
+    keep: Object.fromEntries(Object.entries(keep).map(([k, v]) => [k, formatAmount(v)])),
   });
 });
 
@@ -200,11 +283,11 @@ app.get('/api/admin/users', async (c) => {
   const q = (c.req.query('q') ?? '').trim().slice(0, 50);
   const like = '%' + q.replace(/[\\%_]/g, (m) => '\\' + m) + '%';
   const rows = await c.get('sql')`
-    select u.id, u.username, u.name, u.avatar, u.trust_level, u.seen_at, w.balance
+    select u.id, u.username, u.name, u.avatar, u.trust_level, u.seen_at, w.balance, w.owed
     from users u join wallets w on w.user_id = u.id
     where ${q} = '' or u.username ilike ${like} or u.id::text = ${q}
     order by u.seen_at desc limit 50`;
-  return c.json({ items: rows.map((u) => ({ id: Number(u.id), username: u.username, name: u.name, avatar: u.avatar, trust: u.trust_level, seenAt: u.seen_at, balance: formatAmount(u.balance) })) });
+  return c.json({ items: rows.map((u) => ({ id: Number(u.id), username: u.username, name: u.name, avatar: u.avatar, trust: u.trust_level, seenAt: u.seen_at, owed: Number(u.owed) ? formatAmount(u.owed) : null, balance: formatAmount(u.balance) })) });
 });
 
 app.post('/api/admin/adjust', async (c) => {
@@ -228,7 +311,73 @@ app.get('/api/admin/ledger', async (c) => {
   return c.json({ items: rows.map((r) => ({ id: Number(r.id), user: r.username, delta: formatAmount(r.delta), after: formatAmount(r.balance_after), kind: r.kind, ref: r.ref, at: r.created_at })) });
 });
 
+// The secret goes in and never comes out: the page only learns whether one is set.
+async function merchantView(sql: postgres.Sql, env: Env) {
+  const m = await getMerchant(sql);
+  const [r] = await sql`select
+    exists (select 1 from ledger where kind = 'mint') as minted,
+    (select count(*)::int from credit_orders where status = 'pending' and dir = 'out') as pending_out`;
+  return {
+    pid: m.pid ?? '', hasSecret: !!m.secretEnc, feeIn: m.feeIn, feeOut: m.feeOut,
+    dailyOut: formatAmount(m.dailyOut), min: formatAmount(m.minAmount), depositOn: m.depositOn, withdrawOn: m.withdrawOn,
+    usedToday: formatAmount(await withdrawnToday(sql)), pendingOut: r.pending_out as number,
+    /** Made-up 💧 must never meet real LDC. */
+    blocked: env.ALLOW_MINT === '1' ? 'mint_on' : r.minted ? 'minted' : null,
+  };
+}
+app.get('/api/admin/merchant', async (c) => {
+  needAdmin(c);
+  return c.json(await merchantView(c.get('sql'), c.env));
+});
+
+app.post('/api/admin/merchant', async (c) => {
+  needAdmin(c);
+  const sql = c.get('sql');
+  const b = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+  const now = await merchantView(sql, c.env);
+  const pid = typeof b.pid === 'string' ? b.pid.trim() : '';
+  const secret = typeof b.secret === 'string' ? b.secret.trim() : '';
+  const feeIn = Number(b.feeIn), feeOut = Number(b.feeOut);
+  const dailyOut = typeof b.dailyOut === 'string' ? parseAmount(b.dailyOut) : null;
+  const min = typeof b.min === 'string' ? parseAmount(b.min) : null;
+  const okRate = (n: number) => Number.isInteger(n) && n >= 0 && n <= 50;
+  if (pid.length > 100 || secret.length > 200 || !okRate(feeIn) || !okRate(feeOut) || dailyOut === null || !min) throw new HttpError(400, 'bad_input');
+  // An unfinished 转出 can only be looked up with the app that sent it.
+  if (pid !== now.pid && now.pendingOut > 0) throw new HttpError(409, 'pending_out');
+  if (pid !== now.pid && !secret) throw new HttpError(400, 'need_secret');
+  const on = b.depositOn === true || b.withdrawOn === true;
+  if (on && now.blocked) throw new HttpError(409, now.blocked);
+  if (on && (!pid || !(secret || now.hasSecret))) throw new HttpError(400, 'need_secret');
+  const enc = secret ? await sealSecret(c.env.SESSION_SECRET, secret) : null;
+  await sql`
+    update merchant set pid = ${pid || null}, secret_enc = coalesce(${enc}::text, secret_enc), fee_in = ${feeIn}, fee_out = ${feeOut},
+      daily_out = ${dailyOut}, min_amount = ${min}, deposit_on = ${b.depositOn === true}, withdraw_on = ${b.withdrawOn === true}, updated_at = now()`;
+  return c.json(await merchantView(sql, c.env));
+});
+
+/** Are the pid and secret right? Looks up an order that cannot exist: 404 means Credit knew the app. */
+app.post('/api/admin/merchant/test', async (c) => {
+  needAdmin(c);
+  const m = await getMerchant(c.get('sql'));
+  if (!m.pid || !m.secretEnc) throw new HttpError(400, 'need_secret');
+  const q = await queryOrder(m.pid, await secretOf(c.env, m), `drip_check_${crypto.randomUUID().replaceAll('-', '')}`);
+  return c.json({ ok: q.state === 'missing', why: q.state === 'unknown' ? q.why : null });
+});
+
 // ---------- packets ----------
+/** 口令 rules, as on lafish: 6–32 characters each, up to 32 of them, no repeats. null = something is wrong. */
+async function readPasswords(v: unknown): Promise<string[] | null> {
+  if (v == null) return [];
+  if (!Array.isArray(v) || v.length > MAX_PASSWORDS) return null;
+  const out = new Set<string>();
+  for (const s of v) {
+    const n = typeof s === 'string' ? [...s.trim().normalize('NFKC')].length : 0;
+    if (n < 6 || n > 32) return null;
+    out.add(await hashPassword(s));
+  }
+  return out.size === v.length ? [...out] : null;
+}
+const TTL_HOURS = [1, 6, 24, 72, 168];
 app.post('/api/packets', async (c) => {
   const uid = needUser(c);
   const b = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
@@ -236,25 +385,40 @@ app.post('/api/packets', async (c) => {
   const total = typeof b.total === 'string' ? parseAmount(b.total) : null;
   const count = Number(b.count);
   const title = typeof b.title === 'string' ? b.title.trim() : '';
-  const pw = typeof b.password === 'string' && b.password.trim() ? b.password : null;
+  const passwords = await readPasswords(b.passwords);
+  const hint = typeof b.hint === 'string' ? b.hint.trim() : '';
+  const ttlHours = b.ttlHours == null ? 24 : Number(b.ttlHours);
   const openAt = typeof b.openAt === 'string' ? new Date(b.openAt) : null;
   const topicId = b.topicId == null ? null : Number(b.topicId);
   if (!kind || !total || !Number.isInteger(count) || count < 1 || count > 1000 || total < count
-      || !title || [...title].length > 40 || (pw && [...pw].length > 64)
+      || !title || [...title].length > 40 || !passwords || [...hint].length > 100 || !TTL_HOURS.includes(ttlHours)
       || (openAt && (isNaN(+openAt) || +openAt > Date.now() + 7 * 86400_000))
       || (topicId !== null && (!Number.isSafeInteger(topicId) || topicId <= 0))) {
     throw new HttpError(400, 'bad_input');
   }
   const made = await createPacket(c.get('sql'), {
     senderId: uid, kind, title, total, count,
-    password: pw ? await hashPassword(pw) : null,
+    passwords, hint: passwords.length && hint ? hint : null,
     public: b.public === true,
     openAt: openAt && +openAt > Date.now() ? openAt : null,
-    ttlHours: 24,
+    ttlHours,
     topicId,
   });
-  if (!made) throw new HttpError(409, 'balance');
+  if (!made) {
+    const [w] = await c.get('sql')`select owed > 0 as owes from wallets where user_id = ${uid}`;
+    throw new HttpError(409, w?.owes ? 'frozen' : 'balance');
+  }
   return c.json({ code: made.code });
+});
+
+app.post('/api/packets/:code/passwords', async (c) => {
+  const uid = needUser(c);
+  const b = (await c.req.json().catch(() => ({}))) as { passwords?: unknown };
+  const hashes = await readPasswords(b.passwords);
+  if (!hashes?.length) throw new HttpError(400, 'bad_input');
+  const n = await addPasswords(c.get('sql'), c.req.param('code'), uid, hashes);
+  if (n === null) throw new HttpError(409, 'cannot_add');
+  return c.json({ count: n });
 });
 
 app.get('/api/packets/:code', async (c) => {
@@ -263,7 +427,7 @@ app.get('/api/packets/:code', async (c) => {
   const sql = c.get('sql');
   const [p] = await sql`
     select p.id, p.code, p.kind, p.title, p.total, p.count, p.public, p.open_at, p.expires_at, p.refunded_at,
-      p.password is not null as has_password,
+      p.passwords is not null as has_password, coalesce(cardinality(p.passwords), 0) as pw_count, p.hint, p.sender_id,
       u.username as sender, u.name as sender_name, u.avatar as sender_avatar,
       (select count(*)::int from shares where packet_id = p.id and taker_id is null) as left,
       (select amount from shares where packet_id = p.id and taker_id = ${uid ?? 0}) as mine
@@ -275,7 +439,9 @@ app.get('/api/packets/:code', async (c) => {
   const over = p.refunded_at !== null || new Date(p.expires_at) <= new Date();
   return c.json({
     code: p.code, kind: p.kind, title: p.title, total: formatAmount(p.total), count: p.count, left: p.left,
-    openAt: p.open_at, expiresAt: p.expires_at, over, hasPassword: p.has_password,
+    openAt: p.open_at, expiresAt: p.expires_at, over, hasPassword: p.has_password, hint: p.hint,
+    isSender: uid !== null && Number(p.sender_id) === uid,
+    passwordCount: Number(p.sender_id) === uid ? p.pw_count : null,
     sender: { username: p.sender, name: p.sender_name, avatar: p.sender_avatar },
     mine: p.mine === null ? null : formatAmount(p.mine),
     takers: takers.map((t) => ({ username: t.username, avatar: t.avatar, amount: formatAmount(t.amount), at: t.taken_at })),
@@ -290,7 +456,10 @@ app.post('/api/packets/:code/grab', async (c) => {
   const r = await grab(c.get('sql'), code, uid, pw);
   if (!r.ok) return c.json({ error: r.reason }, r.reason === 'missing' ? 404 : 409);
   const room = c.env.ROOM.get(c.env.ROOM.idFromName(code));
-  c.executionCtx.waitUntil(room.publish({ left: r.left }).catch(() => {}));
+  const [me] = await c.get('sql')`select username, avatar from users where id = ${uid}`;
+  c.executionCtx.waitUntil(room.publish({
+    left: r.left, taker: { username: me.username, avatar: me.avatar, amount: formatAmount(r.amount), at: new Date().toISOString() },
+  }).catch(() => {}));
   return c.json({ amount: formatAmount(r.amount), balance: formatAmount(r.balance), left: r.left });
 });
 
@@ -322,7 +491,7 @@ app.post('/api/lookup', async (c) => {
   const sql = c.get('sql');
   const rows = await sql`
     select ${listCols(sql)} from packets p join users u on u.id = p.sender_id
-    where p.password = ${await hashPassword(b.password)} and p.refunded_at is null and p.expires_at > now()
+    where p.passwords @> array[${await hashPassword(b.password)}]::text[] and p.refunded_at is null and p.expires_at > now()
     order by p.created_at desc limit 10`;
   return c.json({ items: rows.map(listItem) });
 });
@@ -370,6 +539,17 @@ export default {
   fetch: app.fetch,
   async scheduled(_e: ScheduledController, env: Env, ctx: ExecutionContext) {
     const sql = db(env);
-    ctx.waitUntil(refundExpired(sql).finally(() => sql.end()));
+    ctx.waitUntil((async () => {
+      try {
+        const m = await getMerchant(sql);
+        if (m.pid && m.secretEnc) {
+          const secret = await openSecret(env.SESSION_SECRET, m.secretEnc);
+          await reconcile(sql, m.pid, secret);
+          await watchDeposits(sql, m.pid, secret, { limit: 25 });
+        }
+        await refundExpired(sql);
+        await collectOwed(sql);
+      } finally { await sql.end(); }
+    })());
   },
 } satisfies ExportedHandler<Env>;

@@ -1,18 +1,24 @@
 <script lang="ts">
-  // A number followed by our 💧 mark. With `tween`, changes roll to the new value.
-  import { Tween } from 'svelte/motion';
-  import { cubicOut } from 'svelte/easing';
-
-  let { value, size, tween = false }: { value: string; size?: number; tween?: boolean } = $props();
-  const reduce = typeof matchMedia !== 'undefined' && matchMedia('(prefers-reduced-motion: reduce)').matches;
-  const n = new Tween(0, { duration: reduce ? 0 : 600, easing: cubicOut });
-  let first = true;
-  $effect(() => { const v = Number(value) || 0; n.set(v, first ? { duration: 0 } : undefined); first = false; });
-  const shown = $derived(tween ? n.current.toFixed(2) : value);
+  // A number followed by our 💧 mark. With `tween`, each digit is a wheel that rolls to its new place.
+  let { value, size, tween = false, from }: { value: string; size?: number; tween?: boolean; from?: string } = $props();
+  // `from`: start there on first paint, then roll to the value.
+  let started = $state(false);
+  $effect(() => {
+    if (from === undefined) return;
+    const t = setTimeout(() => (started = true), 60);
+    return () => clearTimeout(t);
+  });
+  const shown = $derived(from !== undefined && !started ? from.padStart(value.length, '0') : value);
+  // Keyed from the right, so 9.00 → 10.00 keeps the cents in place.
+  const chars = $derived([...shown].map((ch, i, a) => ({ ch, k: a.length - i })));
 </script>
 
-<span class="amt" style:font-size={size ? `${size}px` : null}><span class="num">{shown}</span><span class="drop" role="img" aria-label="雨额"></span></span>
+<span class="amt" style:font-size={size ? `${size}px` : null}>{#if tween}<span class="num" aria-label={value} role="img">{#each chars as c (c.k)}{#if /\d/.test(c.ch)}<span class="w"><span class="ghost">0</span><span class="strip" style="--d:{c.ch}; --k:{c.k}">{#each '0123456789' as d}<span>{d}</span>{/each}</span></span>{:else}<span>{c.ch}</span>{/if}{/each}</span>{:else}<span class="num">{value}</span>{/if}<span class="drop" role="img" aria-label="雨额"></span></span>
 
 <style>
   .amt { white-space: nowrap; }
+  .w { position: relative; display: inline-block; clip-path: inset(-0.06em 0); }
+  .ghost { visibility: hidden; }
+  .strip { position: absolute; left: 0; top: 0; transform: translateY(calc(var(--d) * -10%)); transition: transform 0.75s cubic-bezier(0.16, 1, 0.3, 1); transition-delay: calc(var(--k) * 25ms); }
+  .strip > span { display: block; }
 </style>

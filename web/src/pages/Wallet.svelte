@@ -1,18 +1,40 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import { slide } from 'svelte/transition';
   import Amount from '../lib/Amount.svelte';
-  import { api, loginUrl } from '../lib/api';
+  import CreditPanel from '../lib/CreditPanel.svelte';
+  import { unfold } from '../lib/motion';
+  import { api, loginUrl, type Credit } from '../lib/api';
   import { session, refreshMe, go } from '../lib/state.svelte';
 
-  type Item = { id: number; delta: string; after: string; kind: string; at: string; title: string | null; code: string | null };
+  type Item = { id: number; delta: string; after: string; kind: string; at: string; title: string | null; code: string | null; note: string | null };
   let items = $state<Item[] | null>(null);
-  const KIND: Record<string, string> = { send: '发红包', grab: '抢到', refund: '退回', mint: '测试发放', adjust: '站长调整', transfer_in: '收到转账', transfer_out: '转账', deposit: '转入', withdraw: '转出' };
+  let credit = $state<Credit | null>(null);
+  let panel = $state<'in' | 'out' | null>(null);
+  let banner = $state('');
+  const toggle = (d: 'in' | 'out') => (panel = panel === d ? null : d);
+  const KIND: Record<string, string> = { send: '发红包', grab: '抢到', refund: '退回', mint: '测试发放', adjust: '站长调整', transfer_in: '收到转账', transfer_out: '转账', deposit: '转入', withdraw: '转出', dispute: '争议' };
 
   async function load() {
     if (!session.me?.user) return;
-    items = (await api<{ items: Item[] }>('/wallet/ledger')).items;
+    const [l, c] = await Promise.all([api<{ items: Item[] }>('/wallet/ledger'), api<Credit>('/credit')]);
+    items = l.items; credit = c;
   }
-  onMount(async () => { if (session.loading) await refreshMe(); load(); });
+  // Back from Credit's cashier: ask a few times until the 转入 is in.
+  async function followUp() {
+    const KEY = 'drip.deposit';
+    let id: string | null = null;
+    try { id = sessionStorage.getItem(KEY); sessionStorage.removeItem(KEY); } catch {}
+    if (!id || !session.me?.user) return;
+    banner = '在向 Credit 确认这笔转入…';
+    for (let i = 0; i < 5; i++) {
+      const r = await api<{ status: string }>(`/credit/check/${id}`, { body: {} }).catch(() => null);
+      if (r?.status === 'done') { banner = '转入到账了'; await refreshMe(); load(); return; }
+      await new Promise((ok) => setTimeout(ok, 2000));
+    }
+    banner = '还没看到付款。付了的话，过几分钟会自动到账。';
+  }
+  onMount(async () => { if (session.loading) await refreshMe(); load(); followUp(); });
 
   async function mint() { await api('/dev/mint', { method: 'POST', body: {} }); await refreshMe(); load(); }
   async function logout() { await api('/auth/logout', { method: 'POST', body: {} }); await refreshMe(); go('/'); }
@@ -31,23 +53,30 @@
     <div class="bal"><Amount value={session.me.balance ?? '0.00'} size={48} tween /></div>
     <div class="acts">
       <a class="btn btn-dark" href="/send">发红包</a>
+      {#if credit?.depositOn}<button class="btn btn-plain" aria-expanded={panel === 'in'} onclick={() => toggle('in')}>转入</button>{/if}
+      {#if credit?.withdrawOn}<button class="btn btn-plain" aria-expanded={panel === 'out'} onclick={() => toggle('out')}>转出</button>{/if}
       {#if session.me.canMint}<button class="btn btn-plain" onclick={mint}>领 100 测试雨额</button>{/if}
     </div>
-    <p class="footnote">转入、转出 Credit 还没做。</p>
+    {#if session.me.owed}<p class="frozen">你有转入在 Credit 发起了争议，还差 {session.me.owed} 雨额没扣回。还清之前不能发红包和转出，之后收到的雨额会先拿来还；撤销争议会自动退回。</p>{/if}
+    {#if banner}<p class="footnote" role="status" transition:slide={unfold()}>{banner}</p>{/if}
+    {#if credit && !credit.depositOn && !credit.withdrawOn}<p class="footnote">转入、转出 Credit 还没开放。</p>{/if}
+    {#if credit && panel}{#key panel}<div transition:slide={unfold()}><CreditPanel dir={panel} {credit} balance={session.me.balance ?? '0.00'} ondone={async () => { await refreshMe(); load(); }} /></div>{/key}{/if}
 
     <h2 class="section-head">记录</h2>
     {#if items && items.length}
       <div class="group">
         {#each items as it, i (it.id)}
           {#snippet body()}
-            <span class="grow"><span>{KIND[it.kind] ?? it.kind}{it.title ? ` · ${it.title}` : ''}</span><span class="footnote">{when(it.at)}</span></span>
+            <span class="grow"><span>{KIND[it.kind] ?? it.kind}{it.title ? ` · ${it.title}` : it.note ? ` · ${it.note}` : ''}</span><span class="footnote">{when(it.at)}</span></span>
             <span class={{ plus: !it.delta.startsWith('-') }}><Amount value={it.delta.startsWith('-') ? it.delta : `+${it.delta}`} /></span>
           {/snippet}
           {#if it.code}<a class="row rise" style="--i:{Math.min(i, 12)}" href="/r/{it.code}">{@render body()}</a>{:else}<div class="row rise" style="--i:{Math.min(i, 12)}">{@render body()}</div>{/if}
         {/each}
       </div>
     {:else if items}
-      <p class="footnote">还没有记录。</p>
+      <p class="footnote under">还没有记录。</p>
+    {:else}
+      <div class="bone" style="height: 208px" aria-busy="true"></div>
     {/if}
     <button class="btn btn-plain logout" onclick={logout}>退出登录</button>
   {/if}
@@ -57,6 +86,8 @@
   .bal { margin: 4px 0 20px; }
   .acts { display: flex; gap: 10px; flex-wrap: wrap; }
   .grow { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+  .frozen { margin: 16px 0 0; padding: 14px 16px; border-radius: var(--r-card); background: color-mix(in srgb, var(--red) 12%, var(--card)); font-size: 15px; }
+  .under { margin: 0 16px; }
   .plus { color: #1f8a3b; }
   .logout { margin-top: 32px; width: 100%; color: var(--red); }
 </style>

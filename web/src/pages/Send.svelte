@@ -2,16 +2,26 @@
   import { faMinus, faPlus } from '@fortawesome/free-solid-svg-icons';
   import Icon from '../lib/Icon.svelte';
   import Amount from '../lib/Amount.svelte';
+  import Passwords from '../lib/Passwords.svelte';
+  import Seg from '../lib/Seg.svelte';
+  import { slide } from 'svelte/transition';
+  import { shake, unfold } from '../lib/motion';
   import { api, ApiError, loginUrl } from '../lib/api';
   import { session, refreshMe, go } from '../lib/state.svelte';
 
-  let lucky = $state(true);
+  let kind = $state<'lucky' | 'equal'>('lucky');
+  const lucky = $derived(kind === 'lucky');
   let total = $state('10');
   let count = $state(5);
   let title = $state('');
   let pub = $state(false);
   let pwOn = $state(false);
-  let pw = $state('');
+  let pws = $state<string[]>([]);
+  let pwBad = $state('');
+  let hint = $state('');
+  let ttl = $state<'1' | '6' | '24' | '72' | '168'>('24');
+  const TTL = [['1', '1 小时'], ['6', '6 小时'], ['24', '1 天'], ['72', '3 天'], ['168', '7 天']] as const;
+  let button = $state<HTMLButtonElement>();
   let timeOn = $state(false);
   let openAt = $state('');
   let topic = $state('');
@@ -30,7 +40,7 @@
     : cents < count ? `每份至少 0.01，${count} 份至少要 ${f(count)}`
     : cents > bal ? `雨额不够，还差 ${f(cents - bal)}`
     : !title.trim() ? '写一句祝福'
-    : pwOn && !pw.trim() ? '口令还没填'
+    : pwOn && pwBad ? pwBad
     : timeOn && !openAt ? '选个开抢时间'
     : topic.trim() && !topicId ? '帖子链接认不出来'
     : '');
@@ -43,14 +53,15 @@
     try {
       const r = await api<{ code: string }>('/packets', {
         body: {
-          kind: lucky ? 'lucky' : 'equal', total: f(cents), count, title: title.trim(), public: pub,
-          password: pwOn ? pw : null, topicId, openAt: timeOn && openAt ? new Date(openAt).toISOString() : null,
+          kind, total: f(cents), count, title: title.trim(), public: pub,
+          passwords: pwOn ? pws : [], hint: pwOn ? hint.trim() : '', ttlHours: Number(ttl), topicId, openAt: timeOn && openAt ? new Date(openAt).toISOString() : null,
         },
       });
-      await refreshMe();
-      go(`/r/${r.code}`);
+      refreshMe();
+      go(`/r/${r.code}`, button);
     } catch (e) {
-      err = e instanceof ApiError && e.code === 'balance' ? '雨额不够' : '没发出去，再试一次';
+      err = e instanceof ApiError && e.code === 'balance' ? '雨额不够' : e instanceof ApiError && e.code === 'frozen' ? '有争议没还清，先不能发红包' : '没发出去，再试一次';
+      shake(button);
     } finally { busy = false; }
   }
 </script>
@@ -62,10 +73,7 @@
     <a class="btn btn-dark" href={loginUrl()}>用 LINUX DO 登录</a>
   {:else}
   <form onsubmit={submit}>
-    <div class="seg" role="radiogroup" aria-label="类型">
-      <button type="button" role="radio" aria-checked={lucky} class={{ on: lucky }} onclick={() => (lucky = true)}>拼手气</button>
-      <button type="button" role="radio" aria-checked={!lucky} class={{ on: !lucky }} onclick={() => (lucky = false)}>均分</button>
-    </div>
+    <Seg label="类型" bind:value={kind} options={[['lucky', '拼手气'], ['equal', '均分']]} />
 
     <div class="group">
       <label class="row"><span class="k">总额</span><input class="num big" inputmode="decimal" bind:value={total} /><span class="drop" aria-hidden="true"></span></label>
@@ -85,28 +93,33 @@
     <div class="group">
       <label class="row"><span class="k grow">出现在广场<span class="footnote sub">{pub ? '所有人都能在广场看到' : '关着时，只有拿到链接的人能抢'}</span></span><input type="checkbox" class="switch" bind:checked={pub} /></label>
       <label class="row"><span class="k">帖子</span><input bind:value={topic} inputmode="url" placeholder="可选：linux.do/t/… 帖子链接" /></label>
-      <label class="row"><span class="k grow">口令</span><input type="checkbox" class="switch" bind:checked={pwOn} /></label>
-      {#if pwOn}<label class="row"><input bind:value={pw} maxlength="64" placeholder="抢的人要输入这个" /></label>{/if}
+      <label class="row"><span class="k grow">口令<span class="footnote sub">{pwOn ? '几个口令开同一个红包，每人只能抢一次。粘贴多行会拆开' : '知道口令的人才能抢'}</span></span><input type="checkbox" class="switch" bind:checked={pwOn} /></label>
+      {#if pwOn}<div transition:slide={unfold()}>
+        <Passwords bind:values={pws} bind:problem={pwBad} />
+        <label class="row line"><span class="k">提示</span><input bind:value={hint} maxlength="100" placeholder="可选：口令藏在一楼最后一句" /></label>
+      </div>{/if}
       <label class="row"><span class="k grow">定时开抢</span><input type="checkbox" class="switch" bind:checked={timeOn} /></label>
-      {#if timeOn}<label class="row"><input type="datetime-local" bind:value={openAt} /></label>{/if}
+      {#if timeOn}<label class="row line" transition:slide={unfold()}><input type="datetime-local" bind:value={openAt} /></label>{/if}
     </div>
+
+    <Seg label="多久后退回" bind:value={ttl} options={TTL} small />
+    <p class="footnote hint">没抢完的部分，开抢 {TTL.find(([v]) => v === ttl)?.[1]}后自动退回</p>
 
     <p class={["status footnote", { bad: !!problem }]} role="status">
       {#if problem}{problem}{:else}发完雨额还剩 <Amount value={f(bal - cents)} />{/if}
     </p>
     {#if err}<p class="status bad">{err}</p>{/if}
-    <button class="btn btn-dark send" disabled={!!problem || busy}>塞进红包 · <Amount value={Number.isFinite(cents) ? f(cents) : '0.00'} /></button>
-    <p class="footnote center">没抢完的部分 24 小时后自动退回。</p>
+    <button class="btn btn-dark send" bind:this={button} disabled={!!problem || busy}>塞进红包 · <Amount value={Number.isFinite(cents) ? f(cents) : '0.00'} /></button>
   </form>
   {/if}
 </main>
 
 <style>
   form { display: flex; flex-direction: column; gap: 12px; margin-top: 20px; }
-  .seg { display: grid; grid-template-columns: 1fr 1fr; padding: 2px; border-radius: 10px; background: var(--fill); }
-  .seg button { height: 34px; border-radius: 8px; font-size: 15px; font-weight: 500; }
-  .seg .on { background: #fff; box-shadow: 0 2px 6px rgba(0,0,0,0.12); font-weight: 600; }
   .k { flex: none; min-width: 64px; }
+  .line { box-shadow: inset 0 0.5px 0 var(--sep); }
+  .stepper button { transition: transform 0.35s cubic-bezier(0.3, 1.8, 0.4, 1); }
+  .stepper button:active { transform: scale(0.8); }
   .grow { flex: 1; display: flex; flex-direction: column; }
   .sub { margin-top: 2px; }
   .row input:not([type=checkbox]) { flex: 1; min-width: 0; border: 0; outline: none; background: transparent; font-size: 17px; text-align: right; padding: 6px 0; }
@@ -116,12 +129,7 @@
   .stepper button { width: 36px; height: 36px; border-radius: 18px; background: var(--fill); display: inline-flex; align-items: center; justify-content: center; }
   .stepper input { width: 64px !important; flex: none !important; text-align: center !important; }
   .hint { margin: -4px 16px 8px; min-height: 18px; }
-  .switch { appearance: none; width: 51px; height: 31px; border-radius: 16px; background: rgba(120,120,128,0.16); position: relative; cursor: pointer; transition: background 0.25s; flex: none; margin: 0; }
-  .switch::after { content: ''; position: absolute; top: 2px; left: 2px; width: 27px; height: 27px; border-radius: 50%; background: #fff; box-shadow: 0 3px 8px rgba(0,0,0,0.15); transition: transform 0.25s cubic-bezier(.2,.8,.2,1); }
-  .switch:checked { background: var(--green); }
-  .switch:checked::after { transform: translateX(20px); }
   .status { text-align: center; margin: 8px 0 0; }
   .bad { color: var(--red); }
   .send { width: 100%; }
-  .center { text-align: center; margin: 0; }
 </style>

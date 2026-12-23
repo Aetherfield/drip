@@ -3,15 +3,18 @@
   import { cubicOut } from 'svelte/easing';
   import { faLink, faComments, faKey, faXmark, faTableCellsLarge, faPlus, faDroplet, faClockRotateLeft, faTerminal } from '@fortawesome/free-solid-svg-icons';
   import Icon from '../lib/Icon.svelte';
+  import RollText from '../lib/RollText.svelte';
+  import Ripples from '../lib/Ripples.svelte';
+  import { shake } from '../lib/motion';
   import Amount from '../lib/Amount.svelte';
   import { api, type SquareItem } from '../lib/api';
   import { go, session } from '../lib/state.svelte';
 
   // The box takes three things: a 红包 link, a forum topic link, or a 口令. Plus / commands.
   const MODES = [
-    { icon: faLink, text: '输入红包链接打开红包' },
-    { icon: faComments, text: '输入帖子链接查看帖子里的红包' },
-    { icon: faKey, text: '输入口令领取红包' },
+    { icon: faLink, what: '红包链接', does: '打开红包' },
+    { icon: faComments, what: '帖子链接', does: '查看帖子里的红包' },
+    { icon: faKey, what: '口令', does: '领取红包' },
   ];
   let mode = $state(0);
   let q = $state('');
@@ -50,6 +53,7 @@
   let found = $state<{ for: string; items: SquareItem[] } | null>(null);
   let busy = $state(false);
   let note = $state('');
+  let field = $state<HTMLElement>();
   $effect(() => {
     if (kind.type !== 'topic') return;
     const id = kind.id, key = q;
@@ -78,7 +82,7 @@
       busy = true;
       try {
         const items = (await api<{ items: SquareItem[] }>('/lookup', { body: { password: q } })).items;
-        if (!items.length) { note = '没有用这个口令的红包'; return; }
+        if (!items.length) { note = '没有用这个口令的红包'; shake(field); return; }
         remember();
         // Carry the 口令 to the packet page so it doesn't have to be typed again.
         for (const it of items) try { sessionStorage.setItem(`drip.pw.${it.code}`, q.trim()); } catch {}
@@ -96,10 +100,11 @@
     : '');
 </script>
 
-<div class="bg" aria-hidden="true"></div>
+<div class="bg lake-photo" aria-hidden="true"></div>
+<Ripples />
 <main>
   <form class="search rise" onsubmit={submit}>
-    <label class="field glass">
+    <label class="field glass" bind:this={field}>
       <span class="lead">
         {#if q}
           <Icon icon={kind.type === 'cmd' ? faTerminal : kind.type === 'topic' ? faComments : kind.type === 'password' ? faKey : faLink} size={17} />
@@ -110,7 +115,7 @@
       <span class="input">
         <input bind:value={q} onfocus={() => (focused = true)} onblur={() => (focused = false)} autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="红包链接、帖子链接、口令或命令" />
         {#if !q}
-          {#key mode}<span class="ph" aria-hidden="true" in:fly={{ y: 10, duration: 350, easing: cubicOut }} out:fly={{ y: -10, duration: 250 }}>{MODES[mode].text}，或输入 / 使用命令</span>{/key}
+          <span class="ph" aria-hidden="true">输入<RollText text={MODES[mode].what} /><RollText text={MODES[mode].does} /><span class="tail">，或输入 / 使用命令</span></span>
         {/if}
       </span>
       {#if q}<button type="button" class="clear" aria-label="清空" onclick={() => { q = ''; found = null; note = ''; }}><Icon icon={faXmark} size={14} /></button>{/if}
@@ -151,18 +156,30 @@
 </main>
 
 <style>
-  .bg { position: fixed; inset: 0; z-index: -1; background: #9cc4d2 url(/hero-960.webp) center 55% / cover no-repeat; }
-  @media (min-width: 961px) { .bg { background-image: url(/hero.webp); } }
-  .bg::after { content: ''; position: absolute; inset: 0; background: linear-gradient(180deg, transparent 40%, color-mix(in srgb, var(--bg) 60%, transparent)); }
-  main { min-height: 100dvh; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 96px 16px 64px; gap: 40px; }
+  /* The page itself is a full large-viewport tall and the photo scrolls with it, so on iOS it runs under
+     Safari's bars; what is left over takes the photo's own blue instead of black. */
+  :global(html:has(.lake-photo)) { background: var(--deep, #6fa3cf); }
+  :global(html:has(.lake-photo) body) { background: transparent; }
+  .bg { position: absolute; left: 0; right: 0; top: 0; height: 100lvh; z-index: -2; background: #4f93d1 url(/hero.webp) center 55% / cover no-repeat; }
+  @media (max-aspect-ratio: 3/4) { .bg { background-image: url(/hero-phone.webp); background-position: center; } }
+  .bg::after { content: ''; position: absolute; inset: 0; background: linear-gradient(180deg, transparent 45%, var(--deep, #6fa3cf)); }
+  @media (prefers-color-scheme: dark) { :global(html:not([data-theme='light']):has(.lake-photo)) { --deep: #16324f; } }
+  :global(html[data-theme='dark']:has(.lake-photo)) { --deep: #16324f; }
+  main { min-height: 100lvh; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 96px 16px 64px; gap: 40px; }
   .search { position: relative; width: min(620px, 100%); z-index: 2; }
   .field { display: flex; align-items: center; gap: 12px; height: 60px; padding: 0 8px 0 20px; border-radius: 30px; background: color-mix(in srgb, var(--card) 72%, transparent); }
+  .field { transition: background 0.25s ease, box-shadow 0.35s ease; }
+  /* No scaling here: iOS draws the caret in the wrong place inside a scaled box. */
+  .field:focus-within { background: var(--pop); box-shadow: 0 14px 44px rgba(0, 0, 0, 0.26), 0 0 0 4px color-mix(in srgb, var(--blue) 35%, transparent); }
+  @media (max-width: 520px) { .tail { display: none; } }
   .lead { position: relative; width: 18px; height: 18px; flex: none; color: var(--label2); display: grid; }
   .lead > :global(*), .swap { grid-area: 1 / 1; display: inline-flex; }
   .input { position: relative; flex: 1; min-width: 0; height: 100%; display: grid; align-items: center; overflow: hidden; }
   .input > * { grid-area: 1 / 1; }
-  .input input { height: 100%; border: 0; background: transparent; outline: none; font-size: 17px; min-width: 0; }
-  .ph { pointer-events: none; color: var(--label2); font-size: 17px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .input input { height: 100%; border: 0; background: transparent; outline: none; font-size: 17px; line-height: 24px; min-width: 0; width: 100%; padding: 0; margin: 0; caret-color: var(--blue); appearance: none; }
+  /* Focused and still empty: the hint steps back so it does not fight with the caret. */
+  .input input:focus + .ph { opacity: 0.45; }
+  .ph { pointer-events: none; color: var(--label2); font-size: 17px; line-height: 24px; white-space: nowrap; transition: opacity 0.2s ease; }
   .clear { width: 44px; height: 44px; border-radius: 22px; display: inline-flex; align-items: center; justify-content: center; color: var(--label2); flex: none; }
   .results { position: absolute; left: 0; right: 0; top: 68px; padding: 6px; border-radius: 24px; background: var(--pop); box-shadow: 0 20px 50px rgba(0, 0, 0, 0.2), 0 0 0 0.5px var(--sep); }
   .res { width: 100%; display: flex; align-items: center; gap: 14px; min-height: 56px; padding: 8px 12px; border-radius: 18px; text-align: left; }
@@ -175,6 +192,7 @@
   .chip.ghost { background: transparent; color: var(--label2); }
   .actions { display: flex; gap: 8px 10px; flex-wrap: wrap; justify-content: center; }
   .actions a { display: flex; flex-direction: column; align-items: center; gap: 8px; width: 74px; font-size: 13px; font-weight: 500; }
-  .circle { width: 60px; height: 60px; border-radius: 30px; display: inline-flex; align-items: center; justify-content: center; transition: transform 0.15s ease; }
-  .actions a:active .circle { transform: scale(0.93); }
+  .circle { width: 60px; height: 60px; border-radius: 30px; display: inline-flex; align-items: center; justify-content: center; transition: transform 0.4s cubic-bezier(0.3, 1.7, 0.4, 1); }
+  .actions a:hover .circle { transform: translateY(-4px); }
+  .actions a:active .circle { transform: scale(0.88); }
 </style>

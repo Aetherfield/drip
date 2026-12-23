@@ -14,10 +14,11 @@ export async function api<T>(path: string, init?: { method?: string; body?: unkn
   return data as T;
 }
 
-export type Me = { user: { id: number; username: string; name: string | null; avatar: string | null } | null; balance?: string; canMint?: boolean; isAdmin?: boolean };
+export type Me = { user: { id: number; username: string; name: string | null; avatar: string | null } | null; balance?: string; canMint?: boolean; isAdmin?: boolean; owed?: string | null };
 export type Packet = {
   code: string; kind: 'lucky' | 'equal'; title: string; total: string; count: number; left: number;
-  openAt: string; expiresAt: string; over: boolean; hasPassword: boolean;
+  openAt: string; expiresAt: string; over: boolean; hasPassword: boolean; hint: string | null;
+  isSender: boolean; passwordCount: number | null;
   sender: { username: string; name: string | null; avatar: string | null };
   mine: string | null;
   takers: { username: string; avatar: string | null; amount: string; at: string }[];
@@ -34,3 +35,15 @@ export function avatar(url: string | null, size = 96) {
   const u = url.replace('{size}', String(size));
   return u.startsWith('http') ? u : `https://linux.do${u}`;
 }
+
+/** The /credit answer: whether 转入/转出 are open, what they cost, and my recent orders. */
+export type Credit = {
+  depositOn: boolean; withdrawOn: boolean; feeIn: number; feeOut: number; min: string; dailyOut: string; leftToday: string;
+  orders: { id: string; dir: 'in' | 'out'; gross: string; net: string; status: 'pending' | 'done' | 'failed' | 'disputed'; note: string | null; at: string }[];
+};
+export const toCents = (s: string) => {
+  const m = /^(\d{1,9})(?:\.(\d{1,2}))?$/.exec(s.trim());
+  return m ? Number(m[1]) * 100 + Number((m[2] ?? '').padEnd(2, '0')) : NaN;
+};
+export const money = (cents: number) => (cents / 100).toFixed(2);
+export const fee = (cents: number, percent: number) => Math.floor((cents * percent + 50) / 100);

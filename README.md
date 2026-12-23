@@ -45,7 +45,7 @@ DATABASE_URL=postgres://localhost/drip_test npm test
 4. `npx wrangler secret put LD_CLIENT_ID` / `LD_CLIENT_SECRET` / `SESSION_SECRET`
 5. `npm run deploy`
 
-`ALLOW_MINT=1` 会开放「领 100 测试雨额」，正式环境要去掉。
+`ALLOW_MINT=1` 会开放「领 100 测试雨额」，只写在本地的 `.dev.vars` 里，线上没有。
 
 ## 还没做
 

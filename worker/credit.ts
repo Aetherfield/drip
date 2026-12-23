@@ -52,29 +52,13 @@ export function epayVerify(params: Record<string, string>, secret: string): bool
   return a.length === b.length && timingSafeEqual(a, b);
 }
 
-/** Opens a sealed secret. */
-type Open = (sealed: string) => Promise<string>;
-/** Orders from before `pid` was written belong to the current app. */
-const appOfOrder = (sql: Sql) => sql`credit_apps a on a.pid = coalesce(o.pid, (select pid from merchant))`;
-/** The app an order was made with, which may not be the one in use now. */
-export async function orderApp(sql: Sql, id: string): Promise<{ pid: string; secretEnc: string } | null> {
-  const [r] = await sql`select a.pid, a.secret_enc from credit_orders o join ${appOfOrder(sql)} where o.id = ${id}`;
-  return r ? { pid: r.pid, secretEnc: r.secret_enc } : null;
-}
-/** Keep an app's key for as long as its orders may be asked about. */
-export async function rememberApp(sql: Sql) {
-  await sql`
-    insert into credit_apps (pid, secret_enc) select pid, secret_enc from merchant where pid is not null and secret_enc is not null
-    on conflict (pid) do update set secret_enc = excluded.secret_enc, updated_at = now()`;
-}
-
 const newOrderId = (dir: 'in' | 'out') => `drip_${dir}_${crypto.randomUUID().replaceAll('-', '')}`;
 
 // ---------- 转入 ----------
 export async function createDeposit(sql: Sql, m: Merchant, secret: string, userId: number, gross: number, origin: string) {
   const id = newOrderId('in');
   const net = gross - feeOf(gross, m.feeIn);
-  await sql`insert into credit_orders (id, user_id, dir, gross, net, pid) values (${id}, ${userId}, 'in', ${gross}, ${net}, ${m.pid})`;
+  await sql`insert into credit_orders (id, user_id, dir, gross, net) values (${id}, ${userId}, 'in', ${gross}, ${net})`;
   const fields: Record<string, string> = {
     pid: m.pid!, type: 'epay', out_trade_no: id, name: 'Drip 雨额转入', money: formatAmount(gross),
     notify_url: `${origin}/api/credit/notify`, return_url: `${origin}/wallet`,
@@ -130,7 +114,7 @@ export async function startWithdraw(sql: Sql, userId: number, gross: number, hel
   const id = newOrderId('out');
   return sql.begin(async (tx) => {
     const t = tx as unknown as Sql;
-    const [m] = await t`select pid, fee_out, daily_out, min_amount, withdraw_on from merchant for update`;
+    const [m] = await t`select fee_out, daily_out, min_amount, withdraw_on from merchant for update`;
     if (!m.withdraw_on) return { ok: false, reason: 'off' } as const;
     const net = gross - feeOf(gross, m.fee_out);
     if (gross < Number(m.min_amount) || net < 1) return { ok: false, reason: 'min' } as const;
@@ -142,7 +126,7 @@ export async function startWithdraw(sql: Sql, userId: number, gross: number, hel
       const [b] = await t`select balance >= ${gross} as enough from wallets where user_id = ${userId}`;
       return { ok: false, reason: b?.enough ? 'held' : 'balance' } as const;
     }
-    await t`insert into credit_orders (id, user_id, dir, gross, net, pid) values (${id}, ${userId}, 'out', ${gross}, ${net}, ${m.pid})`;
+    await t`insert into credit_orders (id, user_id, dir, gross, net) values (${id}, ${userId}, 'out', ${gross}, ${net})`;
     await t`insert into ledger (user_id, delta, balance_after, kind, ref) values (${userId}, ${-gross}, ${w.balance}, 'withdraw', ${id})`;
     return { ok: true, id, net } as const;
   }) as Promise<WithdrawStart>;
@@ -217,14 +201,14 @@ export async function collectOwed(sql: Sql) {
 }
 
 /** Look at paid 转入 again. Credit reports 1 only while an order is paid, so 0 means disputed or refunded. */
-export async function watchDeposits(sql: Sql, open: Open, opt: { userId?: number; limit: number }, f: typeof fetch = fetch) {
+export async function watchDeposits(sql: Sql, pid: string, secret: string, opt: { userId?: number; limit: number }, f: typeof fetch = fetch) {
   const rows = await sql`
-    select o.id, o.status, a.pid, a.secret_enc from credit_orders o join ${appOfOrder(sql)}
-    where o.dir = 'in' and o.status in ('done', 'disputed') and o.rejected_at is null and o.done_at > now() - interval '15 days'
-      and (${opt.userId ?? null}::bigint is null or o.user_id = ${opt.userId ?? null})
-    order by o.checked_at nulls first limit ${opt.limit}`;
+    select id, status from credit_orders
+    where dir = 'in' and status in ('done', 'disputed') and rejected_at is null and done_at > now() - interval '15 days'
+      and (${opt.userId ?? null}::bigint is null or user_id = ${opt.userId ?? null})
+    order by checked_at nulls first limit ${opt.limit}`;
   await Promise.all(rows.map(async (o) => {
-    const q = await queryOrder(o.pid, await open(o.secret_enc), o.id, f);
+    const q = await queryOrder(pid, secret, o.id, f);
     if (q.state === 'unpaid' && o.status === 'done') await takeBack(sql, o.id);
     else if (q.state === 'paid' && o.status === 'disputed') await giveBack(sql, o.id);
     else await sql`update credit_orders set checked_at = now() where id = ${o.id}`;
@@ -305,15 +289,15 @@ export async function payOut(sql: Sql, pid: string, secret: string, o: { id: str
  * Cron: ask Credit about orders that never got a clear answer. 转出 go first: that is someone's 💧 on hold,
  * and anybody can pile up 转入 they never pay.
  */
-export async function reconcile(sql: Sql, open: Open, f: typeof fetch = fetch) {
+export async function reconcile(sql: Sql, pid: string, secret: string, f: typeof fetch = fetch) {
   const stuck = (dir: 'in' | 'out', limit: number) => sql`
-    select o.id, o.dir, a.pid, a.secret_enc from credit_orders o join ${appOfOrder(sql)}
-    where o.status = 'pending' and o.dir = ${dir} and o.created_at < now() - interval '5 minutes'
-      and (o.dir = 'out' or o.created_at > now() - interval '1 day')
-    order by o.checked_at nulls first, o.created_at limit ${limit}`;
+    select id, dir from credit_orders
+    where status = 'pending' and dir = ${dir} and created_at < now() - interval '5 minutes'
+      and (dir = 'out' or created_at > now() - interval '1 day')
+    order by checked_at nulls first, created_at limit ${limit}`;
   const out = await stuck('out', 7);
   for (const o of [...out, ...await stuck('in', 10 - out.length)]) {
-    const q = await queryOrder(o.pid, await open(o.secret_enc), o.id, f);
+    const q = await queryOrder(pid, secret, o.id, f);
     if (q.state === 'paid') o.dir === 'in' ? await settleDeposit(sql, o.id, q.money, q.tradeNo) : await finishWithdraw(sql, o.id, q.tradeNo);
     else if (q.state === 'missing' && o.dir === 'out') await failWithdraw(sql, o.id, 'Credit 没有收到这笔转出');
     else await sql`update credit_orders set checked_at = now() where id = ${o.id}`;

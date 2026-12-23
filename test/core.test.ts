@@ -162,11 +162,8 @@ test('several 口令 open the same 红包; one share each; more can be added', {
   assert.ok((await grab(db, p!.code, 23, c)).ok);
 });
 
-const open = async (sealed: string) => sealed;
-const merchantOn = async (db: any, daily = 1200_00) => {
-  await db`insert into credit_apps (pid, secret_enc) values ('p', 'x') on conflict do nothing`;
-  await db`update merchant set pid = 'p', secret_enc = 'x', daily_out = ${daily}, fee_in = 14, fee_out = 14, deposit_on = true, withdraw_on = true`;
-};
+const merchantOn = (db: any, daily = 1200_00) =>
+  db`update merchant set pid = 'p', secret_enc = 'x', daily_out = ${daily}, fee_in = 14, fee_out = 14, deposit_on = true, withdraw_on = true`;
 const reply = (status: number, body: unknown) => new Response(JSON.stringify(body), { status });
 
 test('epay signature matches the documented rule', async () => {
@@ -202,7 +199,7 @@ test('争议: takes back the full price, owes the rest, freezes, and undoes itse
   assert.ok((await grab(db, p!.code, 71)).ok);
   let paid = false;
   const f = (async () => reply(200, { code: 1, out_trade_no: d.id, trade_no: '1', money: '100.00', status: paid ? 1 : 0 })) as unknown as typeof fetch;
-  await Promise.all([1, 2, 3].map(() => watchDeposits(db, open, { userId: 70, limit: 10 }, f)));
+  await Promise.all([1, 2, 3].map(() => watchDeposits(db, 'p', 's', { userId: 70, limit: 10 }, f)));
   const owed = async () => Number((await db`select owed from wallets where user_id = 70`)[0].owed);
   assert.equal(await balanceOf(db, 70), 0);
   assert.equal(await owed(), 72_00);
@@ -217,7 +214,7 @@ test('争议: takes back the full price, owes the rest, freezes, and undoes itse
   assert.equal(await createPacket(db, { senderId: 70, kind: 'equal', title: 'x', total: 1_00, count: 1, passwords: [], public: false, openAt: null, ttlHours: 1 }), null);
   // dispute withdrawn: 100 back, first against the debt
   paid = true;
-  await Promise.all([1, 2].map(() => watchDeposits(db, open, { userId: 70, limit: 10 }, f)));
+  await Promise.all([1, 2].map(() => watchDeposits(db, 'p', 's', { userId: 70, limit: 10 }, f)));
   assert.equal(await owed(), 0);
   assert.equal(await balanceOf(db, 70), 5_00 + 58_00);
   await ledgerOk(db);
@@ -271,7 +268,7 @@ test('转出: refund only when Credit says the order does not exist', { skip: !s
   // five minutes later still 404: refunded, once
   await db`update credit_orders set created_at = now() - interval '6 minutes' where id = ${w.id}`;
   const gone = (async () => missing()) as unknown as typeof fetch;
-  await reconcile(db, open, gone); await reconcile(db, open, gone);
+  await reconcile(db, 'p', 's', gone); await reconcile(db, 'p', 's', gone);
   assert.equal(await balanceOf(db, 61), 100_00);
   // timeout, but the lookup finds it paid: done, no refund
   let id = '';
@@ -564,7 +561,7 @@ test('争议追踪: the 💧 is frozen in whoever holds it, all of it, everywher
   assert.ok(await giveBack(db, id2, true));
   assert.equal(await heldFor(db, 420), 0);
   const { watchDeposits } = await import('../worker/credit.ts');
-  await watchDeposits(db, open, { userId: 410, limit: 9 }, (async () => { throw new Error('must not ask again'); }) as any);
+  await watchDeposits(db, 'p', 's', { userId: 410, limit: 9 }, (async () => { throw new Error('must not ask again'); }) as any);
 
   // round and round between two people
   const id3 = await deposit(411, 100_00);
@@ -727,31 +724,16 @@ test('a grab still finishing when the packet expires is not refunded as well', {
   assert.ok(left.closed);
 });
 
-test('unpaid 转入 cannot delay looking up a 转出, and each order is asked of its own app', { skip: !sql }, async () => {
+test('unpaid 转入 cannot delay looking up a 转出', { skip: !sql }, async () => {
   const db = sql!;
-  const { createDeposit, getMerchant, settleDeposit, startWithdraw, reconcile, watchDeposits, rememberApp, unpaidDeposits } = await import('../worker/credit.ts');
+  const { startWithdraw, reconcile } = await import('../worker/credit.ts');
   await merchantOn(db, 100000_00);
   await upsertUser(db, user(710)); await upsertUser(db, user(711)); await mint(db, 710, 50_00);
   await db`update credit_orders set status = 'failed' where status = 'pending'`;
-  await db`insert into credit_orders (id, user_id, dir, gross, net, pid, created_at) select 'junk' || i, 711, 'in', 100, 86, 'p', now() - interval '2 hours' from generate_series(1, 200) i`;
+  await db`insert into credit_orders (id, user_id, dir, gross, net, created_at) select 'junk' || i, 711, 'in', 100, 86, now() - interval '2 hours' from generate_series(1, 200) i`;
   const s = await startWithdraw(db, 710, 10_00); assert.ok(s.ok);
   await db`update credit_orders set created_at = now() - interval '6 minutes' where id = ${s.id}`;
-  const m = await getMerchant(db);
-  const d = await createDeposit(db, m, 'x', 710, 100_00, 'https://x'); assert.ok(await settleDeposit(db, d.id, 100_00, 't'));
-  assert.equal(await unpaidDeposits(db, 711), 0); // only the last hour counts
-  // Another app takes over.
-  await db`update merchant set pid = 'p2', secret_enc = 'y'`; await rememberApp(db);
-  const asked: string[] = [];
-  const f = (async (u: string) => {
-    const q = new URL(u).searchParams, id = q.get('out_trade_no')!;
-    asked.push(`${q.get('pid')}:${q.get('key')}:${id}`);
-    return id === s.id ? new Response('{"code":-1}', { status: 404 }) : Response.json({ code: 1, out_trade_no: id, status: 0, money: '100.00', trade_no: 't' });
-  }) as any;
-  await reconcile(db, open, f);
-  assert.equal(asked[0], `p:x:${s.id}`);
+  await reconcile(db, 'p', 'x', (async () => new Response('{"code":-1}', { status: 404 })) as any);
   assert.equal((await db`select status from credit_orders where id = ${s.id}`)[0].status, 'failed');
-  await watchDeposits(db, open, { userId: 710, limit: 5 }, f);
-  assert.ok(asked.includes(`p:x:${d.id}`));
-  assert.equal((await db`select status from credit_orders where id = ${d.id}`)[0].status, 'disputed');
-  await db`update merchant set pid = 'p', secret_enc = 'x'`;
+  assert.equal(await balanceOf(db, 710), 50_00);
 });

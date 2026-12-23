@@ -13,14 +13,17 @@
 
   const cents = $derived(toCents(amount));
   const rate = $derived(dir === 'in' ? credit.feeIn : credit.feeOut);
+  // Everything but what is held can leave.
+  const free = $derived(Math.max(0, toCents(balance) - (credit.held ? toCents(credit.held) : 0)));
   const cut = $derived(cents > 0 ? fee(cents, rate) : 0);
   const net = $derived(cents > 0 ? cents - cut : 0);
   const problem = $derived(
     !(cents > 0) ? ' '
     : cents < toCents(credit.min) ? `最少 ${credit.min}`
     : dir === 'out' && cents > toCents(balance) ? '雨额不够'
+    : dir === 'out' && cents > free ? `现在最多转出 ${money(free)}`
     : dir === 'out' && cents > toCents(credit.leftToday) ? `全站今天只剩 ${credit.leftToday} 可以转出` : '');
-  const ERR: Record<string, string> = { off: '现在没开放', min: '金额太小', daily: '全站今天的转出额度用完了，明天再来', balance: '雨额不够', frozen: '有争议没还清，先不能转出' };
+  const ERR: Record<string, string> = { off: '现在没开放', min: '金额太小', daily: '全站今天的转出额度用完了，明天再来', balance: '雨额不够', frozen: '有争议没还清，先不能转出', held: '有一部分雨额来自争议中的转入，先不能转出' };
 
   async function submit() {
     if (problem || busy) return;
@@ -51,10 +54,11 @@
 
 <form class="panel" onsubmit={(e) => { e.preventDefault(); submit(); }}>
   <div class="group">
-    <label class="row"><span class="k">{dir === 'in' ? '付多少 LDC' : '转出多少'}</span><input class="num" inputmode="decimal" bind:value={amount} placeholder="0.00" />{#if dir === 'out'}<button type="button" class="all" onclick={() => (amount = money(Math.min(toCents(balance), toCents(credit.leftToday))))}>全部</button>{/if}</label>
+    <label class="row"><span class="k">{dir === 'in' ? '付多少 LDC' : '转出多少'}</span><input class="num" inputmode="decimal" bind:value={amount} placeholder="0.00" />{#if dir === 'out'}<button type="button" class="all" onclick={() => (amount = money(Math.min(free, toCents(credit.leftToday))))}>全部</button>{/if}</label>
     <div class="row"><span class="k">Credit 手续费 {rate}%</span><span class="num v">{money(cut)}</span></div>
     <div class="row"><span class="k headline">{dir === 'in' ? '到账雨额' : '对方到账 LDC'}</span><span class="v">{#if dir === 'in'}<Amount value={money(net)} tween />{:else}<span class="num">{money(net)}</span>{/if}</span></div>
   </div>
+  {#if dir === 'out' && credit.held}<p class="footnote">其中 {credit.held} 雨额，来自别人转入后又在 Credit 发起争议的钱，争议结清前不能转出。发红包、付款照常能用。</p>{/if}
   <p class="footnote">
     {#if dir === 'in'}手续费是 Credit 从收款里扣的，本站不另外收。付款时会跳到 Credit 输支付密码。付完在 Credit 发起争议，会按原价扣回 {cents > 0 ? money(cents) : '付的'} 雨额，不够扣就冻结账号。
     {:else}全站今天还能转出 {credit.leftToday} / {credit.dailyOut}。转出要扣 {rate}%，站内发红包不扣。{/if}

@@ -5,6 +5,7 @@ import { addPasswords, adjust, balanceOf, createPacket, grab, kings, MAX_PASSWOR
 import { createDeposit, epayVerify, feeOf, getMerchant, openSecret, payOut, queryOrder, reconcile, reserve, sealSecret, settleDeposit, startWithdraw, watchDeposits, collectOwed, withdrawnToday, type Merchant } from './credit.ts';
 import { createLdcPacket, forgetSecrets, grabLdc, payShare, retryPayouts } from './ldc.ts';
 import { appOf, createKey, newPid, newSecret, MAX_APPS, payOrder, pointsBalance, pointsQuery, pointsTransfer, readUrl, refundOrder, sendNotifies, submitOrder, wayBack } from './open.ts';
+import { heldFor, namesOf, traceDisputes } from './trace.ts';
 import { MAX_TOTAL, type Rule, formatAmount, hashPassword, parseAmount } from './money.ts';
 import { sign, verify } from './session.ts';
 export { PacketRoom } from './room.ts';
@@ -239,13 +240,13 @@ const secretOf = (env: Env, m: Merchant) => openSecret(env.SESSION_SECRET, m.sec
 app.get('/api/credit', async (c) => {
   const uid = needUser(c);
   const sql = c.get('sql');
-  const [m, used, orders] = await Promise.all([getMerchant(sql), withdrawnToday(sql), sql`
+  const [m, used, held, orders] = await Promise.all([getMerchant(sql), withdrawnToday(sql), heldFor(sql, uid), sql`
     select id, dir, gross, net, status, note, created_at from credit_orders
     where user_id = ${uid} and (dir = 'out' or status = 'done' or created_at > now() - interval '30 minutes')
     order by created_at desc limit 10`]);
   return c.json({
     depositOn: m.depositOn, withdrawOn: m.withdrawOn, feeIn: m.feeIn, feeOut: m.feeOut, min: formatAmount(m.minAmount),
-    dailyOut: formatAmount(m.dailyOut), leftToday: formatAmount(Math.max(0, m.dailyOut - used)),
+    held: held ? formatAmount(held) : null, dailyOut: formatAmount(m.dailyOut), leftToday: formatAmount(Math.max(0, m.dailyOut - used)),
     orders: orders.map((o) => ({ id: o.id, dir: o.dir, gross: formatAmount(o.gross), net: formatAmount(o.net), status: o.status, note: o.note, at: o.created_at })),
   });
 });
@@ -303,7 +304,7 @@ app.post('/api/credit/withdraw', async (c) => {
   const [u] = await sql`select username from users where id = ${uid}`;
   // Their own 转入 must still stand before anything leaves.
   await watchDeposits(sql, m.pid!, secret, { userId: uid, limit: 10 });
-  const s = await startWithdraw(sql, uid, gross);
+  const s = await startWithdraw(sql, uid, gross, await heldFor(sql, uid));
   if (!s.ok) throw new HttpError(s.reason === 'min' ? 400 : 409, s.reason);
   const r = await payOut(sql, m.pid!, secret, { id: s.id, userId: uid, username: u.username, gross });
   return c.json({ status: r.status, note: r.note ?? null, net: formatAmount(s.net), balance: formatAmount(await balanceOf(sql, uid)) });
@@ -484,6 +485,35 @@ app.post('/api/admin/adjust', async (c) => {
   const bal = await adjust(c.get('sql'), userId, raw.startsWith('-') ? -abs : abs, reason);
   if (bal === null) throw new HttpError(409, 'balance');
   return c.json({ balance: formatAmount(bal) });
+});
+
+app.get('/api/admin/disputes', async (c) => {
+  needAdmin(c);
+  const sql = c.get('sql');
+  const [cases, rows] = await Promise.all([traceDisputes(sql), sql`
+    select o.user_id, u.username, w.owed, sum(o.gross)::bigint as gross, max(o.disputed_at) as at, bool_and(o.released_at is not null) as released
+    from credit_orders o join users u on u.id = o.user_id join wallets w on w.user_id = o.user_id
+    where o.dir = 'in' and o.status = 'disputed' group by 1, 2, 3 order by at desc limit 50`]);
+  const names = await namesOf(sql, [...new Set(cases.flatMap((x) => x.holders.flatMap((h) => h.path)))]);
+  return c.json({ items: rows.map((r) => {
+    const t = cases.find((x) => x.userId === Number(r.user_id));
+    return {
+      userId: Number(r.user_id), username: r.username, gross: formatAmount(r.gross), owed: formatAmount(r.owed), at: r.at, released: r.released,
+      scattered: t?.scattered ? formatAmount(t.scattered) : null, cut: t?.cut ?? false,
+      holders: (t?.holders ?? []).slice(0, 20).map((h) => ({
+        username: names.get(h.userId), here: formatAmount(h.here), gone: formatAmount(h.gone), held: h.held ? formatAmount(h.held) : null, path: h.path.map((p) => names.get(p)),
+      })),
+    };
+  }) });
+});
+/** Let the holders 转出 again, or hold them again. The payer's own debt stays either way. */
+app.post('/api/admin/disputes/release', async (c) => {
+  needAdmin(c);
+  const b = (await c.req.json().catch(() => ({}))) as { userId?: unknown; release?: unknown };
+  const id = Number(b.userId);
+  if (!Number.isSafeInteger(id) || typeof b.release !== 'boolean') throw new HttpError(400, 'bad_input');
+  await c.get('sql')`update credit_orders set released_at = ${b.release ? new Date().toISOString() : null}::timestamptz where user_id = ${id} and dir = 'in' and status = 'disputed'`;
+  return c.json({ ok: true });
 });
 
 app.get('/api/admin/ledger', async (c) => {

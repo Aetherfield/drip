@@ -485,3 +485,72 @@ test('收款应用: sign, pay once, notify until heard, refund once', { skip: !s
   assert.equal(await payOrder(db, c.id, 301), 'missing');
   await ledgerOk(db);
 });
+
+test('争议追踪: through transfers and 红包 to the last holder, who cannot 转出 it', { skip: !sql }, async () => {
+  const db = sql!;
+  const { traceDisputes, heldFor } = await import('../worker/trace.ts');
+  const { createDeposit, getMerchant, settleDeposit, takeBack, giveBack, startWithdraw, failWithdraw } = await import('../worker/credit.ts');
+  const { createKey, pointsTransfer } = await import('../worker/open.ts');
+  await db`update merchant set pid = 'p', secret_enc = 'x', deposit_on = true, withdraw_on = true, daily_out = 100000000, fee_in = 12`;
+  for (let i = 400; i < 470; i++) await upsertUser(db, user(i));
+  const m = await getMerchant(db);
+  const deposit = async (uid: number, gross: number) => { const d = await createDeposit(db, m, 's', uid, gross, 'https://x'); assert.ok(await settleDeposit(db, d.id, gross, 't')); return d.id; };
+  const keys = new Map<number, string>(); let n = 0;
+  const pay = async (from: number, to: number, amount: number) => {
+    if (!keys.has(from)) keys.set(from, (await createKey(db, from, 'k', null))!);
+    assert.equal((await pointsTransfer(db, keys.get(from)!, { out_trade_no: `tr${n++}`, to: { id: to }, amount: String(amount) })).result, 'ok');
+  };
+  const of = async (payer: number) => (await traceDisputes(db)).find((c) => c.userId === payer);
+  const base = { title: 'x', passwords: [], public: false, openAt: null, ttlHours: 1 };
+
+  // 400 → 401 → a 红包 split between 402 and 403 → 402 passes theirs on to 404
+  const id = await deposit(400, 100_00); // 88.00 arrives
+  await mint(db, 402, 5_00); await mint(db, 404, 7_00);
+  await pay(400, 401, 88_00);
+  const pk = (await createPacket(db, { ...base, senderId: 401, kind: 'equal', total: 88_00, count: 2 }))!;
+  for (const u of [402, 403]) assert.ok((await grab(db, pk.code, u)).ok);
+  await pay(402, 404, 44_00);
+  const w = await startWithdraw(db, 403, 40_00); assert.ok(w.ok);  // gone before the dispute
+  const f = await startWithdraw(db, 404, 1_00); assert.ok(f.ok); await failWithdraw(db, f.id, 'x'); // came back
+  assert.equal(await heldFor(db, 404), 0, 'nothing disputed, nothing held');
+
+  assert.ok(await takeBack(db, id));
+  const c = (await of(400))!;
+  assert.equal(c.disputed, 88_00); assert.equal(c.owed, 100_00);
+  assert.deepEqual(c.holders.map((h) => [h.userId, h.here, h.gone, h.held]).sort(), [[403, 4_00, 40_00, 4_00], [404, 44_00, 0, 44_00]]);
+  assert.deepEqual(c.holders.find((h) => h.userId === 404)!.path, [400, 401, 402, 404]);
+  assert.equal(await heldFor(db, 402), 0, 'passed on: the middleman is free');
+
+  // 404 has 51.00, of which 44.00 is held
+  assert.deepEqual(await startWithdraw(db, 404, 8_00, await heldFor(db, 404)), { ok: false, reason: 'held' });
+  assert.deepEqual(await startWithdraw(db, 404, 60_00, await heldFor(db, 404)), { ok: false, reason: 'balance' });
+  assert.ok((await startWithdraw(db, 404, 7_00, await heldFor(db, 404))).ok, 'their own 💧 still leaves');
+  assert.deepEqual(await startWithdraw(db, 404, 1_00, await heldFor(db, 404)), { ok: false, reason: 'held' }, 'and does not loosen the hold');
+  // moving it to another account moves the hold
+  await pay(404, 405, 44_00);
+  assert.equal(await heldFor(db, 404), 0); assert.equal(await heldFor(db, 405), 44_00);
+  await db`update credit_orders set released_at = now() where id = ${id}`;
+  assert.equal(await heldFor(db, 405), 0);
+  await db`update credit_orders set released_at = null where id = ${id}`;
+  // half paid off: holds shrink with the debt; withdrawn dispute: gone
+  await db`update wallets set owed = 4400 where user_id = 400`;
+  assert.equal(await heldFor(db, 405), 22_00);
+  await db`update wallets set owed = 10000 where user_id = 400`;
+  assert.ok(await giveBack(db, id));
+  assert.equal(await heldFor(db, 405), 0);
+
+  // scattered over 50 people: nobody is held; and a ring of transfers ends
+  const id2 = await deposit(410, 100_00);
+  const big = (await createPacket(db, { ...base, senderId: 410, kind: 'equal', total: 88_00, count: 50 }))!;
+  for (let i = 0; i < 50; i++) assert.ok((await grab(db, big.code, 415 + i)).ok);
+  assert.ok(await takeBack(db, id2));
+  const s = (await of(410))!;
+  assert.ok(s.holders.every((h) => h.held === 0)); assert.equal(s.scattered + s.holders.reduce((a, h) => a + h.here, 0), 88_00);
+  const id3 = await deposit(411, 100_00);
+  for (let i = 0; i < 5; i++) { await pay(411, 412, 88_00); await pay(412, 411, 88_00); }
+  await pay(411, 412, 88_00);
+  assert.ok(await takeBack(db, id3));
+  assert.equal(await heldFor(db, 412), 88_00);
+  await db`update wallets set owed = 0 where user_id in (410, 411)`;
+  await ledgerOk(db);
+});

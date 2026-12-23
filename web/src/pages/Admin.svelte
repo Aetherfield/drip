@@ -3,6 +3,7 @@
   import { faMagnifyingGlass } from '@fortawesome/free-solid-svg-icons';
   import Icon from '../lib/Icon.svelte';
   import Seg from '../lib/Seg.svelte';
+  import Disputes from '../lib/Disputes.svelte';
   import Merchant from '../lib/Merchant.svelte';
   import Amount from '../lib/Amount.svelte';
   import { api, ApiError, avatar } from '../lib/api';
@@ -12,7 +13,7 @@
   type U = { id: number; username: string; name: string | null; avatar: string | null; trust: number; seenAt: string; balance: string; owed: string | null };
   type L = { id: number; user: string; delta: string; after: string; kind: string; ref: string | null; at: string };
 
-  let tab = $state<'overview' | 'users' | 'ledger' | 'merchant'>('overview');
+  let tab = $state<'overview' | 'users' | 'ledger' | 'disputes' | 'merchant'>('overview');
   let ov = $state<Overview | null>(null);
   let users = $state<U[]>([]);
   let ledger = $state<L[]>([]);
@@ -58,8 +59,9 @@
   {#if denied}
     <p class="subhead">这里只有站长能进。</p>
   {:else}
-    <div class="tabs"><Seg label="栏目" bind:value={tab} options={[['overview', '总览'], ['users', '用户'], ['ledger', '流水'], ['merchant', '商户']]} /></div>
+    <div class="tabs"><Seg label="栏目" bind:value={tab} options={[['overview', '总览'], ['users', '用户'], ['ledger', '流水'], ['disputes', '争议'], ['merchant', '商户']]} /></div>
     {#if tab === 'merchant'}<Merchant />{/if}
+    {#if tab === 'disputes'}<Disputes />{/if}
 
     {#if tab === 'overview' && ov}
       <section class="keep rise">

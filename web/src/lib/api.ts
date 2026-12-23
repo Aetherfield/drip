@@ -44,6 +44,8 @@ export function avatar(url: string | null, size = 96) {
 
 /** The /credit answer: whether 转入/转出 are open, what they cost, and my recent orders. */
 export type Credit = {
+  /** Came from someone else's disputed 转入: cannot 转出 for now. */
+  held: string | null;
   depositOn: boolean; withdrawOn: boolean; feeIn: number; feeOut: number; min: string; dailyOut: string; leftToday: string;
   orders: { id: string; dir: 'in' | 'out'; gross: string; net: string; status: 'pending' | 'done' | 'failed' | 'disputed'; note: string | null; at: string }[];
 };

@@ -99,10 +99,11 @@ export async function withdrawnToday(sql: Sql): Promise<number> {
   return Number(r.n);
 }
 
-export type WithdrawStart = { ok: true; id: string; net: number } | { ok: false; reason: 'off' | 'min' | 'daily' | 'balance' | 'frozen' };
+export type WithdrawStart = { ok: true; id: string; net: number } | { ok: false; reason: 'off' | 'min' | 'daily' | 'balance' | 'frozen' | 'held' };
 
 /** Take the 💧 and record the order. Locking the merchant row makes the daily cap exact. */
-export async function startWithdraw(sql: Sql, userId: number, gross: number): Promise<WithdrawStart> {
+/** `held`: 💧 from someone else's disputed 转入, which must stay in the wallet (trace.ts). */
+export async function startWithdraw(sql: Sql, userId: number, gross: number, held = 0): Promise<WithdrawStart> {
   const id = newOrderId('out');
   return sql.begin(async (tx) => {
     const t = tx as unknown as Sql;
@@ -113,8 +114,11 @@ export async function startWithdraw(sql: Sql, userId: number, gross: number): Pr
     if (await withdrawnToday(t) + gross > Number(m.daily_out)) return { ok: false, reason: 'daily' } as const;
     const [debt] = await t`select 1 from wallets where user_id = ${userId} and owed > 0`;
     if (debt) return { ok: false, reason: 'frozen' } as const;
-    const [w] = await t`update wallets set balance = balance - ${gross} where user_id = ${userId} and balance >= ${gross} returning balance`;
-    if (!w) return { ok: false, reason: 'balance' } as const;
+    const [w] = await t`update wallets set balance = balance - ${gross} where user_id = ${userId} and balance >= ${gross + held} returning balance`;
+    if (!w) {
+      const [b] = await t`select balance >= ${gross} as enough from wallets where user_id = ${userId}`;
+      return { ok: false, reason: b?.enough ? 'held' : 'balance' } as const;
+    }
     await t`insert into credit_orders (id, user_id, dir, gross, net) values (${id}, ${userId}, 'out', ${gross}, ${net})`;
     await t`insert into ledger (user_id, delta, balance_after, kind, ref) values (${userId}, ${-gross}, ${w.balance}, 'withdraw', ${id})`;
     return { ok: true, id, net } as const;

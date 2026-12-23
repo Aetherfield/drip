@@ -49,9 +49,10 @@
   {:else}
     <p class="subhead lead">填自己的 Credit 应用，发红包时就能选 LDC：别人抢到，LDC 从你的号直接付给他，不经过本站。</p>
     <form onsubmit={save}>
+      <!-- An app key, not a login: with a real password box, password managers cover the fields with their icons. -->
       <div class="group">
         <label class="row"><span class="k">Client ID</span><input bind:value={pid} autocomplete="off" spellcheck="false" placeholder="还没填" /></label>
-        <label class="row"><span class="k">密钥</span><input type="password" bind:value={secret} autocomplete="off" placeholder={m.pid ? '已存好，要换才填' : 'Client Secret'} /></label>
+        <label class="row"><span class="k">密钥</span><input type="text" class="masked" data-1p-ignore data-lpignore="true" data-bwignore spellcheck="false" autocapitalize="off" bind:value={secret} autocomplete="off" placeholder={m.pid ? '已存好，要换才填' : 'Client Secret'} /></label>
       </div>
       <button class="btn btn-dark" bind:this={button} disabled={busy || !pid.trim() || !secret.trim()}>{busy ? '稍等…' : '检查并保存'}</button>
       {#if msg}<p class={['footnote', { bad }]} role="status">{msg}</p>{/if}

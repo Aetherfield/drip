@@ -58,7 +58,7 @@ async function readKey(t: Sql, key: string): Promise<Key | null> {
   const [k] = await t`
     select k.id, k.user_id, k.daily_limit, u.username, w.balance, w.owed,
       case when k.daily_limit is null then 0 else
-        (select coalesce(sum(amount), 0) from transfers where key_id = k.id and created_at >= ${today(t)}) end::bigint as used
+        (select coalesce(sum(amount), 0) from transfers where key_id = k.id and to_id <> from_id and created_at >= ${today(t)}) end::bigint as used
     from api_keys k join users u on u.id = k.user_id join wallets w on w.user_id = k.user_id
     where k.hash = ${sha256(key)} and k.revoked_at is null`;
   if (!k) return null;

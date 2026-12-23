@@ -413,6 +413,8 @@ test('lafish 三方积分: the eleven self-test steps, races, daily limit', { sk
   await mint(db, 200, 100_00);
   const small = (await createKey(db, 200, 'small', 50))!;
   assert.equal(await avail(small), '50');
+  assert.equal((await send('self_lim', '1', 200, small)).result, 'ok');
+  assert.equal(await avail(small), '50', 'to oneself does not use up the daily limit (step 7)');
   const lim = await Promise.all(Array.from({ length: 8 }, (_, i) => send(`l${i}`, '10', 230, small)));
   assert.equal(lim.filter((r) => r.result === 'ok').length, 5);
   assert.equal(await avail(small), '0');

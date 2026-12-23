@@ -1,4 +1,6 @@
+# lafish 红包站 may show Drip as an 附带网页; nobody else may frame it. In that frame nobody is ever logged in,
+# because the session cookie is SameSite=Lax: keep it so, or a framed 付款 button could be clicked by trickery.
 /*
-  X-Frame-Options: DENY
+  Content-Security-Policy: frame-ancestors 'self' https://hb.lafi.sh
   X-Content-Type-Options: nosniff
   Referrer-Policy: strict-origin-when-cross-origin

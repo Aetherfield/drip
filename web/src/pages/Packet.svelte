@@ -8,7 +8,7 @@
   import Amount from '../lib/Amount.svelte';
   import Passwords from '../lib/Passwords.svelte';
   import { dur, reduced, shake, unfold } from '../lib/motion';
-  import { api, ApiError, avatar, loginUrl, type King, type Packet } from '../lib/api';
+  import { api, ApiError, avatar, embedded, loginUrl, type King, type Packet } from '../lib/api';
   import { session } from '../lib/state.svelte';
 
   let { code }: { code: string } = $props();
@@ -186,7 +186,7 @@
         </div>
       {/if}
       {#if !mine && !session.me?.user && !session.loading && canGrab}
-        <a class="btn btn-dark wide" href={loginUrl()}>登录后抢</a>
+        <a class="btn btn-dark wide" href={loginUrl()}>{embedded ? '去 Drip 抢' : '登录后抢'}</a>
       {:else if !mine && openIn > 0 && !p.over}
         <p class="count"><span class="footnote">开抢还有</span><span class="title2">{fmtLeft(openIn)}</span></p>
       {/if}

@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { route, session, refreshMe } from './lib/state.svelte';
-  import { loginUrl } from './lib/api';
+  import { embedded, loginUrl } from './lib/api';
   import Amount from './lib/Amount.svelte';
   import Home from './pages/Home.svelte';
   import Square from './pages/Square.svelte';
@@ -40,7 +40,7 @@
     <a href="/wallet" class="pill" aria-label="雨额 {session.me.balance}{alert ? '，有争议要看' : ''}">{#if alert}<i class="alert"></i>{/if}<Amount value={session.me.balance ?? '0.00'} tween /></a>
     <UserMenu />
   {:else if !session.loading}
-    <a href={loginUrl()} class="pill login">用 LINUX DO 登录</a>
+    <a href={loginUrl()} class="pill login">{embedded ? '在 Drip 打开' : '用 LINUX DO 登录'}</a>
   {/if}
 </header>
 

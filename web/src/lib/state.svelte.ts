@@ -1,5 +1,5 @@
 import { flushSync } from 'svelte';
-import { api, type Me } from './api';
+import { api, embedded, type Me } from './api';
 import { reduced } from './motion';
 
 export const session = $state<{ me: Me | null; loading: boolean }>({ me: null, loading: true });
@@ -42,6 +42,11 @@ addEventListener('click', (e) => {
   const a = (e.target as Element | null)?.closest?.('a');
   if (!a || a.target || a.hasAttribute('download')) return;
   const href = a.getAttribute('href');
+  if (embedded && href?.startsWith('/api/auth/login')) {
+    e.preventDefault();
+    window.open(location.href, '_blank', 'noopener');
+    return;
+  }
   if (href?.startsWith('/api/auth/login')) {
     document.documentElement.dataset.leaving = '';
     // Give up the spinner if the other side never answers, so it can be tapped again.

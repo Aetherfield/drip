@@ -35,6 +35,9 @@ export type Packet = {
 };
 export type SquareItem = { code: string; currency: 'drip' | 'ldc'; kind: 'lucky' | 'equal'; title: string; total: string; count: number; left: number; openAt: string; sender: string };
 
+/** Shown inside another site: nobody can be logged in here, so logging in means opening Drip itself. */
+export const embedded = (() => { try { return window.self !== window.top; } catch { return true; } })();
+
 export function loginUrl(back = location.pathname) {
   return `/api/auth/login?back=${encodeURIComponent(back)}`;
 }

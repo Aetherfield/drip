@@ -1,7 +1,7 @@
 import { Hono, type Context } from 'hono';
 import { getCookie, setCookie, deleteCookie } from 'hono/cookie';
 import postgres from 'postgres';
-import { addPasswords, adjust, balanceOf, createPacket, grab, MAX_PASSWORDS, mint, refundExpired, upsertUser } from './core.ts';
+import { addPasswords, adjust, balanceOf, createPacket, grab, kings, MAX_PASSWORDS, type King, mint, refundExpired, upsertUser } from './core.ts';
 import { createDeposit, epayVerify, feeOf, getMerchant, openSecret, payOut, queryOrder, reconcile, reserve, sealSecret, settleDeposit, startWithdraw, watchDeposits, collectOwed, withdrawnToday, type Merchant } from './credit.ts';
 import { formatAmount, hashPassword, parseAmount } from './money.ts';
 import { sign, verify } from './session.ts';
@@ -431,10 +431,12 @@ app.get('/api/packets/:code', async (c) => {
       (select amount from shares where packet_id = p.id and taker_id = ${uid ?? 0}) as mine
     from packets p join users u on u.id = p.sender_id where p.code = ${code}`;
   if (!p) throw new HttpError(404, 'missing');
-  const takers = await sql`
-    select u.username, u.avatar, s.amount, s.taken_at from shares s join users u on u.id = s.taker_id
-    where s.packet_id = ${p.id} and s.taker_id is not null order by s.taken_at desc limit 30`;
   const over = p.refunded_at !== null || new Date(p.expires_at) <= new Date();
+  const [takers, k] = await Promise.all([sql`
+    select u.username, u.avatar, s.amount, s.taken_at from shares s join users u on u.id = s.taker_id
+    where s.packet_id = ${p.id} and s.taker_id is not null order by s.taken_at desc limit 30`,
+    kings(sql, p.id, p.kind === 'lucky' && (over || p.left === 0))]);
+  const king = (x: King | null) => x && { ...x, amount: formatAmount(x.amount) };
   return c.json({
     code: p.code, kind: p.kind, title: p.title, total: formatAmount(p.total), count: p.count, left: p.left,
     openAt: p.open_at, expiresAt: p.expires_at, over, hasPassword: p.has_password, hint: p.hint,
@@ -443,6 +445,7 @@ app.get('/api/packets/:code', async (c) => {
     sender: { username: p.sender, name: p.sender_name, avatar: p.sender_avatar },
     mine: p.mine === null ? null : formatAmount(p.mine),
     takers: takers.map((t) => ({ username: t.username, avatar: t.avatar, amount: formatAmount(t.amount), at: t.taken_at })),
+    fastest: king(k.fastest), luckiest: king(k.luckiest),
   });
 });
 

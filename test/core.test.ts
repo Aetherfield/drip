@@ -254,3 +254,21 @@ test('转出: refund only when Credit says the order does not exist', { skip: !s
   assert.equal(await balanceOf(db, 61), 90_00);
   await ledgerOk(db);
 });
+
+test('手速王 is the first taker, 手气王 the biggest share, earliest on a tie', { skip: !sql }, async () => {
+  const db = sql!;
+  const { kings } = await import('../worker/core.ts');
+  for (const i of [80, 81, 82, 83]) await upsertUser(db, user(i));
+  await mint(db, 80, 10_00);
+  const p = await createPacket(db, { senderId: 80, kind: 'lucky', title: 'x', total: 10_00, count: 3, passwords: [], public: false, openAt: null, ttlHours: 1 });
+  await db`update shares set amount = case idx when 0 then 200 when 1 then 400 else 400 end where packet_id = ${p!.id}`;
+  await grab(db, p!.code, 81);
+  assert.deepEqual(await kings(db, p!.id, true), { fastest: null, luckiest: null }, 'one taker: no contest');
+  await grab(db, p!.code, 82); await grab(db, p!.code, 83);
+  const k = await kings(db, p!.id, true);
+  assert.equal(k.fastest!.username, 'u81');
+  assert.equal(k.luckiest!.username, 'u82');
+  assert.equal(k.luckiest!.amount, 4_00);
+  assert.ok(k.fastest!.ms >= 0 && k.fastest!.ms < 60_000);
+  assert.equal((await kings(db, p!.id, false)).luckiest, null);
+});

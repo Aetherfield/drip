@@ -1,14 +1,14 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { flip } from 'svelte/animate';
-  import { fly, slide } from 'svelte/transition';
+  import { fly, scale, slide } from 'svelte/transition';
   import { backOut } from 'svelte/easing';
-  import { faLock, faShareNodes, faCheck, faKey } from '@fortawesome/free-solid-svg-icons';
+  import { faLock, faShareNodes, faCheck, faKey, faCrown, faBolt } from '@fortawesome/free-solid-svg-icons';
   import Icon from '../lib/Icon.svelte';
   import Amount from '../lib/Amount.svelte';
   import Passwords from '../lib/Passwords.svelte';
   import { dur, reduced, shake, unfold } from '../lib/motion';
-  import { api, ApiError, avatar, loginUrl, type Packet } from '../lib/api';
+  import { api, ApiError, avatar, loginUrl, type King, type Packet } from '../lib/api';
   import { session } from '../lib/state.svelte';
 
   let { code }: { code: string } = $props();
@@ -92,6 +92,15 @@
   };
   const time = (s: string) => new Date(s).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
   const drops = Array.from({ length: 34 }, (_, i) => ({ x: (i * 37 + 11) % 100, d: 0.35 + ((i * 7) % 11) * 0.09, s: 12 + ((i * 5) % 7) * 4, t: 1.1 + ((i * 3) % 5) * 0.16 }));
+
+  // The last share is gone: fetch the 手气王 once, spread out so a full room does not ask in the same instant.
+  let crowned = false;
+  $effect(() => {
+    if (crowned || !p || p.over || p.left > 0 || (p.fastest && (p.luckiest || p.kind === 'equal')) || p.count < 2) return;
+    crowned = true;
+    setTimeout(load, 300 + Math.random() * 1500);
+  });
+  const took = (ms: number) => ms < 60_000 ? `${(ms / 1000).toFixed(2)} 秒` : ms < 3600_000 ? `${Math.floor(ms / 60_000)} 分 ${Math.floor((ms % 60_000) / 1000)} 秒` : `${Math.floor(ms / 3600_000)} 小时 ${Math.floor((ms % 3600_000) / 60_000)} 分`;
 
   let env = $state<HTMLElement>();
   let pwBox = $state<HTMLElement>();
@@ -183,13 +192,31 @@
       <p class="footnote under">{added || '口令只存了哈希，加过的看不到原文。'}</p>
     {/if}
 
+    {#snippet king(k: King, title: string, luck: boolean, i: number)}
+      <div class={['king', { luck }]} in:scale={{ start: 0.7, duration: dur(560), delay: dur(i * 140), easing: backOut }}>
+        <span class="face2">
+          {#if avatar(k.avatar, 96)}<img src={avatar(k.avatar, 96)} alt="" />{:else}<span class="ph">{k.username[0]}</span>{/if}
+          <span class="mark"><Icon icon={luck ? faCrown : faBolt} size={12} /></span>
+        </span>
+        <span class="title">{title}</span>
+        <span class="name">{k.username}</span>
+        <span class="val">{#if luck}<Amount value={k.amount} />{:else}<span class="num">{took(k.ms)}</span>{/if}</span>
+      </div>
+    {/snippet}
+    {#if p.luckiest || p.fastest}
+      <section class="kings" aria-label="手气王和手速王">
+        {#if p.luckiest}{@render king(p.luckiest, '手气王', true, 0)}{/if}
+        {#if p.fastest}{@render king(p.fastest, '手速王', false, p.luckiest ? 1 : 0)}{/if}
+      </section>
+    {/if}
+
     {#if p.takers.length}
       <h2 class="section-head">谁抢到了</h2>
       <div class="group">
         {#each p.takers as t (t.username)}
           <div class="row" animate:flip={{ duration: dur(380) }} in:fly={{ y: -22, duration: dur(460), easing: backOut }}>
             {#if avatar(t.avatar, 64)}<img class="av" src={avatar(t.avatar, 64)} alt="" width="32" height="32" />{:else}<span class="av"></span>{/if}
-            <span class="who"><span>{t.username}</span><span class="footnote num">{time(t.at)}</span></span>
+            <span class="who"><span class="nm">{t.username}{#if t.username === p.luckiest?.username}<span class="tag luck">手气王</span>{/if}{#if t.username === p.fastest?.username}<span class="tag">手速王</span>{/if}</span><span class="footnote num">{time(t.at)}</span></span>
             <Amount value={t.amount} />
           </div>
         {/each}
@@ -259,6 +286,21 @@
   .add { width: 100%; color: var(--blue); }
   .two { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; padding: 12px 16px 16px; }
   .under { margin: 8px 16px 0; }
+  .kings { display: flex; gap: 12px; margin: 28px 0 0; }
+  .king { --tint: #0a84ff; flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 18px 12px 16px; border-radius: var(--r-card); background: var(--card); text-align: center; }
+  .king.luck { --tint: #f5a300; }
+  .face2 { position: relative; width: 52px; height: 52px; margin-bottom: 8px; border-radius: 50%; box-shadow: 0 0 0 2px var(--card), 0 0 0 4px var(--tint); }
+  .face2 img, .ph { width: 100%; height: 100%; border-radius: 50%; object-fit: cover; display: flex; align-items: center; justify-content: center; background: var(--fill); font-weight: 700; }
+  .mark { position: absolute; right: -8px; bottom: -6px; width: 24px; height: 24px; border-radius: 50%; display: flex; align-items: center; justify-content: center; color: #fff; background: var(--tint); box-shadow: 0 0 0 2px var(--card); }
+  .title { font-size: 13px; color: var(--label2); }
+  .name { max-width: 100%; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .val { font-size: 15px; }
+  .nm { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+  .tag { padding: 1px 7px; border-radius: 8px; font-size: 12px; font-weight: 600; color: #0062cc; background: color-mix(in srgb, #0a84ff 16%, transparent); }
+  .tag.luck { color: #9a5b00; background: color-mix(in srgb, #f5a300 22%, transparent); }
+  @media (prefers-color-scheme: dark) { :global(html:not([data-theme='light'])) .tag { color: #6cb6ff; } :global(html:not([data-theme='light'])) .tag.luck { color: #ffc55c; } }
+  :global(html[data-theme='dark']) .tag { color: #6cb6ff; }
+  :global(html[data-theme='dark']) .tag.luck { color: #ffc55c; }
   .av { width: 32px; height: 32px; border-radius: 50%; background: var(--fill); flex: none; }
   .who { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 </style>

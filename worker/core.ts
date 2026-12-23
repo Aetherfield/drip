@@ -198,3 +198,25 @@ export async function addPasswords(sql: Sql, code: string, senderId: number, has
     returning cardinality(n.all_) as n`;
   return rows.length ? rows[0].n : null;
 }
+
+export type King = { username: string; avatar: string | null; amount: number; ms: number };
+/**
+ * 手速王: the first to take a share. 手气王: the biggest share (earliest wins a tie), only for 拼手气 and
+ * only once the 红包 is finished, because until then someone may still beat it. Both need two takers.
+ */
+export async function kings(sql: Sql, packetId: string, luckiestToo: boolean): Promise<{ fastest: King | null; luckiest: King | null }> {
+  const rows = await sql`
+    with t as (
+      select s.amount, s.taken_at, u.username, u.avatar, count(*) over () as n,
+        greatest(0, extract(epoch from s.taken_at - p.open_at) * 1000)::float8 as ms,
+        row_number() over (order by s.taken_at, s.idx) as speed,
+        row_number() over (order by s.amount desc, s.taken_at, s.idx) as luck
+      from shares s join packets p on p.id = s.packet_id join users u on u.id = s.taker_id
+      where s.packet_id = ${packetId} and s.taker_id is not null
+    ) select * from t where n > 1 and (speed = 1 or luck = 1)`;
+  const pick = (r: any): King | null => (r ? { username: r.username, avatar: r.avatar, amount: Number(r.amount), ms: Math.round(Number(r.ms)) } : null);
+  return {
+    fastest: pick(rows.find((r) => Number(r.speed) === 1)),
+    luckiest: luckiestToo ? pick(rows.find((r) => Number(r.luck) === 1)) : null,
+  };
+}

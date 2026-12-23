@@ -15,6 +15,8 @@ export async function api<T>(path: string, init?: { method?: string; body?: unkn
 }
 
 export type Me = { user: { id: number; username: string; name: string | null; avatar: string | null } | null; balance?: string; canMint?: boolean; isAdmin?: boolean; owed?: string | null };
+/** 手速王 / 手气王. ms: how long after opening they took it. */
+export type King = { username: string; avatar: string | null; amount: string; ms: number };
 export type Packet = {
   code: string; kind: 'lucky' | 'equal'; title: string; total: string; count: number; left: number;
   openAt: string; expiresAt: string; over: boolean; hasPassword: boolean; hint: string | null;
@@ -22,6 +24,7 @@ export type Packet = {
   sender: { username: string; name: string | null; avatar: string | null };
   mine: string | null;
   takers: { username: string; avatar: string | null; amount: string; at: string }[];
+  fastest: King | null; luckiest: King | null;
 };
 export type SquareItem = { code: string; kind: 'lucky' | 'equal'; title: string; total: string; count: number; left: number; openAt: string; sender: string };
 

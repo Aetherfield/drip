@@ -51,7 +51,7 @@
       <label class="row"><span class="k">Client ID</span><input bind:value={m.pid} autocomplete="off" spellcheck="false" placeholder="还没填" /></label>
       <label class="row"><span class="k">密钥</span><input type="password" bind:value={secret} autocomplete="off" placeholder={m.hasSecret ? '已存好，要换才填' : 'Client Secret'} /></label>
     </div>
-    <p class="footnote under">在 credit.linux.do 的集市单独建一个应用，<b>关掉测试模式</b>：测试模式不扣对方的钱，却一样会通知到账。密钥加密后存库，存进去就不再显示。</p>
+    <p class="footnote under">在 credit.linux.do 的集市单独建一个应用，<b>不要开测试模式</b>：开着时别人付不了款，只有你自己能付，而且不扣钱也算到账。密钥加密后存库，存进去就不再显示。</p>
 
     <h2 class="section-head">费率和上限</h2>
     <div class="group">

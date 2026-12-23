@@ -34,12 +34,20 @@ export function setTheme(v: 'system' | 'light' | 'dark') {
 }
 addEventListener('popstate', () => swapTo(location.pathname, false));
 
+addEventListener('pageshow', () => delete document.documentElement.dataset.leaving);
+
 // Same-origin links stay in the app.
 addEventListener('click', (e) => {
   if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
   const a = (e.target as Element | null)?.closest?.('a');
   if (!a || a.target || a.hasAttribute('download')) return;
   const href = a.getAttribute('href');
+  if (href?.startsWith('/api/auth/login')) {
+    document.documentElement.dataset.leaving = '';
+    // Give up the spinner if the other side never answers, so it can be tapped again.
+    setTimeout(() => delete document.documentElement.dataset.leaving, 12000);
+    return;
+  }
   if (!href || !href.startsWith('/') || href.startsWith('//') || href.startsWith('/api/')) return;
   e.preventDefault();
   go(href, a);

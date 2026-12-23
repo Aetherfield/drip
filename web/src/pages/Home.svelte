@@ -156,16 +156,16 @@
 </main>
 
 <style>
-  /* The page itself is a full large-viewport tall and the photo scrolls with it, so on iOS it runs under
-     Safari's bars; what is left over takes the photo's own blue instead of black. */
+  /* The page is exactly one screen, so it does not scroll. iOS paints everything outside it (status bar,
+     toolbar, pull-down) in the page colour; the photo fades into that colour at both ends, so no edge shows. */
   :global(html:has(.lake-photo)) { background: var(--deep, #6fa3cf); }
   :global(html:has(.lake-photo) body) { background: transparent; }
-  .bg { position: absolute; left: 0; right: 0; top: 0; height: 100lvh; z-index: -2; background: #4f93d1 url(/hero.webp) center 55% / cover no-repeat; }
+  .bg { position: absolute; left: 0; right: 0; top: 0; height: 100%; min-height: 100svh; z-index: -2; background: #4f93d1 url(/hero.webp) center 55% / cover no-repeat; }
   @media (max-aspect-ratio: 3/4) { .bg { background-image: url(/hero-phone.webp); background-position: center; } }
-  .bg::after { content: ''; position: absolute; inset: 0; background: linear-gradient(180deg, transparent 45%, var(--deep, #6fa3cf)); }
+  .bg::after { content: ''; position: absolute; inset: 0; background: linear-gradient(180deg, var(--deep, #6fa3cf), transparent 26%, transparent 50%, var(--deep, #6fa3cf) 97%); }
   @media (prefers-color-scheme: dark) { :global(html:not([data-theme='light']):has(.lake-photo)) { --deep: #16324f; } }
   :global(html[data-theme='dark']:has(.lake-photo)) { --deep: #16324f; }
-  main { min-height: 100lvh; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 96px 16px 64px; gap: 40px; }
+  main { min-height: 100svh; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 96px 16px 64px; gap: 40px; }
   .search { position: relative; width: min(620px, 100%); z-index: 2; }
   .field { display: flex; align-items: center; gap: 12px; height: 60px; padding: 0 8px 0 20px; border-radius: 30px; background: color-mix(in srgb, var(--card) 72%, transparent); }
   .field { transition: background 0.25s ease, box-shadow 0.35s ease; }

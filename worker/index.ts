@@ -176,12 +176,10 @@ const secretOf = (env: Env, m: Merchant) => openSecret(env.SESSION_SECRET, m.sec
 app.get('/api/credit', async (c) => {
   const uid = needUser(c);
   const sql = c.get('sql');
-  const m = await getMerchant(sql);
-  const used = await withdrawnToday(sql);
-  const orders = await sql`
+  const [m, used, orders] = await Promise.all([getMerchant(sql), withdrawnToday(sql), sql`
     select id, dir, gross, net, status, note, created_at from credit_orders
     where user_id = ${uid} and (dir = 'out' or status = 'done' or created_at > now() - interval '30 minutes')
-    order by created_at desc limit 10`;
+    order by created_at desc limit 10`]);
   return c.json({
     depositOn: m.depositOn, withdrawOn: m.withdrawOn, feeIn: m.feeIn, feeOut: m.feeOut, min: formatAmount(m.minAmount),
     dailyOut: formatAmount(m.dailyOut), leftToday: formatAmount(Math.max(0, m.dailyOut - used)),

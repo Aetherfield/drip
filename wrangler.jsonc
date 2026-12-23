@@ -4,8 +4,9 @@
   "main": "worker/index.ts",
   "compatibility_date": "2026-12-01",
   "compatibility_flags": ["nodejs_compat"],
-  // Run the Worker next to the database instead of next to the visitor.
-  "placement": { "mode": "smart" },
+  // Run the Worker next to the database (Supabase, Tokyo). "smart" needs steady traffic before it does anything.
+  // Hyperdrive's query cache is turned off on the config itself: balances must never be a minute old.
+  "placement": { "region": "aws:ap-northeast-1" },
   "observability": { "enabled": true },
   // Needs abnt.it to be a zone in the same Cloudflare account.
   "routes": [{ "pattern": "drip.abnt.it", "custom_domain": true }],

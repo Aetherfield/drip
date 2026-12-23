@@ -90,8 +90,12 @@ const today = (sql: Sql) => sql`(date_trunc('day', now() at time zone 'Asia/Shan
 
 export async function withdrawnToday(sql: Sql): Promise<number> {
   const [r] = await sql`
-    select coalesce(sum(gross), 0)::bigint as n from credit_orders
-    where dir = 'out' and status <> 'failed' and created_at >= ${today(sql)}`;
+    select (
+      (select coalesce(sum(gross), 0) from credit_orders where dir = 'out' and status <> 'failed' and created_at >= ${today(sql)})
+      -- LDC 红包 paid from the same app use up the same daily limit
+      + (select coalesce(sum(o.amount), 0) from payouts o join packets p on p.id = o.packet_id
+         where o.status in ('pending', 'done') and o.created_at >= ${today(sql)} and p.pid = (select pid from merchant))
+    )::bigint as n`;
   return Number(r.n);
 }
 
@@ -152,7 +156,7 @@ export async function takeBack(sql: Sql, id: string): Promise<boolean> {
     await t`update wallets set balance = balance - ${take}, owed = owed + ${gross - take} where user_id = ${o.user_id}`;
     if (take) await t`insert into ledger (user_id, delta, balance_after, kind, ref) values (${o.user_id}, ${-take}, ${Number(w.balance) - take}, 'dispute', ${id})`;
     // Shares nobody took yet come back to pay the debt (the refund cron returns them).
-    if (gross > take) await t`update packets set expires_at = now() where sender_id = ${o.user_id} and refunded_at is null and expires_at > now()`;
+    if (gross > take) await t`update packets set expires_at = now() where sender_id = ${o.user_id} and currency = 'drip' and refunded_at is null and expires_at > now()`;
     return true;
   }) as Promise<boolean>;
 }
@@ -207,7 +211,7 @@ export async function watchDeposits(sql: Sql, pid: string, secret: string, opt: 
 export async function reserve(sql: Sql) {
   const [r] = await sql`
     select (select coalesce(sum(balance), 0) from wallets)::bigint as wallets,
-      (select coalesce(sum(s.amount), 0) from shares s join packets p on p.id = s.packet_id where s.taker_id is null and p.refunded_at is null)::bigint as packets,
+      (select coalesce(sum(s.amount), 0) from shares s join packets p on p.id = s.packet_id where s.taker_id is null and p.refunded_at is null and p.currency = 'drip')::bigint as packets,
       (select coalesce(sum(gross), 0) from credit_orders where dir = 'out' and status = 'pending')::bigint as sending,
       (select coalesce(sum(gross), 0) from credit_orders where status = 'disputed' and disputed_at > now() - interval '8 days')::bigint as disputed,
       (select coalesce(sum(owed), 0) from wallets)::bigint as owed,
@@ -238,14 +242,14 @@ export async function queryOrder(pid: string, secret: string, id: string, f: typ
 }
 
 /** Send a 转出. "sent" needs a trade number; every other answer is checked by queryOrder before any refund. */
-export async function distribute(pid: string, secret: string, o: { id: string; userId: number; username: string; gross: number }, f: typeof fetch = fetch)
+export async function distribute(pid: string, secret: string, o: { id: string; userId: number; username: string; gross: number; remark?: string }, f: typeof fetch = fetch)
   : Promise<{ sent: true; tradeNo: string } | { sent: false; answered: boolean; msg: string }> {
   try {
     const r = await f(`${BASE}/lpay/distribute`, {
       method: 'POST', redirect: 'manual', signal: AbortSignal.timeout(15_000),
       headers: { Authorization: `Basic ${Buffer.from(`${pid}:${secret}`).toString('base64')}`, 'Content-Type': 'application/json', Accept: 'application/json' },
       // amount as a bare JSON number with two decimals, never a float we computed
-      body: `{"user_id":${o.userId},"username":${JSON.stringify(o.username)},"amount":${formatAmount(o.gross)},"out_trade_no":${JSON.stringify(o.id)},"remark":"Drip 雨额转出"}`,
+      body: `{"user_id":${o.userId},"username":${JSON.stringify(o.username)},"amount":${formatAmount(o.gross)},"out_trade_no":${JSON.stringify(o.id)},"remark":${JSON.stringify(o.remark ?? 'Drip 雨额转出')}}`,
     });
     const d = (await r.json().catch(() => null)) as any;
     if (r.status === 200 && d?.data?.trade_no && d.data.out_trade_no === o.id) return { sent: true, tradeNo: String(d.data.trade_no) };

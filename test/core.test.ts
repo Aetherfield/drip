@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import postgres from 'postgres';
 import { readFileSync, readdirSync } from 'node:fs';
 import { createPacket, grab, mint, upsertUser, balanceOf, refundExpired } from '../worker/core.ts';
-import { split, parseAmount, formatAmount } from '../worker/money.ts';
+import { split, bandRange, MAX_TOTAL, parseAmount, formatAmount } from '../worker/money.ts';
 
 const url = process.env.DATABASE_URL;
 const sql = url ? postgres(url, { max: 40, fetch_types: false, onnotice: () => {} }) : null;
@@ -32,6 +32,30 @@ test('split always sums and stays >= 1', () => {
       assert.ok(a.every((x) => Number.isInteger(x) && x >= 1));
     }
   }
+});
+
+test('拼手气 rules: sum, range, and nobody favoured by position', () => {
+  for (let i = 0; i < 3000; i++) {
+    const count = 1 + Math.floor(Math.random() * 200);
+    const total = i % 9 === 0 ? MAX_TOTAL : count + Math.floor(Math.random() * (i % 2 ? 300 : 100000));
+    const spread = 1 + Math.floor(Math.random() * 100);
+    for (const rule of [{ name: 'double' }, { name: 'cut' }, { name: 'band', spread }] as const) {
+      const a = split(total, count, 'lucky', rule);
+      assert.equal(a.length, count);
+      assert.equal(a.reduce((x, y) => x + y, 0), total, rule.name);
+      assert.ok(a.every((x) => Number.isInteger(x) && x >= 1), rule.name);
+      if (rule.name === 'band') {
+        const [lo, hi] = bandRange(total, count, spread);
+        assert.ok(a.every((x) => x >= lo && x <= hi), `${total}/${count} ±${spread}: ${Math.min(...a)}..${Math.max(...a)} not in ${lo}..${hi}`);
+      }
+    }
+  }
+  for (const rule of [{ name: 'double' }, { name: 'cut' }, { name: 'band', spread: 50 }] as const) {
+    const sum = [0, 0, 0, 0, 0];
+    for (let i = 0; i < 20000; i++) split(5000, 5, 'lucky', rule).forEach((x, k) => (sum[k] += x));
+    for (const s of sum) assert.ok(Math.abs(s / 20000 - 1000) < 40, `${rule.name} ${sum}`);
+  }
+  assert.throws(() => split(MAX_TOTAL + 1, 2, 'lucky'));
 });
 
 test('amount parsing', () => {
@@ -273,4 +297,78 @@ test('手速王 is the first taker, 手气王 the biggest share, earliest on a t
   assert.equal(k.luckiest!.amount, 4_00);
   assert.ok(g.ok && g.ms === k.fastest!.ms, 'the pushed time is the stored time');
   assert.equal((await kings(db, p!.id, false)).luckiest, null);
+});
+
+test('LDC 红包: pays each taker once, never touches 💧, and keeps its promises', { skip: !sql }, async () => {
+  const db = sql!;
+  const { createLdcPacket, grabLdc, payShare, retryPayouts, forgetSecrets } = await import('../worker/ldc.ts');
+  const { reserve } = await import('../worker/credit.ts');
+  for (let i = 90; i < 130; i++) await upsertUser(db, user(i));
+  const base = { kind: 'equal' as const, title: 'x', passwords: [], public: false, openAt: null, ttlHours: 1 };
+  assert.equal(await createLdcPacket(db, { ...base, senderId: 90, total: 10_00, count: 10 }), null, 'no 商户 yet');
+  await db`insert into user_merchants (user_id, pid, secret_enc) values (90, 'pid90', 'sealed')`;
+  const before = await reserve(db);
+  const p = (await createLdcPacket(db, { ...base, senderId: 90, total: 10_00, count: 10 }))!;
+
+  // A pretend Credit: each out_trade_no once, a balance, and one person without an account.
+  const paid = new Map<string, number>(); let balance = 5_00, calls = 0;
+  const credit = (async (u: any, i: any) => {
+    if (i?.method === 'POST') {
+      calls++;
+      const b = JSON.parse(i.body);
+      const no = (m: string) => reply(400, { error_msg: m, data: null });
+      if (b.user_id === 91) return no('收款人不存在');
+      if (paid.has(b.out_trade_no)) return no('duplicate key value');
+      if (balance < b.amount * 100) return no('余额不足');
+      balance -= b.amount * 100; paid.set(b.out_trade_no, b.user_id);
+      return reply(200, { error_msg: '', data: { trade_no: '7', out_trade_no: b.out_trade_no } });
+    }
+    const id = new URL(String(u)).searchParams.get('out_trade_no')!;
+    return paid.has(id) ? reply(200, { code: 1, out_trade_no: id, trade_no: '7', money: '1.00', status: 1 }) : reply(404, { code: -1, msg: 'x' });
+  }) as typeof fetch;
+  const take = async (uid: number) => {
+    const g = await grabLdc(db, p.code, uid);
+    if (!g.ok) return g.reason;
+    return (await payShare(db, g.pid, 's', { id: g.payout, userId: uid, username: `u${uid}`, amount: g.amount }, credit)).status;
+  };
+
+  assert.equal(await take(90), 'own');
+  assert.equal((await grab(db, p.code, 95)).ok, false, 'the 💧 path never takes an LDC share');
+  assert.equal(await take(91), 'void');
+  const [{ n }] = await db`select count(*)::int as n from shares where packet_id = ${p.id} and taker_id is null`;
+  assert.equal(n, 10, 'the share of someone without Credit goes back');
+
+  const res = await Promise.all(Array.from({ length: 5 }, (_, i) => take(100 + i)));
+  assert.deepEqual(res, Array(5).fill('done'));
+  assert.equal(balance, 0);
+  assert.equal(await take(100), 'already');
+  assert.equal(await take(110), 'failed');
+  assert.equal(await take(111), 'paused');
+
+  // topped up: the promise is kept, by the same order number, and it opens again
+  const open = async () => 's';
+  await db`update payouts set tried_at = now() - interval '1 hour' where status = 'failed'`;
+  assert.equal((await retryPayouts(db, open, { packetId: p.id, limit: 9, waitSeconds: 40 }, credit)).done, 0);
+  balance = 100_00;
+  await db`update payouts set tried_at = now() - interval '1 hour' where status = 'failed'`;
+  const both = await Promise.all([1, 2].map(() => retryPayouts(db, open, { packetId: p.id, limit: 9, waitSeconds: 40 }, credit)));
+  assert.equal(both[0].done + both[1].done, 1);
+  assert.equal(await take(111), 'done');
+
+  // paid, but the answer was lost: found again, not paid twice
+  const g = await grabLdc(db, p.code, 112); assert.ok(g.ok);
+  const lost = (async (u: any, i: any) => { const r = await credit(u, i); if (i?.method === 'POST') throw new Error('timeout'); throw new Error('timeout'); }) as typeof fetch;
+  assert.equal((await payShare(db, g.pid, 's', { id: g.payout, userId: 112, username: 'u112', amount: g.amount }, lost)).status, 'pending');
+  await db`update payouts set tried_at = now() - interval '1 hour' where status = 'pending'`;
+  assert.equal((await retryPayouts(db, open, { limit: 9, waitSeconds: 40 }, credit)).done, 1);
+  assert.equal([...paid.values()].filter((u) => u === 112).length, 1);
+
+  // over: nothing is refunded in 💧, the copied secret is erased
+  await db`update packets set expires_at = now() - interval '1 second' where id = ${p.id}`;
+  await refundExpired(db); await forgetSecrets(db);
+  const [e] = await db`select secret_enc, refunded_at is not null as over from packets where id = ${p.id}`;
+  assert.equal(e.secret_enc, null); assert.equal(e.over, true);
+  assert.equal(await balanceOf(db, 90), 0);
+  assert.deepEqual((await reserve(db)).total, before.total, 'the site keeps no LDC for it');
+  await ledgerOk(db);
 });

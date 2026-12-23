@@ -30,6 +30,7 @@
     { cmd: '/square', title: '红包广场', sub: '大家公开发的红包', to: '/square' },
     { cmd: '/send', title: '发红包', sub: '拼手气或均分，可加口令', to: '/send' },
     { cmd: '/wallet', title: '我的雨额', sub: '余额和记录', to: '/wallet' },
+    { cmd: '/merchant', title: 'LDC 商户', sub: '填自己的 Credit 应用，直接发 LDC', to: '/merchant' },
     ...(session.me?.isAdmin ? [{ cmd: '/admin', title: '管理后台', sub: '只有你看得到', to: '/admin' }] : []),
   ]);
   const RECENT_KEY = 'drip.recent';
@@ -133,7 +134,7 @@
           {#each list as it, i (it.code)}
             <button type="button" class="res rise" style="--i:{i}" onclick={() => openItem(it.code)}>
               <span class="txt"><span class="headline">{it.title}</span><span class="footnote">{it.sender} · {it.left > 0 ? `还剩 ${it.left} / ${it.count} 份` : '抢完了'}</span></span>
-              <Amount value={it.total} />
+              <Amount value={it.total} unit={it.currency} />
             </button>
           {/each}
         {/if}

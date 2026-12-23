@@ -3,14 +3,22 @@
   import Icon from '../lib/Icon.svelte';
   import Amount from '../lib/Amount.svelte';
   import Passwords from '../lib/Passwords.svelte';
+  import SplitRule from '../lib/SplitRule.svelte';
   import Seg from '../lib/Seg.svelte';
+  import { onMount } from 'svelte';
   import { slide } from 'svelte/transition';
   import { shake, unfold } from '../lib/motion';
   import { api, ApiError, loginUrl } from '../lib/api';
   import { session, refreshMe, go } from '../lib/state.svelte';
 
+  let currency = $state<'drip' | 'ldc'>('drip');
+  const ldc = $derived(currency === 'ldc');
+  let hasMerchant = $state<boolean | null>(null);
+  onMount(async () => { try { hasMerchant = !!(await api<{ pid: string | null }>('/merchant')).pid; } catch {} });
   let kind = $state<'lucky' | 'equal'>('lucky');
   const lucky = $derived(kind === 'lucky');
+  let rule = $state<'double' | 'band' | 'cut'>('double');
+  let spread = $state(20);
   let total = $state('10');
   let count = $state(5);
   let title = $state('');
@@ -37,8 +45,10 @@
   const f = (c: number) => (c / 100).toFixed(2);
   const problem = $derived(
     !(cents > 0) ? '先填个总额'
+    : cents > 1e8 ? '一个红包最多 1000000'
     : cents < count ? `每份至少 0.01，${count} 份至少要 ${f(count)}`
-    : cents > bal ? `雨额不够，还差 ${f(cents - bal)}`
+    : ldc && hasMerchant === false ? '先配置你的 LDC 商户'
+    : !ldc && cents > bal ? `雨额不够，还差 ${f(cents - bal)}`
     : !title.trim() ? '写一句祝福'
     : pwOn && pwBad ? pwBad
     : timeOn && !openAt ? '选个开抢时间'
@@ -53,14 +63,14 @@
     try {
       const r = await api<{ code: string }>('/packets', {
         body: {
-          kind, total: f(cents), count, title: title.trim(), public: pub,
+          currency, kind, rule, spread, total: f(cents), count, title: title.trim(), public: pub,
           passwords: pwOn ? pws : [], hint: pwOn ? hint.trim() : '', ttlHours: Number(ttl), topicId, openAt: timeOn && openAt ? new Date(openAt).toISOString() : null,
         },
       });
       refreshMe();
       go(`/r/${r.code}`, button);
     } catch (e) {
-      err = e instanceof ApiError && e.code === 'balance' ? '雨额不够' : e instanceof ApiError && e.code === 'frozen' ? '有争议没还清，先不能发红包' : '没发出去，再试一次';
+      err = e instanceof ApiError && e.code === 'balance' ? '雨额不够' : e instanceof ApiError && e.code === 'no_merchant' ? '先配置你的 LDC 商户' : e instanceof ApiError && e.code === 'frozen' ? '有争议没还清，先不能发红包' : '没发出去，再试一次';
       shake(button);
     } finally { busy = false; }
   }
@@ -73,10 +83,14 @@
     <a class="btn btn-dark" href={loginUrl()}>用 LINUX DO 登录</a>
   {:else}
   <form onsubmit={submit}>
+    <Seg label="发什么" bind:value={currency} options={[['drip', '雨额'], ['ldc', 'LDC']]} />
+    {#if ldc}<p class="footnote hint" transition:slide={unfold()}>
+      {#if hasMerchant === false}要先<a href="/merchant" class="go">填好自己的 Credit 应用</a>。{:else}从你的 Credit 直接付给抢到的人，本站不经手也不垫付。Credit 会从到账里扣手续费，还占你的每日限额。{/if}
+    </p>{/if}
     <Seg label="类型" bind:value={kind} options={[['lucky', '拼手气'], ['equal', '均分']]} />
 
     <div class="group">
-      <label class="row"><span class="k">总额</span><input class="num big" inputmode="decimal" bind:value={total} /><span class="drop" aria-hidden="true"></span></label>
+      <label class="row"><span class="k">总额</span><input class="num big" inputmode="decimal" bind:value={total} />{#if ldc}<span class="footnote">LDC</span>{:else}<span class="drop" aria-hidden="true"></span>{/if}</label>
       <div class="row"><span class="k">份数</span>
         <span class="stepper">
           <button type="button" aria-label="少一份" onclick={() => step(-1)}><Icon icon={faMinus} size={14} /></button>
@@ -86,9 +100,8 @@
       </div>
       <label class="row"><span class="k">祝福</span><input bind:value={title} maxlength="40" placeholder="冬至快乐，见者有份" /></label>
     </div>
-    <p class="footnote hint">
-      {#if lucky}每人随机，最少 0.01{:else if cents > 0}每人 <span class="num">{f(Math.floor(cents / count))}</span>{/if}
-    </p>
+    {#if lucky}<div transition:slide={unfold()}><SplitRule bind:rule bind:spread {cents} {count} /></div>
+    {:else if cents > 0}<p class="footnote hint">每人 <span class="num">{f(Math.floor(cents / count))}</span></p>{/if}
 
     <div class="group">
       <label class="row"><span class="k grow">出现在广场<span class="footnote sub">{pub ? '所有人都能在广场看到' : '关着时，只有拿到链接的人能抢'}</span></span><input type="checkbox" class="switch" bind:checked={pub} /></label>
@@ -103,19 +116,20 @@
     </div>
 
     <Seg label="多久后退回" bind:value={ttl} options={TTL} small />
-    <p class="footnote hint">没抢完的部分，开抢 {TTL.find(([v]) => v === ttl)?.[1]}后自动退回</p>
+    <p class="footnote hint">{ldc ? '没抢完的部分不会扣你的 LDC，' : '没抢完的部分，'}开抢 {TTL.find(([v]) => v === ttl)?.[1]}后{ldc ? '红包结束' : '自动退回'}</p>
 
     <p class={["status footnote", { bad: !!problem }]} role="status">
-      {#if problem}{problem}{:else}发完雨额还剩 <Amount value={f(bal - cents)} />{/if}
+      {#if problem}{problem}{:else if ldc}有人抢到才从你的 Credit 扣，先确认余额够 {f(cents)}{:else}发完雨额还剩 <Amount value={f(bal - cents)} />{/if}
     </p>
     {#if err}<p class="status bad">{err}</p>{/if}
-    <button class="btn btn-dark send" bind:this={button} disabled={!!problem || busy}>塞进红包 · <Amount value={Number.isFinite(cents) ? f(cents) : '0.00'} /></button>
+    <button class="btn btn-dark send" bind:this={button} disabled={!!problem || busy}>塞进红包 · <Amount value={Number.isFinite(cents) ? f(cents) : '0.00'} unit={currency} /></button>
   </form>
   {/if}
 </main>
 
 <style>
   form { display: flex; flex-direction: column; gap: 12px; margin-top: 20px; }
+  .go { color: var(--blue); }
   .k { flex: none; min-width: 64px; }
   .line { box-shadow: inset 0 0.5px 0 var(--sep); }
   .stepper button { transition: transform 0.35s cubic-bezier(0.3, 1.8, 0.4, 1); }

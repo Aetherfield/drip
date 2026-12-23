@@ -17,7 +17,7 @@
         <a class="card rise" style="--i:{i}" href="/r/{it.code}">
           <span class="footnote">{it.sender} · {it.kind === 'lucky' ? '拼手气' : '均分'}</span>
           <span class="title2">{it.title}</span>
-          <span class="meta"><Amount value={it.total} /> <span class="footnote">{it.left > 0 ? `还剩 ${it.left} / ${it.count} 份` : '抢完了'}</span></span>
+          <span class="meta"><Amount value={it.total} unit={it.currency} /> <span class="footnote">{it.left > 0 ? `还剩 ${it.left} / ${it.count} 份` : '抢完了'}</span></span>
         </a>
       {/each}
     </div>

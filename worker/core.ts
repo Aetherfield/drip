@@ -1,10 +1,10 @@
 // All money-moving SQL lives here. Each operation is one statement (one round trip),
 // so it is atomic without an explicit transaction.
 import type { Sql } from 'postgres';
-import { split, newCode } from './money.ts';
+import { split, newCode, type Rule } from './money.ts';
 
 /** Array literal as text, so it works with fetch_types: false (Workers). */
-const pgArray = (xs: (number | string)[]) => `{${xs.join(',')}}`;
+export const pgArray = (xs: (number | string)[]) => `{${xs.join(',')}}`;
 
 export type User = { id: number; username: string; name: string | null; avatar: string | null; trust_level: number };
 
@@ -28,6 +28,7 @@ export async function balanceOf(sql: Sql, userId: number): Promise<number> {
 export type NewPacket = {
   senderId: number;
   kind: 'lucky' | 'equal';
+  rule?: Rule; // lucky only
   title: string;
   total: number; // 分
   count: number;
@@ -41,7 +42,7 @@ export type NewPacket = {
 
 /** Debit the sender and create the packet with its shares. null = not enough 💧, or the account owes some. */
 export async function createPacket(sql: Sql, p: NewPacket): Promise<{ id: string; code: string } | null> {
-  const amounts = split(p.total, p.count, p.kind);
+  const amounts = split(p.total, p.count, p.kind, p.rule);
   const idx = amounts.map((_, i) => i);
   const code = newCode();
   const rows = await sql`
@@ -50,12 +51,12 @@ export async function createPacket(sql: Sql, p: NewPacket): Promise<{ id: string
       where user_id = ${p.senderId} and balance >= ${p.total} and owed = 0
       returning balance
     ), pk as (
-      insert into packets (code, sender_id, kind, title, total, count, passwords, hint, public, open_at, expires_at, topic_id)
+      insert into packets (code, sender_id, kind, title, total, count, passwords, hint, public, open_at, expires_at, topic_id, rule, spread)
       select ${code}, ${p.senderId}, ${p.kind}, ${p.title}, ${p.total}, ${p.count},
              ${p.passwords.length ? pgArray(p.passwords) : null}::text[], ${p.hint ?? null}, ${p.public},
              coalesce(${p.openAt}::timestamptz, now()),
              coalesce(${p.openAt}::timestamptz, now()) + make_interval(hours => ${p.ttlHours}),
-             ${p.topicId ?? null}::bigint
+             ${p.topicId ?? null}::bigint, ${p.rule?.name ?? null}, ${p.rule?.name === 'band' ? p.rule.spread : null}::int
       from debit
       returning id
     ), sh as (
@@ -83,7 +84,7 @@ export async function grab(sql: Sql, code: string, userId: number, passwordHash:
     const rows = await sql`
       with p as (
         select id, open_at from packets
-        where code = ${code} and refunded_at is null and open_at <= now() and expires_at > now()
+        where code = ${code} and currency = 'drip' and refunded_at is null and open_at <= now() and expires_at > now()
           and (passwords is null or ${passwordHash}::text = any(passwords))
       ), s as (
         select sh.packet_id, sh.idx from shares sh, p
@@ -137,10 +138,11 @@ export async function refundExpired(sql: Sql): Promise<number> {
       order by expires_at limit 200
       for update skip locked
     ), marked as (
-      update packets p set refunded_at = now() from due where p.id = due.id returning p.id, p.sender_id
+      update packets p set refunded_at = now() from due where p.id = due.id returning p.id, p.sender_id, p.currency
     ), left_ as (
       select m.id, m.sender_id, coalesce(sum(s.amount), 0)::bigint as amount
       from marked m left join shares s on s.packet_id = m.id and s.taker_id is null
+      where m.currency = 'drip' -- nothing was ever taken from the wallet for an LDC 红包
       group by m.id, m.sender_id
     ), per_user as (
       select sender_id, sum(amount)::bigint as amount from left_ where amount > 0 group by sender_id

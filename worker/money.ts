@@ -24,36 +24,79 @@ function randomInt(maxExclusive: number): number {
   return buf[0] % maxExclusive;
 }
 
+/** One 红包 holds at most this much (分). It also keeps every number below inside randomInt's range. */
+export const MAX_TOTAL = 1_000_000 * CENT;
+
+export type Rule = { name: 'double' } | { name: 'band'; spread: number } | { name: 'cut' };
+
 /**
  * Split total into count shares, each >= 1 分, summing exactly to total.
  * equal: the remainder goes one 分 at a time to the first shares.
- * lucky: "double the mean" — each share is random in [1, 2 × mean of what is left],
- * the last share takes the rest. Shares are then shuffled.
+ * lucky, by rule:
+ *  - double: each share is random in [1, 2 × mean of what is left], the last takes the rest.
+ *  - band:   every share stays within mean ± spread %.
+ *  - cut:    cut the total at count - 1 random points. The widest spread: a few big ones, many small.
+ * Lucky shares are shuffled, so arriving early or late makes no difference.
  */
-export function split(total: number, count: number, kind: 'lucky' | 'equal'): number[] {
-  if (!Number.isInteger(total) || !Number.isInteger(count) || count < 1 || total < count) {
+export function split(total: number, count: number, kind: 'lucky' | 'equal', rule: Rule = { name: 'double' }): number[] {
+  if (!Number.isInteger(total) || !Number.isInteger(count) || count < 1 || total < count || total > MAX_TOTAL) {
     throw new Error('bad split');
   }
-  const out: number[] = [];
   if (kind === 'equal') {
-    const base = Math.floor(total / count);
-    let rest = total - base * count;
-    for (let i = 0; i < count; i++) out.push(base + (rest-- > 0 ? 1 : 0));
-    return out;
+    const base = Math.floor(total / count), rest = total - base * count;
+    return Array.from({ length: count }, (_, i) => base + (i < rest ? 1 : 0));
   }
-  let left = total;
-  for (let n = count; n > 1; n--) {
-    const max = Math.max(1, Math.min(left - (n - 1), Math.floor((left / n) * 2)));
-    const a = 1 + randomInt(max);
-    out.push(Math.min(a, left - (n - 1)));
-    left -= out[out.length - 1];
-  }
-  out.push(left);
+  const out = rule.name === 'band' ? band(total, count, rule.spread) : rule.name === 'cut' ? cut(total, count) : double(total, count);
   for (let i = out.length - 1; i > 0; i--) {
     const j = randomInt(i + 1);
     [out[i], out[j]] = [out[j], out[i]];
   }
   return out;
+}
+
+function double(total: number, count: number): number[] {
+  const out: number[] = [];
+  let left = total;
+  for (let n = count; n > 1; n--) {
+    const a = 1 + randomInt(Math.max(1, Math.min(left - (n - 1), Math.floor((left / n) * 2))));
+    out.push(a);
+    left -= a;
+  }
+  out.push(left);
+  return out;
+}
+
+/** The range band() keeps to. Always wide enough to reach the total, even when the mean is not a whole 分. */
+export function bandRange(total: number, count: number, spread: number): [number, number] {
+  const mean = total / count;
+  return [
+    Math.max(1, Math.min(Math.floor(mean), Math.ceil((mean * (100 - spread)) / 100))),
+    Math.max(Math.ceil(mean), Math.floor((mean * (100 + spread)) / 100)),
+  ];
+}
+
+function band(total: number, count: number, spread: number): number[] {
+  const [lo, hi] = bandRange(total, count, spread);
+  const out = Array.from({ length: count }, () => lo + randomInt(hi - lo + 1));
+  // Independent draws miss the total by a little: spread the difference over everyone by the room they have left.
+  let miss = total - out.reduce((a, b) => a + b, 0);
+  const up = miss > 0, room = (x: number) => (up ? hi - x : x - lo);
+  miss = Math.abs(miss);
+  const all = out.reduce((a, x) => a + room(x), 0), want = miss;
+  for (let i = 0; i < count && miss > 0; i++) {
+    const d = Math.floor((want * room(out[i])) / all);
+    out[i] += up ? d : -d;
+    miss -= d;
+  }
+  // Rounding leaves fewer than count 分; one each to whoever still has room.
+  while (miss > 0) for (let i = 0; i < count && miss > 0; i++) if (room(out[i]) > 0) { out[i] += up ? 1 : -1; miss--; }
+  return out;
+}
+
+function cut(total: number, count: number): number[] {
+  const free = total - count; // everyone already holds 1 分
+  const at = Array.from({ length: count - 1 }, () => randomInt(free + 1)).sort((a, b) => a - b);
+  return [...at, free].map((x, i) => x - (i ? at[i - 1] : 0) + 1);
 }
 
 /** 口令 are compared after trimming and NFKC, case kept. */

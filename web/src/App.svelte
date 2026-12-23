@@ -8,6 +8,7 @@
   import PacketPage from './pages/Packet.svelte';
   import Send from './pages/Send.svelte';
   import Wallet from './pages/Wallet.svelte';
+  import MyMerchant from './pages/MyMerchant.svelte';
   import Admin from './pages/Admin.svelte';
   import UserMenu from './lib/UserMenu.svelte';
 
@@ -15,7 +16,7 @@
 
   const code = $derived(/^\/r\/([a-z0-9]{4,16})\/?$/.exec(route.path)?.[1] ?? null);
   // The 红包 page names itself once it has loaded.
-  const TITLES: Record<string, string> = { '/': 'Drip 红包', '/square': '广场 · Drip', '/send': '发红包 · Drip', '/wallet': '雨额 · Drip', '/admin': '管理后台 · Drip' };
+  const TITLES: Record<string, string> = { '/': 'Drip 红包', '/square': '广场 · Drip', '/send': '发红包 · Drip', '/wallet': '雨额 · Drip', '/merchant': 'LDC 商户 · Drip', '/admin': '管理后台 · Drip' };
   $effect(() => { if (!code) document.title = TITLES[route.path] ?? 'Drip 红包'; });
   let scrolled = $state(false);
   onMount(() => {
@@ -47,6 +48,8 @@
   <Send />
 {:else if route.path === '/wallet'}
   <Wallet />
+{:else if route.path === '/merchant'}
+  <MyMerchant />
 {:else if route.path === '/admin'}
   <Admin />
 {:else if code}

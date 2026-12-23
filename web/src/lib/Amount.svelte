@@ -1,6 +1,6 @@
 <script lang="ts">
   // A number followed by our 💧 mark. With `tween`, each digit is a wheel that rolls to its new place.
-  let { value, size, tween = false, from }: { value: string; size?: number; tween?: boolean; from?: string } = $props();
+  let { value, size, tween = false, from, unit = 'drip' }: { unit?: 'drip' | 'ldc'; value: string; size?: number; tween?: boolean; from?: string } = $props();
   // `from`: start there on first paint, then roll to the value.
   let started = $state(false);
   $effect(() => {
@@ -13,10 +13,11 @@
   const chars = $derived([...shown].map((ch, i, a) => ({ ch, k: a.length - i })));
 </script>
 
-<span class="amt" style:font-size={size ? `${size}px` : null}>{#if tween}<span class="num" aria-label={value} role="img">{#each chars as c (c.k)}{#if /\d/.test(c.ch)}<span class="w"><span class="ghost">0</span><span class="strip" style="--d:{c.ch}; --k:{c.k}">{#each '0123456789' as d}<span>{d}</span>{/each}</span></span>{:else}<span>{c.ch}</span>{/if}{/each}</span>{:else}<span class="num">{value}</span>{/if}<span class="drop" role="img" aria-label="雨额"></span></span>
+<span class="amt" style:font-size={size ? `${size}px` : null}>{#if tween}<span class="num" aria-label={value} role="img">{#each chars as c (c.k)}{#if /\d/.test(c.ch)}<span class="w"><span class="ghost">0</span><span class="strip" style="--d:{c.ch}; --k:{c.k}">{#each '0123456789' as d}<span>{d}</span>{/each}</span></span>{:else}<span>{c.ch}</span>{/if}{/each}</span>{:else}<span class="num">{value}</span>{/if}{#if unit === 'ldc'}<span class="ldc">LDC</span>{:else}<span class="drop" role="img" aria-label="雨额"></span>{/if}</span>
 
 <style>
   .amt { white-space: nowrap; }
+  .ldc { margin-left: 0.3em; font-size: 0.62em; font-weight: 600; opacity: 0.6; }
   .w { position: relative; display: inline-block; clip-path: inset(-0.06em 0); }
   .ghost { visibility: hidden; }
   .strip { position: absolute; left: 0; top: 0; transform: translateY(calc(var(--d) * -10%)); transition: transform 0.75s cubic-bezier(0.16, 1, 0.3, 1); transition-delay: calc(var(--k) * 25ms); }

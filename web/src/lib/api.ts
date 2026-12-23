@@ -18,7 +18,10 @@ export type Me = { user: { id: number; username: string; name: string | null; av
 /** 手速王 / 手气王. ms: how long after opening they took it. */
 export type King = { username: string; avatar: string | null; amount: string; ms: number };
 export type Packet = {
-  code: string; kind: 'lucky' | 'equal'; title: string; total: string; count: number; left: number;
+  code: string; currency: 'drip' | 'ldc';
+  /** LDC 红包: my payment, whether it is stopped, and (for the sender) why and how many still wait. */
+  pay: 'done' | 'pending' | 'failed' | null; paused: boolean; pausedWhy: string | null; unpaid: number;
+  kind: 'lucky' | 'equal'; rule: 'double' | 'band' | 'cut' | null; spread: number | null; title: string; total: string; count: number; left: number;
   openAt: string; expiresAt: string; over: boolean; hasPassword: boolean; hint: string | null;
   isSender: boolean; passwordCount: number | null;
   sender: { username: string; name: string | null; avatar: string | null };
@@ -26,7 +29,7 @@ export type Packet = {
   takers: { username: string; avatar: string | null; amount: string; at: string }[];
   fastest: King | null; luckiest: King | null;
 };
-export type SquareItem = { code: string; kind: 'lucky' | 'equal'; title: string; total: string; count: number; left: number; openAt: string; sender: string };
+export type SquareItem = { code: string; currency: 'drip' | 'ldc'; kind: 'lucky' | 'equal'; title: string; total: string; count: number; left: number; openAt: string; sender: string };
 
 export function loginUrl(back = location.pathname) {
   return `/api/auth/login?back=${encodeURIComponent(back)}`;

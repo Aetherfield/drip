@@ -23,7 +23,7 @@
 
   const REASONS: Record<string, string> = {
     gone: '手慢了，抢完了', already: '你已经抢过了', not_open: '还没到开抢时间', expired: '这个红包已经过期',
-    missing: '找不到这个红包', password: '口令不对，再想想', login: '要先登录', bad_origin: '请求来源不对', server: '服务器出错了，等会再试',
+    missing: '找不到这个红包', password: '口令不对，再想想', login: '要先登录', own: '自己发的 LDC 红包自己抢不了，Credit 不让付给自己', paused: '发的人那边付不出 LDC 了，先暂停', no_credit: '你的号还收不了 LDC：先去 credit.linux.do 登录一次。改过用户名的话，在这里重新登录', bad_origin: '请求来源不对', server: '服务器出错了，等会再试',
   };
 
   async function load() {
@@ -43,6 +43,7 @@
         const d = JSON.parse(m.data);
         if (!p) return;
         if (typeof d.left === 'number') p.left = Math.min(p.left, d.left);
+        if (d.paused) p.paused = true;
         const own = d.taker?.username === session.me?.user?.username && !got; // not before the coin stops
         if (d.taker && !own && typeof d.taker.ms === 'number' && (!p.fastest || d.taker.ms < p.fastest.ms)) p.fastest = d.taker;
         if (d.taker && !own && p.kind === 'lucky' && (!p.luckiest || Number(d.taker.amount) > Number(p.luckiest.amount))) p.luckiest = d.taker;
@@ -58,7 +59,20 @@
   const openIn = $derived(p ? new Date(p.openAt).getTime() - now : 0);
   const pct = $derived(p ? ((p.count - p.left) / p.count) * 100 : 0);
   const mine = $derived(got ?? p?.mine ?? null);
-  const canGrab = $derived(!!p && !p.over && p.left > 0 && openIn <= 0 && !mine);
+  const ldc = $derived(p?.currency === 'ldc');
+  const unit = $derived(p?.currency ?? 'drip');
+  const canGrab = $derived(!!p && !p.over && p.left > 0 && openIn <= 0 && !mine && !p.paused && !(p.currency === 'ldc' && p.isSender));
+
+  let resuming = $state(false);
+  let resumed = $state('');
+  async function resume() {
+    resuming = true; resumed = '';
+    try {
+      const r = await api<{ paused: string | null; unpaid: number; tried: number }>(`/packets/${code}/resume`, { body: {} });
+      resumed = !r.tried && r.unpaid ? '刚试过，过一分钟再来' : r.paused ? `还是不行：${r.paused}` : r.unpaid ? `还有 ${r.unpaid} 份在等 Credit 答复` : '都付出去了';
+      await load();
+    } catch { resumed = '没连上，再试一次'; } finally { resuming = false; }
+  }
 
   async function take() {
     if (!p || busy) return;
@@ -66,18 +80,19 @@
     // Let the coin make at least one full turn, even when the answer is instant.
     const spin = new Promise((ok) => setTimeout(ok, reduced() ? 0 : 750));
     try {
-      const r = await api<{ amount: string; balance: string; left: number }>(`/packets/${code}/grab`, { body: { password: pw } });
+      const r = await api<{ amount: string; balance?: string; left: number; pay?: 'done' | 'pending' | 'failed' }>(`/packets/${code}/grab`, { body: { password: pw } });
       await spin;
       got = r.amount;
       p.left = Math.min(p.left, r.left);
-      if (session.me) session.me.balance = r.balance;
+      if (session.me && r.balance) session.me.balance = r.balance;
+      if (r.pay) p.pay = r.pay;
       load();
     } catch (e) {
       await spin;
       const c = e instanceof ApiError ? e.code : 'server';
       note = REASONS[c] ?? c;
       shake(c === 'password' ? pwBox : env);
-      if (c === 'already' || c === 'gone') load();
+      if (c === 'already' || c === 'gone' || c === 'paused') load();
     } finally { busy = false; }
   }
 
@@ -136,8 +151,11 @@
       <div class="letter">
         {#if mine}
           <span class="footnote">你抢到了</span>
-          <Amount value={mine} size={54} tween from={got ? '0.00' : undefined} />
-          <span class="footnote ok"><Icon icon={faCheck} size={11} /> 已进雨额</span>
+          <Amount value={mine} size={54} {unit} tween from={got ? '0.00' : undefined} />
+          {#if !ldc}<span class="footnote ok"><Icon icon={faCheck} size={11} /> {got ? '已进雨额' : '抢到时已存进雨额'}</span>
+          {:else if p.pay === 'done'}<span class="footnote ok"><Icon icon={faCheck} size={11} /> 已付到你的 Credit，扣完手续费到账</span>
+          {:else if p.pay === 'failed'}<span class="footnote why">发的人暂时付不出来，这份给你留着，会自动补发</span>
+          {:else}<span class="footnote why">在等 Credit 确认</span>{/if}
         {/if}
       </div>
       <div class="front"></div>
@@ -147,13 +165,13 @@
           <span>{p.sender.username} 的红包</span>
         </div>
         <h1>{p.title}</h1>
-        <span class="kind">{p.kind === 'lucky' ? '拼手气' : '均分'}</span>
+        <span class="kind">{ldc ? 'LDC · ' : ''}{p.kind === 'lucky' ? '拼手气' : '均分'}{p.rule === 'band' ? ` · 均值 ±${p.spread}%` : p.rule === 'cut' ? ' · 随机切' : p.rule === 'double' ? ' · 二倍均值' : ''}</span>
       </div>
       {#if !mine}
         {#if canGrab && session.me?.user}
           <button class="coin" onclick={take} disabled={busy || (p.hasPassword && !pw.trim())} aria-label="拆红包"><span class="face">拆</span></button>
         {:else}
-          <span class="coin still"><span class="face small">{p.over ? '结束' : p.left === 0 ? '抢完' : openIn > 0 ? '等等' : '拆'}</span></span>
+          <span class="coin still"><span class="face small">{p.over ? '结束' : p.left === 0 ? '抢完' : p.paused ? '暂停' : ldc && p.isSender ? '已发' : openIn > 0 ? '等等' : '拆'}</span></span>
         {/if}
       {/if}
       </div>
@@ -172,15 +190,26 @@
       {:else if !mine && openIn > 0 && !p.over}
         <p class="count"><span class="footnote">开抢还有</span><span class="title2">{fmtLeft(openIn)}</span></p>
       {/if}
+      {#if ldc && p.paused && !p.isSender && !mine && p.left > 0}<p class="footnote why">发的人那边付不出 LDC 了。他补上以后，刷新就能继续抢。</p>{/if}
+      {#if ldc && p.isSender}<p class="footnote why">LDC 从你的 Credit 直接付给抢到的人。</p>{/if}
       {#if note}{#key note}<p class="note" role="status" in:fly={{ y: 8, duration: dur(260) }}>{note}</p>{/key}{/if}
     </section>
 
     <section class="meter" aria-label="已抢 {p.count - p.left} 份，共 {p.count} 份">
-      <div class="line"><Amount value={p.total} size={22} /><span class="footnote">{#if p.over}已结束{:else}{#if p.left > 0}<span class="live"></span>{/if}还剩 {#key p.left}<span class="num tick">{p.left}</span>{/key} / {p.count} 份{/if}</span></div>
+      <div class="line"><Amount value={p.total} size={22} {unit} /><span class="footnote">{#if p.over}已结束{:else}{#if p.left > 0}<span class="live"></span>{/if}还剩 {#key p.left}<span class="num tick">{p.left}</span>{/key} / {p.count} 份{/if}</span></div>
       <div class="bar"><span style:transform="scaleX({pct / 100})"></span></div>
     </section>
 
     <button class="btn btn-plain wide share" onclick={share}><Icon icon={copied ? faCheck : faShareNodes} size={16} />{copied ? '链接已复制' : '分享链接'}</button>
+
+    {#if p.isSender && ldc && (p.unpaid > 0 || p.paused)}
+      <section class="stuck" transition:slide={unfold()}>
+        <span class="headline">{p.pausedWhy ? `付不出去：${p.pausedWhy}` : '有几份还没付清'}</span>
+        <span class="subhead">{p.unpaid} 份等着付{p.paused ? '，红包先暂停了' : ''}。余额或密钥弄好后点一下，不点的话大约每半小时也会自动重试。</span>
+        <button class="btn btn-dark" disabled={resuming} onclick={resume}>{resuming ? '在付…' : '现在补发'}</button>
+        {#if resumed}<span class="footnote" role="status">{resumed}</span>{/if}
+      </section>
+    {/if}
 
     {#if p.isSender && p.hasPassword && !p.over}
       <h2 class="section-head">口令 · 现在有 {p.passwordCount} 个</h2>
@@ -204,7 +233,7 @@
         </span>
         <span class="title">{title}</span>
         <span class="name">{k.username}</span>
-        <span class="val">{#if luck}<Amount value={k.amount} />{:else}<span class="num">{took(k.ms)}</span>{/if}</span>
+        <span class="val">{#if luck}<Amount value={k.amount} {unit} />{:else}<span class="num">{took(k.ms)}</span>{/if}</span>
       </div>
     {/snippet}
     {#if p.luckiest || p.fastest}
@@ -221,7 +250,7 @@
           <div class="row" animate:flip={{ duration: dur(380) }} in:fly={{ y: -22, duration: dur(460), easing: backOut }}>
             {#if avatar(t.avatar, 64)}<img class="av" src={avatar(t.avatar, 64)} alt="" width="32" height="32" />{:else}<span class="av"></span>{/if}
             <span class="who"><span class="nm">{t.username}{#if t.username === p.luckiest?.username}<span class="tag luck">手气王</span>{/if}{#if t.username === p.fastest?.username}<span class="tag">手速王</span>{/if}</span><span class="footnote num">{time(t.at)}</span></span>
-            <Amount value={t.amount} />
+            <Amount value={t.amount} {unit} />
           </div>
         {/each}
       </div>
@@ -270,6 +299,8 @@
   @keyframes pour { to { transform: translateY(112vh); opacity: 0.35; } }
 
   .action { display: flex; flex-direction: column; align-items: center; gap: 12px; margin: 20px 0; }
+  .why { margin: 0; max-width: 300px; text-align: center; }
+  .stuck { display: flex; flex-direction: column; gap: 8px; margin: 20px 0 0; padding: 16px; border-radius: var(--r-card); background: color-mix(in srgb, #ff9500 16%, var(--card)); }
   .count { display: flex; flex-direction: column; align-items: center; margin: 0; font-variant-numeric: tabular-nums; }
   .wide { width: 100%; max-width: 360px; }
   .share { display: flex; margin: 0 auto; }

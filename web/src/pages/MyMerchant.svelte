@@ -61,7 +61,7 @@
     <h2 class="section-head">怎么拿到</h2>
     <div class="group">
       <div class="row"><span>在 <a class="go" href="https://credit.linux.do/merchant" target="_blank" rel="noopener">credit.linux.do 的集市</a>创建一个应用，名字随便起</span></div>
-      {#each FIELDS as [k, v]}<div class="row"><span class="fl"><span class="footnote">{k}</span><span class="num v copy whole">{v}</span></span></div>{/each}
+      {#each FIELDS as [k, v]}<div class="row"><span class="fl"><span class="footnote">{k}</span><span class="code v copy whole">{v}</span></span></div>{/each}
       <div class="row"><span>创建后把 Client ID 和密钥填到上面，别的都不用填</span></div>
     </div>
 

@@ -78,7 +78,7 @@
     display: flex; align-items: center; gap: 6px;
     transition: box-shadow 0.3s ease;
   }
-  .brand { display: flex; align-items: center; gap: 8px; height: 40px; padding-right: 12px; border-radius: 20px; font-weight: 700; font-size: 19px; letter-spacing: -0.02em; }
+  .brand { display: flex; align-items: center; gap: 8px; height: 40px; padding-right: 12px; border-radius: 20px; font-weight: 700; font-size: 19px; }
   .brand img { display: block; border-radius: 50%; width: 40px; height: 40px; }
   .brand img { transition: transform 0.5s cubic-bezier(0.3, 1.8, 0.4, 1); }
   @media (hover: hover) { .brand:hover img { transform: rotate(-14deg) scale(1.06); } }

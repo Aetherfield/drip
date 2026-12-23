@@ -93,7 +93,7 @@
           <div class="group">
             {#each d.keys as k (k.id)}
               <div class="row" transition:slide={unfold()}>
-                <span class="grow"><span>{k.name} <span class="footnote num">…{k.tail}</span></span><span class="footnote">{k.limit ? `每天最多 ${k.limit}` : '不限额'} · {k.usedAt ? `${when(k.usedAt)} 用过` : '还没用过'}</span></span>
+                <span class="grow"><span>{k.name} <span class="footnote code">…{k.tail}</span></span><span class="footnote">{k.limit ? `每天最多 ${k.limit}` : '不限额'} · {k.usedAt ? `${when(k.usedAt)} 用过` : '还没用过'}</span></span>
                 <button class="small del" disabled={busy} onclick={() => twice(k.id, async () => { await api(`/keys/${k.id}`, { method: 'DELETE', body: {} }); })}>{sure === k.id ? '确认删除' : '删除'}</button>
               </div>
             {/each}
@@ -113,7 +113,7 @@
         </form>
         {#each d.apps as a (a.pid)}
           <section class="group" transition:slide={unfold()}>
-            <div class="row"><span class="grow"><span class="headline">{a.name}</span><span class="footnote num v">pid <span class="copy whole">{a.pid}</span></span></span><span class="end"><Amount value={a.sum} /><span class="footnote">{a.paid} 笔</span></span></div>
+            <div class="row"><span class="grow"><span class="headline">{a.name}</span><span class="footnote code v">pid <span class="copy whole">{a.pid}</span></span></span><span class="end"><Amount value={a.sum} /><span class="footnote">{a.paid} 笔</span></span></div>
             <div class="row acts">
               <button class="small" onclick={() => showOrders(a)} aria-expanded={shown === a.pid}>订单</button>
               <button class="small" onclick={() => { editing = a.pid; form = { name: a.name, homeUrl: a.homeUrl, notifyUrl: a.notifyUrl, returnUrl: a.returnUrl }; scrollTo({ top: 0, behavior: 'smooth' }); }}>改</button>
@@ -133,7 +133,7 @@
         <h2 class="section-head">怎么接</h2>
         <div class="group">
           {#each [['易支付地址', 'https://drip.abnt.it/epay'], ['下单', 'https://drip.abnt.it/epay/pay/submit.php'], ['查单（GET）、退款（POST）', 'https://drip.abnt.it/epay/api.php']] as [k, v] (k)}
-            <div class="row"><span class="grow"><span class="footnote">{k}</span><span class="num v copy whole">{v}</span></span></div>
+            <div class="row"><span class="grow"><span class="footnote">{k}</span><span class="code v copy whole">{v}</span></span></div>
           {/each}
           <div class="row small-text">type 填 epay，签名用 MD5。付完会 GET 你的通知地址，要回 success，没回会再试 5 次。没付的订单 30 分钟过期。买家 7 天内可以发起争议，你 7 天没处理就自动退款；争议中查单的 status 是 0。</div>
         </div>

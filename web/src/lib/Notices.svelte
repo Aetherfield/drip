@@ -35,7 +35,7 @@
 {#each session.me?.claims ?? [] as c (c.id)}
   <section transition:slide={unfold()}>
     <span class="headline">@{c.buyer} 对「{c.name}」发起了争议</span>
-    <span class="subhead">{c.app} · {c.amount} 雨额 · 订单 <span class="num copy whole">{c.no}</span></span>
+    <span class="subhead">{c.app} · {c.amount} 雨额 · 订单 <span class="code copy whole">{c.no}</span></span>
     <span class="subhead">他说：<span class="copy">{c.reason}</span></span>
     <span class="footnote">这笔先冻结。{day(c.due)} 前没处理，会自动退给他。</span>
     {#if refusing === c.id}
@@ -55,7 +55,7 @@
     {#each n.orders as o (o.id)}
       <div class="order">
         <span>卖给 @{o.buyer} 的「{o.name}」</span>
-        <span class="footnote">{o.app} · {o.amount} 雨额 · 订单 <span class="num copy whole">{o.no}</span></span>
+        <span class="footnote">{o.app} · {o.amount} 雨额 · 订单 <span class="code copy whole">{o.no}</span></span>
         <span class="footnote">建议先把服务停掉，比如禁用给他的链接。停了以后可以点退款，抵掉这笔。</span>
         <button class="btn btn-plain" disabled={busy} onclick={() => refund(o)}>{sure === o.id ? `确认退 ${o.amount}` : '已停掉服务，退款'}</button>
       </div>

@@ -1,7 +1,14 @@
-/* Type scale follows the iOS text styles. One family for text, JetBrains Mono for amounts. */
+/* Type scale follows the iOS text styles. Apple devices use their own San Francisco; it may not be served to
+   others, so they get Inter, the open face closest to it. Apple devices never download Inter. */
+@font-face {
+  font-family: 'Inter Drip'; font-weight: 100 900; font-display: swap;
+  src: url('@fontsource-variable/inter/files/inter-latin-opsz-normal.woff2') format('woff2');
+  /* No “ ” … · — here: in Chinese text those belong to the Chinese font. */
+  unicode-range: U+0020-007E, U+00A0-00B6, U+00B8-00FF;
+}
 :root {
-  --font: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans SC', system-ui, sans-serif;
-  --mono: 'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, monospace;
+  --font: -apple-system, BlinkMacSystemFont, 'Inter Drip', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei UI', 'Microsoft YaHei', 'Noto Sans SC', system-ui, sans-serif;
+  --code: ui-monospace, 'SF Mono', Menlo, 'Cascadia Mono', Consolas, monospace;
   --bg: #f2f2f7;
   --card: #ffffff;
   --label: #000000;
@@ -50,7 +57,7 @@ html { -webkit-text-size-adjust: 100%; }
 #app { overflow-x: clip; }
 body {
   margin: 0; background: var(--bg); color: var(--label);
-  font-family: var(--font); font-size: 17px; line-height: 1.4; letter-spacing: -0.01em;
+  font-family: var(--font); font-size: 17px; line-height: 1.4;
   -webkit-font-smoothing: antialiased; -webkit-tap-highlight-color: transparent;
 }
 /* It is an app, not an article: tapping, holding or dragging never selects the interface.
@@ -66,12 +73,16 @@ button { font: inherit; color: inherit; border: 0; background: none; padding: 0;
 :where(input).masked { -webkit-text-security: disc; }
 :focus-visible { outline: 3px solid var(--blue); outline-offset: 2px; border-radius: 8px; }
 
-.large-title { font-size: 34px; line-height: 41px; font-weight: 700; letter-spacing: 0.01em; margin: 0; }
+.large-title { font-size: 34px; line-height: 41px; font-weight: 700; margin: 0; }
 .title2 { font-size: 22px; line-height: 28px; font-weight: 700; margin: 0; }
 .headline { font-size: 17px; line-height: 22px; font-weight: 600; }
 .subhead { font-size: 15px; line-height: 20px; }
 .footnote { font-size: 13px; line-height: 18px; color: var(--label2); }
-.num { font-family: var(--mono); font-weight: 600; font-variant-numeric: tabular-nums; letter-spacing: -0.02em; }
+/* Amounts and counts: the text font, every digit as wide as the next. */
+.num { font-weight: 600; font-variant-numeric: tabular-nums; }
+input.num { font-weight: 400; }
+/* Keys, ids and addresses, where 0 and O must differ. */
+.code { font-family: var(--code); font-weight: 500; }
 
 /* The 💧 mark: our own drawing so it lines up the same everywhere. */
 .drop {

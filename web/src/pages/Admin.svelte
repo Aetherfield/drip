@@ -135,7 +135,7 @@
   dd { margin: 0; }
   .tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 12px; }
   .tile { display: flex; flex-direction: column; gap: 4px; padding: 16px; border-radius: var(--r-card); background: var(--card); }
-  .big { font-family: var(--mono); font-weight: 600; font-size: 28px; }
+  .big { font-weight: 600; font-size: 28px; }
   .search { display: flex; align-items: center; gap: 10px; padding: 0 16px; height: 44px; margin-bottom: 12px; color: var(--label2); }
   .search input { flex: 1; border: 0; outline: none; background: transparent; color: var(--label); font-size: 16px; }
   button.row { width: 100%; text-align: left; }

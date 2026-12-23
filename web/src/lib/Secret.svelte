@@ -12,7 +12,7 @@
 <section transition:slide={unfold()}>
   <span class="headline">现在就存好，关掉后不再显示</span>
   {#each items as [k, v] (k)}
-    <div class="one"><span class="footnote">{k}</span><span class="num v copy whole">{v}</span>
+    <div class="one"><span class="footnote">{k}</span><span class="code v copy whole">{v}</span>
       <button type="button" class="btn btn-dark" onclick={() => copy(k, v)}>{copied === k ? '复制好了' : `复制${k}`}</button></div>
   {/each}
   <button type="button" class="btn btn-plain" onclick={ondone}>存好了</button>

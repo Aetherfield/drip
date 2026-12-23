@@ -626,3 +626,76 @@ test('收款争议: frozen while open, silence refunds, a seller without 💧 pa
   assert.equal(await balanceOf(db, 501), before + 10_00); assert.equal(await balanceOf(db, 500), 0); assert.equal(await heldFor(db, 500), 0);
   await ledgerOk(db);
 });
+
+test('私信: one letter an event, spoken as real SMTP, spaced, capped, only to relay addresses', { skip: !sql }, async () => {
+  const db = sql!;
+  const { writeLetters, sendLetters, DAILY } = await import('../worker/letters.ts');
+  const { openDispute, refuseDispute, payOrder } = await import('../worker/open.ts');
+  const open = async (s: string) => s;
+  // A pretend mail server. `rcpt` decides about an address.
+  const got: { to: string; raw: string }[] = []; let dials = 0, auth = '', rcpt = (_: string) => '250 ok';
+  const dial = () => {
+    dials++;
+    let out!: ReadableStreamDefaultController<Uint8Array>, buf = '', data = false, to = '';
+    const say = (s: string) => { const b = new TextEncoder().encode(s + '\r\n'); out.enqueue(b.slice(0, 5)); out.enqueue(b.slice(5)); }; // in pieces, as a network does
+    return {
+      readable: new ReadableStream<Uint8Array>({ start(c) { out = c; say('220 hi'); } }),
+      writable: new WritableStream<Uint8Array>({ write(chunk) {
+        buf += new TextDecoder().decode(chunk);
+        for (;;) {
+          const end = data ? '\r\n.\r\n' : '\r\n', i = buf.indexOf(end);
+          if (i < 0) return;
+          const line = buf.slice(0, i); buf = buf.slice(i + end.length);
+          if (data) { got.push({ to, raw: line }); data = false; say('250 queued'); }
+          else if (line.startsWith('EHLO')) say('250-mail\r\n250-SIZE 1\r\n250 AUTH PLAIN');
+          else if (line.startsWith('AUTH')) { auth = Buffer.from(line.split(' ')[2], 'base64').toString(); say('235 ok'); }
+          else if (line.startsWith('RCPT')) { to = line.slice(9, -1); say(rcpt(to)); }
+          else if (line === 'DATA') { data = true; say('354 go'); }
+          else say('250 ok');
+        }
+      } }),
+    };
+  };
+  const send = (gap = 0) => sendLetters(db, open, dial, 'me@linux.do', 'tok', gap);
+  for (const i of [600, 601]) await upsertUser(db, user(i));
+  await mint(db, 601, 100_00);
+  await db`update users set mail_enc = 'aa.bb+' || id || '@privaterelay.linux.do' where id in (600, 601)`;
+  await db`insert into pay_apps (pid, owner_id, name, home_url, notify_url, return_url, secret_enc) values ('p6', 600, '小店', 'https://n.test/', 'https://n.test/n', 'https://n.test/b', 'sec')`;
+  const buy = async (id: string) => {
+    await db`insert into pay_orders (id, pid, out_trade_no, name, amount, notify_url, return_url, expires_at) values (${id}, 'p6', ${id}, 'x', 100, 'https://n.test/n', 'https://n.test/b', now() + interval '1 hour')`;
+    assert.equal(await payOrder(db, id, 601), 'ok'); assert.ok(await openDispute(db, id, 601, '骂人的话'));
+  };
+  await buy('L1');
+  await writeLetters(db, 'https://drip.abnt.it'); await writeLetters(db, 'https://drip.abnt.it');
+  assert.equal(await send(), 1); assert.equal(await send(), 0, 'once');
+  assert.equal(auth, '\0me@linux.do\0tok'); assert.equal(got[0].to, 'aa.bb+600@privaterelay.linux.do');
+  const head = got[0].raw.split('\r\n\r\n')[0], text = Buffer.from(got[0].raw.split('\r\n\r\n')[2].split('\r\n--')[0], 'base64').toString();
+  const title = [...head.matchAll(/=\?UTF-8\?B\?([^?]+)\?=/g)].map((m) => Buffer.from(m[1], 'base64').toString()).join('');
+  assert.equal(title, 'Drip：买家发起了争议，7 天内要处理'); assert.ok(head.split('\r\n').every((l) => !l.includes('=?') || l.length <= 76));
+  assert.match(text, /L1/); assert.match(text, /自动发的/); assert.ok(!text.includes('骂人'), 'nobody\'s words travel under the owner\'s name');
+
+  // the end, for the buyer; and the gap
+  assert.ok(await refuseDispute(db, 'L1', 600, 'no'));
+  await writeLetters(db, 'https://x'); const t0 = Date.now();
+  assert.equal(await send(700), 1); assert.ok(Date.now() - t0 > 400, 'waits for the gap since the last one'); assert.match(got[1].to, /601/);
+
+  // full for the day at the server: kept for later; a refused address: given up
+  await buy('L2'); await writeLetters(db, 'https://x');
+  rcpt = () => '450 4.2.1 too many emails too fast';
+  assert.equal(await send(), 0);
+  let [l] = await db`select status, note, next_at > now() as later from letters order by id desc limit 1`;
+  assert.equal(l.status, 'waiting'); assert.equal(l.later, true); assert.match(l.note, /too many/);
+  rcpt = () => '550 no such user';
+  await db`update letters set next_at = now() where status = 'waiting'`; await send();
+  [l] = await db`select status from letters order by id desc limit 1`; assert.equal(l.status, 'failed');
+  rcpt = () => '250 ok';
+
+  // switched off, or a real address: nothing
+  await db`update users set letters = false where id = 600`; await buy('L3'); await writeLetters(db, 'https://x'); assert.equal(await send(), 0);
+  await db`update users set letters = true, mail_enc = 'me@gmail.com' where id = 600`; await writeLetters(db, 'https://x');
+  const n = got.length; assert.equal(await send(), 0); assert.equal(got.length, n);
+  // the day's allowance
+  await db`insert into letters (user_id, key, title, body, status, sent_at) select 601, 'f' || i, 't', 'b', 'sent', now() from generate_series(1, ${DAILY}) i`;
+  await db`insert into letters (user_id, key, title, body) values (601, 'last', 't', 'b')`;
+  const d = dials; assert.equal(await send(), 0); assert.equal(dials, d);
+});

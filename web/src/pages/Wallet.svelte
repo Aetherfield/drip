@@ -38,6 +38,9 @@
   onMount(async () => { if (session.loading) await refreshMe(); load(); followUp(); });
 
   async function mint() { await api('/dev/mint', { method: 'POST', body: {} }); await refreshMe(); load(); }
+  async function letters(on: boolean) {
+    try { await api('/letters', { body: { on } }); if (session.me) session.me.letters = on ? 'on' : 'off'; } catch { await refreshMe(); }
+  }
   async function logout() { await api('/auth/logout', { method: 'POST', body: {} }); await refreshMe(); go('/'); }
   const when = (s: string) => new Date(s).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 </script>
@@ -79,6 +82,17 @@
       <p class="footnote under">还没有记录。</p>
     {:else}
       <div class="bone" style="height: 208px" aria-busy="true"></div>
+    {/if}
+    {#if session.me.letters}
+      <h2 class="section-head">私信提醒</h2>
+      <div class="group">
+        {#if session.me.letters === 'relogin'}
+          <a class="row" href={loginUrl('/wallet')}><span class="grow"><span>重新登录一次就能收到</span><span class="footnote">争议、冻结、LDC 红包付不出去时，会在 LINUX DO 私信你</span></span></a>
+        {:else}
+          <label class="row"><span class="grow"><span>有事时私信我</span><span class="footnote">争议、冻结、LDC 红包付不出去时，在 LINUX DO 私信你</span></span>
+            <input type="checkbox" class="switch" checked={session.me.letters === 'on'} onchange={(e) => letters(e.currentTarget.checked)} /></label>
+        {/if}
+      </div>
     {/if}
     <button class="btn btn-plain logout" onclick={logout}>退出登录</button>
   {/if}

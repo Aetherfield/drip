@@ -10,7 +10,9 @@
   let sure = $state(0);
   const when = (t: number) => new Date(t).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
   const end = (it: Item) => +new Date(it.at) + 7 * 86400_000;
-  async function load() { try { items = (await api<{ items: Item[] }>('/admin/disputes')).items; failed = false; } catch { failed = true; } }
+  type Letters = { ready: boolean; daily: number; used: number; waiting: number; reachable: number; users: number; items: { id: number; to: string; title: string; status: 'waiting' | 'sent' | 'failed'; note: string | null; at: string }[] };
+  let mail = $state<Letters | null>(null);
+  async function load() { try { mail = await api<Letters>('/admin/letters'); items = (await api<{ items: Item[] }>('/admin/disputes')).items; failed = false; } catch { failed = true; } }
   onMount(load);
   async function act(path: string, body: object) {
     busy = true;
@@ -45,6 +47,18 @@
     {#if it.cut}<div class="row footnote">经手的人或流水太多，只追了一部分。</div>{/if}
   </section>
 {/each}
+
+{#if mail}
+  <h2 class="section-head">LINUX DO 私信</h2>
+  <div class="group">
+    <div class="row"><span class="grow"><span>{mail.ready ? `今天发了 ${mail.used} / ${mail.daily}` : '还没开'}</span>
+      <span class="footnote">{mail.ready ? `排队 ${mail.waiting} · ` : '要在 Cloudflare 填 MAIL_FROM 和 MAIL_TOKEN · '}{mail.reachable} / {mail.users} 人收得到，其他人重新登录一次就行</span></span></div>
+    {#each mail.items as l (l.id)}
+      <div class="row"><span class="grow"><span>{l.title}</span><span class="footnote">@{l.to} · {when(+new Date(l.at))}{l.note ? ` · ${l.note}` : ''}</span></span>
+        <span class={['footnote', { held: l.status === 'failed' }]}>{l.status === 'sent' ? '发了' : l.status === 'waiting' ? '排队' : '没发成'}</span></div>
+    {/each}
+  </div>
+{/if}
 
 <style>
   section { margin-bottom: 16px; }

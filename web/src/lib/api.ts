@@ -18,7 +18,7 @@ export async function api<T>(path: string, init?: { method?: string; body?: unkn
 export type Notice = { payer: string; held: string | null; via: string[]; packets: { code: string; title: string }[]; orders: { id: string; pid: string; no: string; name: string; app: string; buyer: string; amount: string }[] };
 /** A buyer disputes something I sold for 💧. */
 export type Claim = { id: string; pid: string; no: string; name: string; app: string; buyer: string; amount: string; reason: string; due: string };
-export type Me = { held?: string | null; notices?: Notice[]; claims?: Claim[]; disputes?: number; user: { id: number; username: string; name: string | null; avatar: string | null } | null; balance?: string; canMint?: boolean; isAdmin?: boolean; owed?: string | null };
+export type Me = { letters?: 'on' | 'off' | 'relogin' | null; held?: string | null; notices?: Notice[]; claims?: Claim[]; disputes?: number; user: { id: number; username: string; name: string | null; avatar: string | null } | null; balance?: string; canMint?: boolean; isAdmin?: boolean; owed?: string | null };
 /** 手速王 / 手气王. ms: how long after opening they took it. */
 export type King = { username: string; avatar: string | null; amount: string; ms: number };
 export type Packet = {

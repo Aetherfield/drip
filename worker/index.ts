@@ -1,3 +1,4 @@
+import { connect } from 'cloudflare:sockets';
 import { Hono, type Context } from 'hono';
 import { getCookie, setCookie, deleteCookie } from 'hono/cookie';
 import postgres from 'postgres';
@@ -6,6 +7,7 @@ import { createDeposit, epayVerify, feeOf, getMerchant, openSecret, payOut, quer
 import { createLdcPacket, forgetSecrets, grabLdc, payShare, retryPayouts } from './ldc.ts';
 import { appOf, createKey, newPid, newSecret, MAX_APPS, openDispute, withdrawDispute, refuseDispute, refundSilent, DISPUTE_DAYS, payOrder, pointsBalance, pointsQuery, pointsTransfer, readUrl, refundOrder, sendNotifies, submitOrder, wayBack } from './open.ts';
 import { heldFor, namesOf, noticesFor, traceDisputes } from './trace.ts';
+import { DAILY, RELAY, sendLetters, writeLetters } from './letters.ts';
 import { MAX_TOTAL, type Rule, formatAmount, hashPassword, parseAmount } from './money.ts';
 import { sign, verify } from './session.ts';
 export { PacketRoom } from './room.ts';
@@ -20,6 +22,9 @@ type Env = {
   SESSION_SECRET: string;
   /** "1" only in the test environment: allows /api/dev/mint. */
   ALLOW_MINT?: string;
+  /** The 站长's name@linux.do and its Mailu token. Without both no 私信 is written or sent. */
+  MAIL_FROM?: string;
+  MAIL_TOKEN?: string;
   /** Comma-separated LINUX DO user ids that may open /admin. */
   ADMIN_IDS?: string;
 };
@@ -142,6 +147,7 @@ app.get('/api/auth/login', async (c) => {
   u.searchParams.set('response_type', 'code');
   u.searchParams.set('client_id', c.env.LD_CLIENT_ID);
   u.searchParams.set('redirect_uri', `${c.env.APP_ORIGIN}/api/auth/callback`);
+  if (!c.req.query('plain')) u.searchParams.set('scope', 'profile email');
   u.searchParams.set('state', state);
   return c.redirect(u.toString());
 });
@@ -150,6 +156,8 @@ app.get('/api/auth/callback', async (c) => {
   const saved = await verify<{ state: string; back: string; exp: number }>(c.env.SESSION_SECRET, getCookie(c, STATE_COOKIE));
   deleteCookie(c, STATE_COOKIE, { path: '/', secure: true });
   const code = c.req.query('code');
+  // Connect would not give the mail address: log in without it.
+  if (saved && c.req.query('error') === 'invalid_scope') return c.redirect(`/api/auth/login?plain=1&back=${encodeURIComponent(saved.back)}`);
   if (!saved || !code || c.req.query('state') !== saved.state) return c.redirect('/?login=failed');
 
   const tok = await fetch(CONNECT.token, {
@@ -183,6 +191,10 @@ app.get('/api/auth/callback', async (c) => {
     avatar: typeof p.avatar_url === 'string' ? p.avatar_url : null,
     trust_level: Number.isInteger(p.trust_level) ? p.trust_level : 0,
   });
+  // Only the relay address, which turns mail into a 私信. A real one is not kept.
+  if (typeof p.email === 'string' && RELAY.test(p.email)) {
+    await c.get('sql')`update users set mail_enc = ${await sealSecret(c.env.SESSION_SECRET, p.email)} where id = ${id}`;
+  }
   setCookie(c, SESSION_COOKIE, await sign(c.env.SESSION_SECRET, { uid: id, exp: Math.floor(Date.now() / 1000) + SESSION_DAYS * 86400 }), {
     path: '/', secure: true, httpOnly: true, sameSite: 'Lax', maxAge: SESSION_DAYS * 86400,
   });
@@ -200,7 +212,7 @@ app.get('/api/me', async (c) => {
   if (!uid) return c.json({ user: null });
   const sql = c.get('sql');
   const [u] = await sql`
-    select u.id, u.username, u.name, u.avatar, w.balance, w.owed
+    select u.id, u.username, u.name, u.avatar, w.balance, w.owed, u.letters, u.mail_enc is not null as reachable
     from users u join wallets w on w.user_id = u.id where u.id = ${uid}`;
   if (!u) return c.json({ user: null });
   const notices = await noticesFor(sql, uid);
@@ -218,6 +230,8 @@ app.get('/api/me', async (c) => {
     user: { id: Number(u.id), username: u.username, name: u.name, avatar: u.avatar },
     balance: formatAmount(u.balance),
     owed: Number(u.owed) ? formatAmount(u.owed) : null,
+    // null: not set up on this site, or this is the 站长, who cannot be written to from their own account.
+    letters: !c.env.MAIL_FROM || !c.env.MAIL_TOKEN || admin ? null : !u.reachable ? 'relogin' : u.letters ? 'on' : 'off',
     canMint: c.env.ALLOW_MINT === '1',
     isAdmin: admin,
   });
@@ -244,6 +258,14 @@ app.post('/api/dev/mint', async (c) => {
   const uid = needUser(c);
   await mint(c.get('sql'), uid, 100_00);
   return c.json({ balance: formatAmount(await balanceOf(c.get('sql'), uid)) });
+});
+
+app.post('/api/letters', async (c) => {
+  const uid = needUser(c);
+  const on = ((await c.req.json().catch(() => ({}))) as { on?: unknown }).on;
+  if (typeof on !== 'boolean') throw new HttpError(400, 'bad_input');
+  await c.get('sql')`update users set letters = ${on} where id = ${uid}`;
+  return c.json({ ok: true });
 });
 
 // ---------- 转入 / 转出 with LINUX DO Credit ----------
@@ -535,6 +557,20 @@ app.post('/api/admin/adjust', async (c) => {
   const bal = await adjust(c.get('sql'), userId, raw.startsWith('-') ? -abs : abs, reason);
   if (bal === null) throw new HttpError(409, 'balance');
   return c.json({ balance: formatAmount(bal) });
+});
+
+app.get('/api/admin/letters', async (c) => {
+  needAdmin(c);
+  const sql = c.get('sql');
+  const [n] = await sql`select
+    (select count(*)::int from letters where status = 'sent' and sent_at > now() - interval '1 day') as used,
+    (select count(*)::int from letters where status = 'waiting') as waiting,
+    (select count(*)::int from users where mail_enc is not null) as reachable, (select count(*)::int from users) as users`;
+  const rows = await sql`select l.id, l.title, l.status, l.note, l.created_at, u.username from letters l join users u on u.id = l.user_id order by l.id desc limit 20`;
+  return c.json({
+    ready: !!(c.env.MAIL_FROM && c.env.MAIL_TOKEN), daily: DAILY, used: n.used, waiting: n.waiting, reachable: n.reachable, users: n.users,
+    items: rows.map((l) => ({ id: Number(l.id), to: l.username, title: l.title, status: l.status, note: l.note, at: l.created_at })),
+  });
 });
 
 app.get('/api/admin/disputes', async (c) => {
@@ -916,6 +952,10 @@ export default {
         await forgetSecrets(sql);
         await refundSilent(sql, 10);
         await sendNotifies(sql, opener(env), { limit: 8 });
+        if (env.MAIL_FROM && env.MAIL_TOKEN) {
+          await writeLetters(sql, env.APP_ORIGIN);
+          await sendLetters(sql, opener(env), () => connect({ hostname: 'mail.linux.do', port: 465 }, { secureTransport: 'on', allowHalfOpen: false }), env.MAIL_FROM, env.MAIL_TOKEN);
+        }
       } finally { await sql.end(); }
     })());
   },

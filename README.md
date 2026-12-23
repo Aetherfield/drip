@@ -23,6 +23,9 @@ Linux.DO 的红包站。余额叫「雨额」，1💧 = 1 LDC。
   - 抢的人没有 Credit 账号：这份放回去给别人抢
   - 密钥加密存库，红包结束并付清后，红包里的那份副本会清掉
 - **拼手气**：二倍均值 / 均值 ±x% / 随机切，在 `worker/money.ts`，发红包页的例子跑的是同一份代码。切完会打乱，先抢后抢期望一样
+- **接入**（`worker/open.ts`）：人与人之间的每一笔记在 `transfers`，两边流水都指向它
+  - **密钥**：实现 lafish 红包站的三方积分协议第一版，接口地址 `https://drip.abnt.it/api/hb`。库里只存哈希；可设每日上限；同一账号的同一单号只转一次
+  - **收款应用**：形状同 LINUX DO Credit 的易支付，`/epay/pay/submit.php`、`/epay/api.php`（查单、全额退款），通知失败会重试 5 次。不收手续费
 - 任何时候，每个钱包的余额 = 它所有流水之和
 
 转入转出在 `/admin` 的「商户」里配置，密钥用 `SESSION_SECRET` 派生的密钥加密存库，所以换了 `SESSION_SECRET` 要重新填一次。只要还开着 `ALLOW_MINT` 或账上有测试雨额，这两个开关就打不开。
@@ -58,7 +61,6 @@ DATABASE_URL=postgres://localhost/drip_test npm test
 - Cap 人机验证
 - 直接转账
 - 内嵌图（SVG）
-- lafish 三方积分接口
 
 ## 致谢
 

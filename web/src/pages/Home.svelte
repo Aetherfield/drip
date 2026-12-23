@@ -31,6 +31,7 @@
     { cmd: '/send', title: '发红包', sub: '拼手气或均分，可加口令', to: '/send' },
     { cmd: '/wallet', title: '我的雨额', sub: '余额和记录', to: '/wallet' },
     { cmd: '/merchant', title: 'LDC 商户', sub: '填自己的 Credit 应用，直接发 LDC', to: '/merchant' },
+    { cmd: '/connect', title: '接入别的站', sub: '给 lafish 红包站用的密钥、收 💧 的应用', to: '/connect' },
     ...(session.me?.isAdmin ? [{ cmd: '/admin', title: '管理后台', sub: '只有你看得到', to: '/admin' }] : []),
   ]);
   const RECENT_KEY = 'drip.recent';

@@ -372,3 +372,116 @@ test('LDC 红包: pays each taker once, never touches 💧, and keeps its promis
   assert.deepEqual((await reserve(db)).total, before.total, 'the site keeps no LDC for it');
   await ledgerOk(db);
 });
+
+test('lafish 三方积分: the eleven self-test steps, races, daily limit', { skip: !sql }, async () => {
+  const db = sql!;
+  const { createKey, pointsBalance, pointsTransfer, pointsQuery } = await import('../worker/open.ts');
+  for (let i = 200; i < 240; i++) await upsertUser(db, user(i));
+  await mint(db, 200, 10_00);
+  const key = (await createKey(db, 200, 'lafish', null))!;
+  const send = (no: string, amount: string, to: unknown = 201, k = key) => pointsTransfer(db, k, { out_trade_no: no, to: { id: to, username: 'x' }, amount, remark: '红包站 · 新年快乐' });
+  const avail = async (k = key) => ((await pointsBalance(db, k)) as any).available;
+
+  assert.deepEqual(await pointsBalance(db, 'hb-self-test-wrong-1'), { result: 'key_invalid' });
+  assert.deepEqual(await pointsBalance(db, key), { result: 'ok', account: { id: 200, username: 'u200' }, available: '1000' });
+  assert.deepEqual(await pointsQuery(db, key, { out_trade_no: 'never' }), { result: 'not_found' });
+  const one = await send('hbt_1', '1');
+  assert.equal(one.result, 'ok'); assert.equal(one.amount, '1'); assert.deepEqual(one.to, { id: 201 });
+  assert.deepEqual(await pointsQuery(db, key, { out_trade_no: 'hbt_1' }), one);
+  assert.deepEqual(await send('hbt_1', '1', '201'), one);
+  assert.equal(await avail(), '999');
+  assert.deepEqual(await send('hbt_1', '2'), { result: 'conflict' });
+  assert.deepEqual(await send('hbt_9', '1', 9007199254000123), { result: 'no_recipient' });
+  assert.deepEqual(await pointsQuery(db, key, { out_trade_no: 'hbt_9' }), { result: 'not_found' });
+  assert.deepEqual(await send('hbt_10', '9007199254740991'), { result: 'insufficient' });
+  assert.deepEqual(await pointsQuery(db, key, { out_trade_no: 'hbt_10' }), { result: 'not_found' });
+  assert.equal((await send('hbt_self', '5', 200)).result, 'ok');
+  assert.equal(await avail(), '999', 'to oneself: nothing moves');
+  for (const bad of ['0', '-1', '1.5', '01', 1, null]) assert.equal((await send('hbt_b', bad as any)).result, 'bad_request');
+
+  // the same number many times at once, by two keys of one account: one transfer
+  const key2 = (await createKey(db, 200, 'other', null))!;
+  const same = await Promise.all(Array.from({ length: 12 }, (_, i) => send('race', '10', 202, i % 2 ? key : key2)));
+  assert.equal(new Set(same.map((r) => r.trade_no)).size, 1); assert.ok(same.every((r) => r.result === 'ok'));
+  assert.equal(await avail(), '989');
+  // more than there is
+  const many = await Promise.all(Array.from({ length: 12 }, (_, i) => send(`m${i}`, '100', 210 + i)));
+  assert.equal(many.filter((r) => r.result === 'ok').length, 9);
+  assert.equal(many.filter((r) => r.result === 'insufficient').length, 3);
+  assert.equal(await balanceOf(db, 200), 89);
+
+  await mint(db, 200, 100_00);
+  const small = (await createKey(db, 200, 'small', 50))!;
+  assert.equal(await avail(small), '50');
+  const lim = await Promise.all(Array.from({ length: 8 }, (_, i) => send(`l${i}`, '10', 230, small)));
+  assert.equal(lim.filter((r) => r.result === 'ok').length, 5);
+  assert.equal(await avail(small), '0');
+  await db`update api_keys set revoked_at = now() where name = 'small'`;
+  assert.deepEqual(await pointsBalance(db, small), { result: 'key_invalid' });
+
+  // two people paying each other at once must not deadlock
+  await mint(db, 201, 10_00);
+  const back = (await createKey(db, 201, 'b', null))!;
+  const cross = await Promise.all(Array.from({ length: 20 }, (_, i) => (i % 2 ? send(`x${i}`, '1', 201) : send(`x${i}`, '1', 200, back))));
+  assert.ok(cross.every((r) => r.result === 'ok'));
+  await db`update wallets set owed = 1 where user_id = 200`;
+  assert.equal(await avail(), '0');
+  assert.equal((await send('frozen', '1')).result, 'insufficient');
+  await db`update wallets set owed = 0 where user_id = 200`;
+  await ledgerOk(db);
+});
+
+test('收款应用: sign, pay once, notify until heard, refund once', { skip: !sql }, async () => {
+  const db = sql!;
+  const { submitOrder, payOrder, refundOrder, sendNotifies, wayBack, appOf, readUrl } = await import('../worker/open.ts');
+  const { epaySign, epayVerify } = await import('../worker/credit.ts');
+  const self = 'https://drip.abnt.it', open = async (s: string) => s;
+  for (const i of [300, 301, 302]) await upsertUser(db, user(i));
+  await mint(db, 301, 10_00);
+  await db`insert into pay_apps (pid, owner_id, name, home_url, notify_url, return_url, secret_enc) values ('p1', 300, '小店', 'https://shop.test/', 'https://shop.test/n?a=1', 'https://shop.test/back', 'sec')`;
+  const order = (x: Record<string, string>, secret = 'sec') => {
+    const q: Record<string, string> = { pid: 'p1', type: 'epay', out_trade_no: 'A1', name: '贴纸', money: '3', ...x };
+    return submitOrder(db, open, { ...q, sign: epaySign(q, secret), sign_type: 'MD5' }, self);
+  };
+  assert.equal((await order({}, 'nope')).ok, false);
+  assert.equal((await order({ money: '-1' })).ok, false);
+  assert.equal((await order({ return_url: 'javascript:alert(1)' })).ok, false);
+  assert.equal(readUrl('https://drip.abnt.it/api', self), null);
+  const a = await order({}); assert.ok(a.ok);
+  assert.deepEqual(await order({}), a, 'sent twice: one order');
+  assert.equal((await order({ money: '4' })).ok, false);
+
+  assert.equal(await payOrder(db, a.id, 302), 'balance');
+  const r = await Promise.all(Array.from({ length: 6 }, () => payOrder(db, a.id, 301)));
+  assert.equal(r.filter((x) => x === 'ok').length, 1); assert.equal(r.filter((x) => x === 'done').length, 5);
+  assert.equal(await balanceOf(db, 301), 7_00); assert.equal(await balanceOf(db, 300), 3_00);
+  assert.equal(await wayBack(db, open, a.id, 302), null, 'only the payer gets the signed way back');
+  const b = Object.fromEntries(new URL((await wayBack(db, open, a.id, 301))!).searchParams);
+  assert.ok(epayVerify(b, 'sec')); assert.equal(b.money, '3.00'); assert.equal(b.out_trade_no, 'A1');
+
+  let calls: string[] = [];
+  const f = (body: string, status = 200) => (async (u: any) => { calls.push(String(u)); return new Response(body, { status }); }) as typeof fetch;
+  await sendNotifies(db, open, { limit: 9 }, f('oops', 500));
+  let [n] = await db`select notified_at, notify_note, notify_next > now() as later from pay_orders where id = ${a.id}`;
+  assert.equal(n.notified_at, null); assert.equal(n.later, true); assert.match(n.notify_note, /500/);
+  assert.equal(await sendNotifies(db, open, { limit: 9 }, f('success')), 0, 'waits its turn');
+  await sendNotifies(db, open, { id: a.id, limit: 1 }, f('Success'));
+  [n] = await db`select notified_at, notify_next from pay_orders where id = ${a.id}`;
+  assert.ok(n.notified_at); assert.equal(n.notify_next, null);
+  const got = Object.fromEntries(new URL(calls[1]).searchParams);
+  assert.equal(got.a, '1', 'the url keeps its own query'); delete got.a; assert.ok(epayVerify(got, 'sec'));
+
+  assert.equal(await appOf(db, open, 'p1', 'wrong'), null); assert.equal(await appOf(db, open, 'p1', 'sec'), 'p1');
+  assert.equal(await refundOrder(db, 'p1', a.id, 1_00), 'amount');
+  assert.deepEqual(await Promise.all([1, 2, 3].map(() => refundOrder(db, 'p1', a.id, 3_00))), ['ok', 'ok', 'ok']);
+  assert.equal(await balanceOf(db, 301), 10_00); assert.equal(await balanceOf(db, 300), 0);
+  assert.equal(await payOrder(db, a.id, 301), 'done', 'a refunded order cannot be paid again');
+
+  const c = await order({ out_trade_no: 'A2' }); assert.ok(c.ok);
+  await db`update pay_orders set expires_at = now() - interval '1 second' where id = ${c.id}`;
+  assert.equal(await payOrder(db, c.id, 301), 'expired');
+  await order({ out_trade_no: 'A2' });
+  await db`update pay_apps set closed_at = now() where pid = 'p1'`;
+  assert.equal(await payOrder(db, c.id, 301), 'missing');
+  await ledgerOk(db);
+});

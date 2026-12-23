@@ -86,7 +86,7 @@ export async function settleDeposit(sql: Sql, id: string, paid: number, tradeNo:
 
 // ---------- 转出 ----------
 /** Credit counts the day in Beijing time. */
-const today = (sql: Sql) => sql`(date_trunc('day', now() at time zone 'Asia/Shanghai') at time zone 'Asia/Shanghai')`;
+export const today = (sql: Sql) => sql`(date_trunc('day', now() at time zone 'Asia/Shanghai') at time zone 'Asia/Shanghai')`;
 
 export async function withdrawnToday(sql: Sql): Promise<number> {
   const [r] = await sql`

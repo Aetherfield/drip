@@ -14,7 +14,7 @@
     "directory": "dist",
     "binding": "ASSETS",
     "not_found_handling": "single-page-application",
-    "run_worker_first": ["/api/*", "/r/*"]
+    "run_worker_first": ["/api/*", "/r/*", "/epay/*"]
   },
   "hyperdrive": [
     { "binding": "HYPERDRIVE", "id": "80696b310a56481ca30e4fa2f8134440", "localConnectionString": "postgres://postgres:pg@127.0.0.1:5432/drip_dev" }

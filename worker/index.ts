@@ -4,6 +4,7 @@ import postgres from 'postgres';
 import { addPasswords, adjust, balanceOf, createPacket, grab, kings, MAX_PASSWORDS, type King, mint, refundExpired, upsertUser } from './core.ts';
 import { createDeposit, epayVerify, feeOf, getMerchant, openSecret, payOut, queryOrder, reconcile, reserve, sealSecret, settleDeposit, startWithdraw, watchDeposits, collectOwed, withdrawnToday, type Merchant } from './credit.ts';
 import { createLdcPacket, forgetSecrets, grabLdc, payShare, retryPayouts } from './ldc.ts';
+import { appOf, createKey, newPid, newSecret, MAX_APPS, payOrder, pointsBalance, pointsQuery, pointsTransfer, readUrl, refundOrder, sendNotifies, submitOrder, wayBack } from './open.ts';
 import { MAX_TOTAL, type Rule, formatAmount, hashPassword, parseAmount } from './money.ts';
 import { sign, verify } from './session.ts';
 export { PacketRoom } from './room.ts';
@@ -37,6 +38,66 @@ const app = new Hono<{ Bindings: Env; Variables: { sql: postgres.Sql; uid: numbe
 
 const db = (env: Env) =>
   postgres(env.HYPERDRIVE.connectionString, { max: 5, fetch_types: false, onnotice: () => {} });
+
+const withDb = async (c: C, next: () => Promise<void>) => {
+  const sql = db(c.env);
+  c.set('sql', sql);
+  try { await next(); } finally { c.executionCtx.waitUntil(sql.end()); }
+};
+const opener = (env: Env) => (sealed: string) => openSecret(env.SESSION_SECRET, sealed);
+
+// ---------- for other sites' servers: no cookies, no Origin; their key or signature is the check ----------
+// lafish 三方积分, protocol 1. A crash answers without `result`, which the caller takes as "unknown" and queries.
+app.use('/api/hb/*', withDb);
+for (const [path, f] of [
+  ['balance', (s: postgres.Sql, k: string) => pointsBalance(s, k)], ['transfer', pointsTransfer], ['query', pointsQuery],
+] as const) {
+  app.post(`/api/hb/${path}`, async (c) => {
+    const key = /^Bearer (\S{1,200})$/.exec(c.req.header('Authorization') ?? '')?.[1] ?? '';
+    return c.json(await f(c.get('sql'), key, await c.req.json().catch(() => null)));
+  });
+}
+
+// epay, the same shape as LINUX DO Credit's.
+app.use('/epay/*', withDb);
+async function epayParams(c: C): Promise<Record<string, string>> {
+  const out: Record<string, string> = { ...c.req.query() };
+  if (c.req.method === 'POST') {
+    const json = (c.req.header('Content-Type') ?? '').includes('json');
+    const b = json ? await c.req.json().catch(() => ({})) : await c.req.parseBody().catch(() => ({}));
+    for (const [k, v] of Object.entries(b ?? {})) if (typeof v === 'string' || typeof v === 'number') out[k] = String(v);
+  }
+  return out;
+}
+for (const path of ['/epay/pay/submit.php', '/epay/submit.php']) {
+  app.on(['GET', 'POST'], path, async (c) => {
+    const r = await submitOrder(c.get('sql'), opener(c.env), await epayParams(c), c.env.APP_ORIGIN);
+    if (!r.ok) return c.json({ error_msg: r.msg, data: null }, 400);
+    return c.redirect(`${c.env.APP_ORIGIN}/pay/${r.id}`, 303);
+  });
+}
+const beijing = (d: Date | null) => (d ? new Date(+new Date(d) + 8 * 3600_000).toISOString().slice(0, 19).replace('T', ' ') : '');
+app.get('/epay/api.php', async (c) => {
+  const q = await epayParams(c);
+  const sql = c.get('sql');
+  const pid = await appOf(sql, opener(c.env), q.pid ?? '', q.key ?? '');
+  if (!pid) return c.json({ code: -1, msg: 'pid 或 key 不对' }, 401);
+  const [o] = await sql`select * from pay_orders where pid = ${pid} and (out_trade_no = ${q.out_trade_no ?? ''} or id = ${q.trade_no ?? ''}) limit 1`;
+  if (!o) return c.json({ code: -1, msg: '订单不存在' }, 404);
+  return c.json({
+    code: 1, msg: '查询订单号成功！', trade_no: o.id, out_trade_no: o.out_trade_no, type: 'epay', pid,
+    addtime: beijing(o.created_at), endtime: beijing(o.paid_at), name: o.name, money: formatAmount(o.amount), status: o.status === 'paid' ? 1 : 0,
+  });
+});
+app.post('/epay/api.php', async (c) => {
+  const q = await epayParams(c);
+  const sql = c.get('sql');
+  const pid = await appOf(sql, opener(c.env), q.pid ?? '', q.key ?? '');
+  if (!pid) return c.json({ code: -1, msg: 'pid 或 key 不对' }, 401);
+  const r = await refundOrder(sql, pid, q.trade_no ?? '', parseAmount(q.money ?? ''));
+  if (r === 'ok') return c.json({ code: 1, msg: '退款成功' });
+  return c.json({ code: -1, msg: { missing: '订单不存在或没付过', amount: '只能全额退款，money 要等于原数量', balance: '你的雨额不够退' }[r] }, r === 'missing' ? 404 : 400);
+});
 
 app.use('/api/*', async (c, next) => {
   // Writes must come from our own pages.
@@ -152,14 +213,15 @@ app.get('/api/me', async (c) => {
 app.get('/api/wallet/ledger', async (c) => {
   const uid = needUser(c);
   const rows = await c.get('sql')`
-    select l.id, l.delta, l.balance_after, l.kind, l.ref, l.created_at, p.title, p.code
-    from ledger l left join packets p on p.id::text = l.ref
+    select l.id, l.delta, l.balance_after, l.kind, l.ref, l.created_at, p.title, p.code,
+      t.remark, (select username from users where id = case when l.delta < 0 then t.to_id else t.from_id end) as peer
+    from ledger l left join packets p on p.id::text = l.ref left join transfers t on t.id = l.ref
     where l.user_id = ${uid} order by l.id desc limit 50`;
   return c.json({
     items: rows.map((r) => ({
       id: Number(r.id), delta: formatAmount(r.delta), after: formatAmount(r.balance_after),
       kind: r.kind, at: r.created_at, title: r.title, code: r.code,
-      note: r.kind === 'adjust' ? r.ref : null,
+      note: r.kind === 'adjust' ? r.ref : r.peer ? `@${r.peer}${r.remark ? `（${r.remark}）` : ''}` : null,
     })),
   });
 });
@@ -245,6 +307,128 @@ app.post('/api/credit/withdraw', async (c) => {
   if (!s.ok) throw new HttpError(s.reason === 'min' ? 400 : 409, s.reason);
   const r = await payOut(sql, m.pid!, secret, { id: s.id, userId: uid, username: u.username, gross });
   return c.json({ status: r.status, note: r.note ?? null, net: formatAmount(s.net), balance: formatAmount(await balanceOf(sql, uid)) });
+});
+
+// ---------- 接入: the user's keys and 收款应用 ----------
+app.get('/api/connect', async (c) => {
+  const uid = needUser(c);
+  const sql = c.get('sql');
+  const [keys, apps] = await Promise.all([
+    sql`select id, name, tail, daily_limit, created_at, used_at from api_keys where user_id = ${uid} and revoked_at is null order by created_at desc`,
+    sql`select a.*, (select count(*)::int from pay_orders where pid = a.pid and status = 'paid') as paid,
+          (select coalesce(sum(amount), 0)::bigint from pay_orders where pid = a.pid and status = 'paid') as sum
+        from pay_apps a where owner_id = ${uid} and closed_at is null order by created_at desc`]);
+  return c.json({
+    keys: keys.map((k) => ({ id: k.id, name: k.name, tail: k.tail, limit: k.daily_limit === null ? null : formatAmount(k.daily_limit), at: k.created_at, usedAt: k.used_at })),
+    apps: apps.map((a) => ({ pid: a.pid, name: a.name, homeUrl: a.home_url, notifyUrl: a.notify_url, returnUrl: a.return_url, paid: a.paid, sum: formatAmount(a.sum) })),
+  });
+});
+
+app.post('/api/keys', async (c) => {
+  const uid = needUser(c);
+  const b = (await c.req.json().catch(() => ({}))) as { name?: unknown; limit?: unknown };
+  const name = typeof b.name === 'string' ? b.name.trim() : '';
+  const limit = b.limit === null || b.limit === '' ? null : typeof b.limit === 'string' ? parseAmount(b.limit) || undefined : undefined;
+  if (!name || [...name].length > 30 || limit === undefined) throw new HttpError(400, 'bad_input');
+  const key = await createKey(c.get('sql'), uid, name, limit);
+  if (!key) throw new HttpError(409, 'too_many');
+  return c.json({ key });
+});
+app.delete('/api/keys/:id', async (c) => {
+  const uid = needUser(c);
+  const r = await c.get('sql')`update api_keys set revoked_at = now() where id::text = ${c.req.param('id')} and user_id = ${uid} and revoked_at is null returning id`;
+  if (!r.length) throw new HttpError(404, 'missing');
+  return c.json({ ok: true });
+});
+
+const readApp = (b: any, self: string) => {
+  const name = typeof b?.name === 'string' ? b.name.trim() : '';
+  const home = readUrl(b?.homeUrl, self), notify = readUrl(b?.notifyUrl, self), back = readUrl(b?.returnUrl, self);
+  if (!name || [...name].length > 30 || !home || !notify || !back) throw new HttpError(400, 'bad_input');
+  return { name, home, notify, back };
+};
+app.post('/api/apps', async (c) => {
+  const uid = needUser(c);
+  const a = readApp(await c.req.json().catch(() => null), c.env.APP_ORIGIN);
+  const pid = newPid(), secret = newSecret();
+  const r = await c.get('sql')`
+    insert into pay_apps (pid, owner_id, name, home_url, notify_url, return_url, secret_enc)
+    select ${pid}, ${uid}, ${a.name}, ${a.home}, ${a.notify}, ${a.back}, ${await sealSecret(c.env.SESSION_SECRET, secret)}
+    where (select count(*) from pay_apps where owner_id = ${uid} and closed_at is null) < ${MAX_APPS} returning pid`;
+  if (!r.length) throw new HttpError(409, 'too_many');
+  return c.json({ pid, secret });
+});
+app.post('/api/apps/:pid', async (c) => {
+  const uid = needUser(c);
+  const a = readApp(await c.req.json().catch(() => null), c.env.APP_ORIGIN);
+  const r = await c.get('sql')`update pay_apps set name = ${a.name}, home_url = ${a.home}, notify_url = ${a.notify}, return_url = ${a.back}
+    where pid = ${c.req.param('pid')} and owner_id = ${uid} and closed_at is null returning pid`;
+  if (!r.length) throw new HttpError(404, 'missing');
+  return c.json({ ok: true });
+});
+app.post('/api/apps/:pid/secret', async (c) => {
+  const uid = needUser(c);
+  const secret = newSecret();
+  const r = await c.get('sql')`update pay_apps set secret_enc = ${await sealSecret(c.env.SESSION_SECRET, secret)}
+    where pid = ${c.req.param('pid')} and owner_id = ${uid} and closed_at is null returning pid`;
+  if (!r.length) throw new HttpError(404, 'missing');
+  return c.json({ secret });
+});
+app.delete('/api/apps/:pid', async (c) => {
+  const uid = needUser(c);
+  const r = await c.get('sql')`update pay_apps set closed_at = now() where pid = ${c.req.param('pid')} and owner_id = ${uid} and closed_at is null returning pid`;
+  if (!r.length) throw new HttpError(404, 'missing');
+  return c.json({ ok: true });
+});
+app.get('/api/apps/:pid/orders', async (c) => {
+  const uid = needUser(c);
+  const rows = await c.get('sql')`
+    select o.*, u.username from pay_orders o join pay_apps a on a.pid = o.pid left join users u on u.id = o.payer_id
+    where o.pid = ${c.req.param('pid')} and a.owner_id = ${uid} and o.status <> 'unpaid' order by o.paid_at desc limit 30`;
+  return c.json({ items: rows.map((o) => ({
+    id: o.id, no: o.out_trade_no, name: o.name, amount: formatAmount(o.amount), status: o.status, payer: o.username, at: o.paid_at,
+    notified: o.notified_at !== null, note: o.notify_note, retrying: o.notify_next !== null,
+  })) });
+});
+app.post('/api/apps/:pid/notify/:id', async (c) => {
+  const uid = needUser(c);
+  const sql = c.get('sql');
+  const id = c.req.param('id');
+  const [o] = await sql`select 1 from pay_orders o join pay_apps a on a.pid = o.pid where o.id = ${id} and o.pid = ${c.req.param('pid')} and a.owner_id = ${uid} and o.status = 'paid'`;
+  if (!o) throw new HttpError(404, 'missing');
+  await sendNotifies(sql, opener(c.env), { id, limit: 1 });
+  const [n] = await sql`select notified_at, notify_note from pay_orders where id = ${id}`;
+  return c.json({ ok: n.notify_note === null, note: n.notify_note });
+});
+
+// ---------- /pay/:id, where the visitor decides ----------
+app.get('/api/pay/:id', async (c) => {
+  const uid = c.get('uid');
+  const sql = c.get('sql');
+  const id = c.req.param('id');
+  const [o] = await sql`
+    select o.name, o.amount, o.status, o.payer_id, o.expires_at, o.expires_at <= now() as expired, a.name as app, a.home_url, a.owner_id, a.closed_at, u.username, u.avatar
+    from pay_orders o join pay_apps a on a.pid = o.pid join users u on u.id = a.owner_id where o.id = ${id}`;
+  if (!o || (o.closed_at && o.status === 'unpaid')) throw new HttpError(404, 'missing');
+  const mine = uid !== null && Number(o.payer_id) === uid;
+  return c.json({
+    name: o.name, amount: formatAmount(o.amount), app: o.app, site: new URL(o.home_url).host, owner: { username: o.username, avatar: o.avatar },
+    status: o.status, expired: o.expired, expiresAt: o.expires_at, mine, own: Number(o.owner_id) === uid,
+    back: mine ? await wayBack(sql, opener(c.env), id, uid!) : null,
+  });
+});
+app.post('/api/pay/:id', async (c) => {
+  const uid = needUser(c);
+  const sql = c.get('sql');
+  const id = c.req.param('id');
+  const r = await payOrder(sql, id, uid);
+  if (r !== 'ok') throw new HttpError(r === 'missing' ? 404 : 409, r);
+  // The site hears it now if it can; the cron tries again otherwise. Its own connection: this one closes with the reply.
+  c.executionCtx.waitUntil((async () => {
+    const s = db(c.env);
+    try { await sendNotifies(s, opener(c.env), { id, limit: 1 }); } finally { await s.end(); }
+  })());
+  return c.json({ back: await wayBack(sql, opener(c.env), id, uid), balance: formatAmount(await balanceOf(sql, uid)) });
 });
 
 // ---------- admin ----------
@@ -639,6 +823,7 @@ export default {
         await collectOwed(sql);
         await retryPayouts(sql, (s) => openSecret(env.SESSION_SECRET, s), { limit: 6, waitSeconds: 1500 });
         await forgetSecrets(sql);
+        await sendNotifies(sql, opener(env), { limit: 8 });
       } finally { await sql.end(); }
     })());
   },

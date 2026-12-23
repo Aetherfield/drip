@@ -4,6 +4,7 @@
   import Seg from './Seg.svelte';
   import { api, avatar } from './api';
   import { session, refreshMe, go, theme, setTheme } from './state.svelte';
+  import { pointer, setPointer } from './pointer.svelte';
 
   let open = $state(false);
   let root = $state<HTMLDivElement>();
@@ -52,6 +53,10 @@
         <span class="subhead">外观</span>
         <Seg small label="外观" value={theme.value as 'system' | 'light' | 'dark'} options={THEMES} onpick={setTheme} />
       </div>
+      {#if pointer.possible}<div class="theme">
+        <span class="subhead">鼠标</span>
+        <Seg small label="鼠标" value={pointer.on ? 'ipad' : 'system'} options={[['ipad', '吸附'], ['system', '系统']]} onpick={(v) => setPointer(v === 'ipad')} />
+      </div>{/if}
       <button class="logout" role="menuitem" onclick={logout}><Icon icon={faRightFromBracket} size={15} />退出登录</button>
     </div>
   {/if}
@@ -75,7 +80,7 @@
   .who { display: flex; flex-direction: column; min-width: 0; }
   .items { display: flex; flex-direction: column; padding: 4px 0; box-shadow: inset 0 0.5px 0 var(--sep), inset 0 -0.5px 0 var(--sep); }
   .items button, .logout { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 44px; padding: 0 12px; border-radius: 14px; text-align: left; font-size: 16px; }
-  @media (hover: hover) { .items button:hover, .logout:hover { background: var(--fill); } }
+  @media (hover: hover) { :global(html:not(.ipad-pointer)) .items button:hover, :global(html:not(.ipad-pointer)) .logout:hover { background: var(--fill); } }
   .items button span:nth-of-type(1) { flex: 1; }
   .items :global(svg) { color: var(--label2); }
   .path { font-size: 12px; font-weight: 500; color: var(--label2); }

@@ -185,7 +185,7 @@
   .clear { width: 44px; height: 44px; border-radius: 22px; display: inline-flex; align-items: center; justify-content: center; color: var(--label2); flex: none; }
   .results { position: absolute; left: 0; right: 0; top: 68px; padding: 6px; border-radius: 24px; background: var(--pop); box-shadow: 0 20px 50px rgba(0, 0, 0, 0.2), 0 0 0 0.5px var(--sep); }
   .res { width: 100%; display: flex; align-items: center; gap: 14px; min-height: 56px; padding: 8px 12px; border-radius: 18px; text-align: left; }
-  @media (hover: hover) { .res:hover { background: var(--fill); } }
+  @media (hover: hover) { :global(html:not(.ipad-pointer)) .res:hover { background: var(--fill); } }
   .tag { min-width: 72px; font-size: 14px; color: var(--label2); }
   .txt { flex: 1; display: flex; flex-direction: column; min-width: 0; }
   .hint { margin: 0; padding: 10px 12px; }

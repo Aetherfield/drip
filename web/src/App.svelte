@@ -11,6 +11,8 @@
   import MyMerchant from './pages/MyMerchant.svelte';
   import Connect from './pages/Connect.svelte';
   import Pay from './pages/Pay.svelte';
+  import Pointer from './lib/Pointer.svelte';
+  import { pointer } from './lib/pointer.svelte';
   import Admin from './pages/Admin.svelte';
   import UserMenu from './lib/UserMenu.svelte';
 
@@ -65,6 +67,8 @@
 {:else}
   <main class="page"><h1 class="large-title">找不到这个页面</h1><p><a href="/" style="color: var(--blue)">回首页</a></p></main>
 {/if}
+
+{#if pointer.on && pointer.possible}<Pointer />{/if}
 
 <style>
   /* Capsule nav. Inner items are circles/capsules with radius = 26 - 6 = 20, so corners stay concentric. */

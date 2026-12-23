@@ -1,0 +1,22 @@
+<script lang="ts">
+  import { startPointer } from './pointer.svelte';
+</script>
+
+<div class="dot" aria-hidden="true" {@attach startPointer}></div>
+
+<style>
+  .dot {
+    position: fixed; z-index: 2147483647; left: 0; top: 0; pointer-events: none; opacity: 0;
+    background: rgba(120, 120, 128, 0.5); transition: opacity 0.3s ease, background 0.2s ease; will-change: transform, width, height;
+    view-transition-name: pointer;
+  }
+  .dot:global([data-on='control']) { background: rgba(120, 120, 128, 0.22); }
+  .dot:global([data-on='text']) { background: var(--blue); }
+  .dot:global(.down) { background: rgba(120, 120, 128, 0.62); }
+  .dot:global(.down[data-on='control']) { background: rgba(120, 120, 128, 0.36); }
+  :global(html.ipad-pointer), :global(html.ipad-pointer *) { cursor: none !important; }
+  /* It must not be crossfaded or dragged along when the page changes. */
+  :global(::view-transition-group(pointer)) { animation: none; z-index: 1; }
+  :global(::view-transition-old(pointer)) { display: none; }
+  :global(::view-transition-new(pointer)) { animation: none; }
+</style>

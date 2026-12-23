@@ -2,7 +2,6 @@
   // The list of 口令: any of them opens the same 红包. Pasting several lines makes several rows.
   import { flip } from 'svelte/animate';
   import { slide } from 'svelte/transition';
-  import { faPlus, faXmark } from '@fortawesome/free-solid-svg-icons';
   import { tick } from 'svelte';
   import Icon from './Icon.svelte';
   import { dur, unfold } from './motion';
@@ -49,11 +48,11 @@
       <span class="n num">{i + 1}</span>
       <input bind:value={r.v} maxlength="64" autocomplete="off" spellcheck="false" aria-label="口令 {i + 1}" placeholder={i ? '再加一个口令' : '例如 周末口令2026'} onpaste={(e) => paste(e, i)} onkeydown={(e) => key(e, i)} oninput={() => (left = 0)} />
       {#if r.v}<span class={['footnote num', { bad: size(r.v) < 6 || size(r.v) > 32 }]}>{size(r.v)}/32</span>{/if}
-      {#if rows.length > 1}<button type="button" class="del" aria-label="删除口令 {i + 1}" onclick={() => rows.splice(i, 1)}><Icon icon={faXmark} size={13} /></button>{/if}
+      {#if rows.length > 1}<button type="button" class="del" aria-label="删除口令 {i + 1}" onclick={() => rows.splice(i, 1)}><Icon icon="xmark" size={13} /></button>{/if}
     </div>
   {/each}
 </div>
-{#if rows.length < MAX}<button type="button" class="more" onclick={add}><Icon icon={faPlus} size={13} />再加一个</button>{/if}
+{#if rows.length < MAX}<button type="button" class="more" onclick={add}><Icon icon="plus" size={13} />再加一个</button>{/if}
 {#if left}<p class="footnote bad pad" transition:slide={unfold()}>最多 {MAX} 个，后面 {left} 行没加进来</p>{/if}
 
 <style>

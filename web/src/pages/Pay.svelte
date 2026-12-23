@@ -1,6 +1,5 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { faCheck } from '@fortawesome/free-solid-svg-icons';
   import Icon from '../lib/Icon.svelte';
   import Amount from '../lib/Amount.svelte';
   import { api, ApiError, avatar, loginUrl } from '../lib/api';
@@ -56,7 +55,7 @@
       <div class="sum"><Amount value={o.amount} size={52} /></div>
       <p class="subhead">{o.name}</p>
       {#if o.status === 'paid'}
-        <p class="done"><Icon icon={faCheck} size={14} /> {o.mine ? '付好了' : '这笔已经付过了'}</p>
+        <p class="done"><Icon icon="check" size={14} /> {o.mine ? '付好了' : '这笔已经付过了'}</p>
         {#if o.back}<a class="btn btn-dark" href={o.back}>回到 {new URL(o.back).host}</a>{/if}
         {#if o.dispute}
           <div class="say">

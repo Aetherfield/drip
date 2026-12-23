@@ -3,7 +3,6 @@
   import { flip } from 'svelte/animate';
   import { fly, scale, slide } from 'svelte/transition';
   import { backOut } from 'svelte/easing';
-  import { faLock, faShareNodes, faCheck, faKey, faCrown, faBolt } from '@fortawesome/free-solid-svg-icons';
   import Icon from '../lib/Icon.svelte';
   import Amount from '../lib/Amount.svelte';
   import Passwords from '../lib/Passwords.svelte';
@@ -152,8 +151,8 @@
         {#if mine}
           <span class="footnote">你抢到了</span>
           <Amount value={mine} size={54} {unit} tween from={got ? '0.00' : undefined} />
-          {#if !ldc}<span class="footnote ok"><Icon icon={faCheck} size={11} /> {got ? '已进雨额' : '抢到时已存进雨额'}</span>
-          {:else if p.pay === 'done'}<span class="footnote ok"><Icon icon={faCheck} size={11} /> 已付到你的 Credit，扣完手续费到账</span>
+          {#if !ldc}<span class="footnote ok"><Icon icon="check" size={11} /> {got ? '已进雨额' : '抢到时已存进雨额'}</span>
+          {:else if p.pay === 'done'}<span class="footnote ok"><Icon icon="check" size={11} /> 已付到你的 Credit，扣完手续费到账</span>
           {:else if p.pay === 'failed'}<span class="footnote why">发的人暂时付不出来，这份给你留着，会自动补发</span>
           {:else}<span class="footnote why">在等 Credit 确认</span>{/if}
         {/if}
@@ -181,7 +180,7 @@
     <section class="action">
       {#if !mine && canGrab && session.me?.user && p.hasPassword}
         <div class="pw group" bind:this={pwBox} transition:slide={unfold()}>
-          <label><span class="lock"><Icon icon={faLock} size={14} /></span><input bind:value={pw} placeholder="输入口令" autocomplete="off" onkeydown={(e) => { if (e.key === 'Enter' && !e.isComposing && pw.trim()) take(); }} /></label>
+          <label><span class="lock"><Icon icon="lock" size={14} /></span><input bind:value={pw} placeholder="输入口令" autocomplete="off" onkeydown={(e) => { if (e.key === 'Enter' && !e.isComposing && pw.trim()) take(); }} /></label>
           {#if p.hint}<p class="footnote">提示：<span class="copy">{p.hint}</span></p>{/if}
         </div>
       {/if}
@@ -200,7 +199,7 @@
       <div class="bar"><span style:transform="scaleX({pct / 100})"></span></div>
     </section>
 
-    <button class="btn btn-plain wide share" onclick={share}><Icon icon={copied ? faCheck : faShareNodes} size={16} />{copied ? '链接已复制' : '分享链接'}</button>
+    <button class="btn btn-plain wide share" onclick={share}><Icon icon={copied ? 'check' : 'share'} size={16} />{copied ? '链接已复制' : '分享链接'}</button>
 
     {#if p.isSender && ldc && (p.unpaid > 0 || p.paused)}
       <section class="stuck" transition:slide={unfold()}>
@@ -219,7 +218,7 @@
             <div class="two"><button class="btn btn-plain" onclick={() => (adding = false)}>算了</button><button class="btn btn-dark" disabled={!!extraBad} onclick={addMore}>加进去</button></div>
           </div>
         {:else}
-          <button class="row add" onclick={() => { adding = true; added = ''; }}><Icon icon={faKey} size={15} />再加几个口令</button>
+          <button class="row add" onclick={() => { adding = true; added = ''; }}><Icon icon="key" size={15} />再加几个口令</button>
         {/if}
       </div>
       <p class="footnote under">{added || '口令只存了哈希，加过的看不到原文。'}</p>
@@ -229,7 +228,7 @@
       <div class={['king', { luck }]} in:scale={{ start: 0.7, duration: dur(560), delay: dur(i * 140), easing: backOut }}>
         <span class="face2">
           {#if avatar(k.avatar, 96)}<img src={avatar(k.avatar, 96)} alt="" />{:else}<span class="ph">{k.username[0]}</span>{/if}
-          <span class="mark"><Icon icon={luck ? faCrown : faBolt} size={12} /></span>
+          <span class="mark"><Icon icon={luck ? 'crown' : 'bolt'} size={12} /></span>
         </span>
         <span class="title">{title}</span>
         <span class="name">{k.username}</span>

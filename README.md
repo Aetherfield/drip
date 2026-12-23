@@ -75,7 +75,7 @@ DATABASE_URL=postgres://localhost/drip_test npm test
 ## 致谢
 
 - 社区：[LINUX DO](https://linux.do)，本项目认可并感谢 LINUX DO 社区
-- 图标：[Font Awesome Free](https://fontawesome.com)，CC BY 4.0
+- 图标：[Framework7 Icons](https://framework7.io/icons/)、[Ionicons](https://ionic.io/ionicons)、[Phosphor](https://phosphoricons.com)，都是 MIT；另外几个是自己画的
 - 数字字体：[JetBrains Mono](https://www.jetbrains.com/lp/mono/)，SIL OFL 1.1
 - 首页背景图：[Pexels](https://www.pexels.com)
 

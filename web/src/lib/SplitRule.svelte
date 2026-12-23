@@ -1,6 +1,5 @@
 <script lang="ts">
   // Pick how a 拼手气 红包 is cut, and see one example made by the very code the server runs.
-  import { faDice } from '@fortawesome/free-solid-svg-icons';
   import { slide } from 'svelte/transition';
   import Icon from './Icon.svelte';
   import Seg from './Seg.svelte';
@@ -37,7 +36,7 @@
   {#if bars.length > 1}
     <button type="button" class="demo" onclick={() => roll++} aria-label="再随机一个例子">
       <span class="bars" aria-hidden="true">{#each bars as x, i (i)}<i class={{ top: x === top }} style="height:{Math.max(4, (x / top) * 100)}%"></i>{/each}</span>
-      <span class="footnote cap"><Icon icon={faDice} size={12} /> 举个例子：最大 {f(top)}，最小 {f(Math.min(...shares))}。点一下换一组，发出时会重新随机</span>
+      <span class="footnote cap"><Icon icon="dice" size={12} /> 举个例子：最大 {f(top)}，最小 {f(Math.min(...shares))}。点一下换一组，发出时会重新随机</span>
     </button>
   {/if}
 </div>

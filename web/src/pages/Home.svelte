@@ -1,8 +1,8 @@
 <script lang="ts">
   import { fly } from 'svelte/transition';
   import { cubicOut } from 'svelte/easing';
-  import { faLink, faComments, faKey, faXmark, faTableCellsLarge, faPlus, faDroplet, faClockRotateLeft, faTerminal } from '@fortawesome/free-solid-svg-icons';
   import Icon from '../lib/Icon.svelte';
+  import type { IconName } from '../lib/icons';
   import RollText from '../lib/RollText.svelte';
   import Ripples from '../lib/Ripples.svelte';
   import { shake } from '../lib/motion';
@@ -12,10 +12,10 @@
   import { go, session } from '../lib/state.svelte';
 
   // The box takes three things: a 红包 link, a forum topic link, or a 口令. Plus / commands.
-  const MODES = [
-    { icon: faLink, what: '红包链接', does: '打开红包' },
-    { icon: faComments, what: '帖子链接', does: '查看帖子里的红包' },
-    { icon: faKey, what: '口令', does: '领取红包' },
+  const MODES: { icon: IconName; what: string; does: string }[] = [
+    { icon: 'link', what: '红包链接', does: '打开红包' },
+    { icon: 'bubbles', what: '帖子链接', does: '查看帖子里的红包' },
+    { icon: 'key', what: '口令', does: '领取红包' },
   ];
   let mode = $state(0);
   let q = $state('');
@@ -110,7 +110,7 @@
     <label class="field glass" bind:this={field}>
       <span class="lead">
         {#if q}
-          <Icon icon={kind.type === 'cmd' ? faTerminal : kind.type === 'topic' ? faComments : kind.type === 'password' ? faKey : faLink} size={17} />
+          <Icon icon={kind.type === 'cmd' ? 'terminal' : kind.type === 'topic' ? 'bubbles' : kind.type === 'password' ? 'key' : 'link'} size={17} />
         {:else}
           {#key mode}<span class="swap" in:fly={{ y: 10, duration: 350, easing: cubicOut }} out:fly={{ y: -10, duration: 250 }}><Icon icon={MODES[mode].icon} size={17} /></span>{/key}
         {/if}
@@ -121,7 +121,7 @@
           <span class="ph" aria-hidden="true">输入<RollText text={MODES[mode].what} /><RollText text={MODES[mode].does} /><span class="tail">，或输入 / 使用命令</span></span>
         {/if}
       </span>
-      {#if q}<button type="button" class="clear" aria-label="清空" onclick={() => { q = ''; found = null; note = ''; }}><Icon icon={faXmark} size={14} /></button>{/if}
+      {#if q}<button type="button" class="clear" aria-label="清空" onclick={() => { q = ''; found = null; note = ''; }}><Icon icon="xmark" size={14} /></button>{/if}
     </label>
 
     {#if commands.length || (list && list.length) || hint}
@@ -151,10 +151,10 @@
   </form>
 
   <nav class="actions" aria-label="快捷入口">
-    <a href="/square" class="rise" style="--i:2"><span class="circle glass"><Icon icon={faTableCellsLarge} size={22} /></span>广场</a>
-    <a href="/send" class="rise" style="--i:3"><span class="circle glass"><Icon icon={faPlus} size={22} /></span>发红包</a>
-    <a href="/wallet" class="rise" style="--i:4"><span class="circle glass"><Icon icon={faDroplet} size={22} /></span>雨额</a>
-    <a href="/wallet" class="rise" style="--i:5"><span class="circle glass"><Icon icon={faClockRotateLeft} size={22} /></span>记录</a>
+    <a href="/square" class="rise" style="--i:2"><span class="circle glass"><Icon icon="grid" size={22} /></span>广场</a>
+    <a href="/send" class="rise" style="--i:3"><span class="circle glass"><Icon icon="plus" size={22} /></span>发红包</a>
+    <a href="/wallet" class="rise" style="--i:4"><span class="circle glass"><Icon icon="drop" size={22} /></span>雨额</a>
+    <a href="/wallet" class="rise" style="--i:5"><span class="circle glass"><Icon icon="history" size={22} /></span>记录</a>
   </nav>
 </main>
 

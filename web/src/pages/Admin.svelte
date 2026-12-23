@@ -1,6 +1,5 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { faMagnifyingGlass } from '@fortawesome/free-solid-svg-icons';
   import Icon from '../lib/Icon.svelte';
   import Seg from '../lib/Seg.svelte';
   import Disputes from '../lib/Disputes.svelte';
@@ -89,7 +88,7 @@
     {/if}
 
     {#if tab === 'users'}
-      <label class="search group"><Icon icon={faMagnifyingGlass} size={14} /><input bind:value={q} placeholder="用户名或 ID" /></label>
+      <label class="search group"><Icon icon="search" size={14} /><input bind:value={q} placeholder="用户名或 ID" /></label>
       <div class="group">
         {#each users as u, i (u.id)}
           <button class={["row rise", { sel: picked?.id === u.id }]} style="--i:{Math.min(i, 12)}" onclick={() => { picked = u; msg = ''; }}>

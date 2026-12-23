@@ -1,5 +1,4 @@
 <script lang="ts">
-  import { faMinus, faPlus } from '@fortawesome/free-solid-svg-icons';
   import Icon from '../lib/Icon.svelte';
   import Amount from '../lib/Amount.svelte';
   import Passwords from '../lib/Passwords.svelte';
@@ -93,9 +92,9 @@
       <label class="row"><span class="k">总额</span><input class="num big" inputmode="decimal" bind:value={total} />{#if ldc}<span class="footnote">LDC</span>{:else}<span class="drop" aria-hidden="true"></span>{/if}</label>
       <div class="row"><span class="k">份数</span>
         <span class="stepper">
-          <button type="button" aria-label="少一份" onclick={() => step(-1)}><Icon icon={faMinus} size={14} /></button>
+          <button type="button" aria-label="少一份" onclick={() => step(-1)}><Icon icon="minus" size={14} /></button>
           <input class="num" inputmode="numeric" aria-label="份数" value={count} oninput={(e) => step(Number((e.target as HTMLInputElement).value || 1) - count)} />
-          <button type="button" aria-label="多一份" onclick={() => step(1)}><Icon icon={faPlus} size={14} /></button>
+          <button type="button" aria-label="多一份" onclick={() => step(1)}><Icon icon="plus" size={14} /></button>
         </span>
       </div>
       <label class="row"><span class="k">祝福</span><input bind:value={title} maxlength="40" placeholder="冬至快乐，见者有份" /></label>

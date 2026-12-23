@@ -10,7 +10,7 @@
 
   type Key = { id: string; name: string; tail: string; limit: string | null; at: string; usedAt: string | null };
   type App = { pid: string; name: string; homeUrl: string; notifyUrl: string; returnUrl: string; paid: number; sum: string };
-  type Order = { id: string; no: string; name: string; amount: string; status: 'paid' | 'refunded'; payer: string; at: string; notified: boolean; note: string | null; retrying: boolean };
+  type Order = { id: string; no: string; name: string; amount: string; status: 'paid' | 'refunded'; disputed: boolean; payer: string; at: string; notified: boolean; note: string | null; retrying: boolean };
   let tab = $state<'keys' | 'apps'>('keys');
   let d = $state<{ keys: Key[]; apps: App[] } | null>(null);
   let made = $state<[string, string][] | null>(null);
@@ -123,7 +123,7 @@
             {#if shown === a.pid}<div transition:slide={unfold()}>
               {#if !orders}<div class="row footnote">在读…</div>
               {:else}{#each orders as o (o.id)}
-                <div class="row line"><span class="grow"><span>{o.name}</span><span class="footnote">{o.payer} · {when(o.at)} · {o.status === 'refunded' ? '已退款' : o.notified ? '已通知' : `没通知到（${o.note ?? '在发'}）${o.retrying ? '，会重试' : ''}`}</span></span>
+                <div class="row line"><span class="grow"><span>{o.name}</span><span class="footnote">{o.payer} · {when(o.at)} · {o.status === 'refunded' ? '已退款' : o.disputed ? '买家发起了争议，去雨额页处理' : o.notified ? '已通知' : `没通知到（${o.note ?? '在发'}）${o.retrying ? '，会重试' : ''}`}</span></span>
                   {#if o.status === 'paid' && !o.notified}<button class="small" onclick={() => tell(a, o)}>再通知</button>{/if}<Amount value={o.amount} /></div>
               {:else}<div class="row line footnote">还没有人付过。</div>{/each}{/if}
               {#if told}<p class="footnote under" role="status">{told}</p>{/if}
@@ -135,7 +135,7 @@
           {#each [['易支付地址', 'https://drip.abnt.it/epay'], ['下单', 'https://drip.abnt.it/epay/pay/submit.php'], ['查单（GET）、退款（POST）', 'https://drip.abnt.it/epay/api.php']] as [k, v] (k)}
             <div class="row"><span class="grow"><span class="footnote">{k}</span><span class="num v">{v}</span></span></div>
           {/each}
-          <div class="row small-text">type 填 epay，签名用 MD5。付完会 GET 你的通知地址，要回 success，没回会再试 5 次。没付的订单 30 分钟过期。</div>
+          <div class="row small-text">type 填 epay，签名用 MD5。付完会 GET 你的通知地址，要回 success，没回会再试 5 次。没付的订单 30 分钟过期。买家 7 天内可以发起争议，你 7 天没处理就自动退款；争议中查单的 status 是 0。</div>
         </div>
       {/if}
       {#if msg}<p class="footnote bad under" role="status">{msg}</p>{/if}

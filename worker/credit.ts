@@ -165,12 +165,12 @@ export async function takeBack(sql: Sql, id: string): Promise<boolean> {
   }) as Promise<boolean>;
 }
 
-/** The payer withdrew the dispute and the order is paid again: undo takeBack. */
-export async function giveBack(sql: Sql, id: string): Promise<boolean> {
+/** The payer withdrew the dispute and the order is paid again, or the owner refused it (`rejected`): undo takeBack. */
+export async function giveBack(sql: Sql, id: string, rejected = false): Promise<boolean> {
   return sql.begin(async (tx) => {
     const t = tx as unknown as Sql;
     const [o] = await t`
-      update credit_orders set status = 'done', disputed_at = null, checked_at = now()
+      update credit_orders set status = 'done', disputed_at = null, released_at = null, checked_at = now(), rejected_at = case when ${rejected} then now() end
       where id = ${id} and dir = 'in' and status = 'disputed' returning user_id, gross`;
     if (!o) return false;
     const [w] = await t`select balance, owed from wallets where user_id = ${o.user_id} for update`;
@@ -197,7 +197,7 @@ export async function collectOwed(sql: Sql) {
 export async function watchDeposits(sql: Sql, pid: string, secret: string, opt: { userId?: number; limit: number }, f: typeof fetch = fetch) {
   const rows = await sql`
     select id, status from credit_orders
-    where dir = 'in' and status in ('done', 'disputed') and done_at > now() - interval '15 days'
+    where dir = 'in' and status in ('done', 'disputed') and rejected_at is null and done_at > now() - interval '15 days'
       and (${opt.userId ?? null}::bigint is null or user_id = ${opt.userId ?? null})
     order by checked_at nulls first limit ${opt.limit}`;
   await Promise.all(rows.map(async (o) => {

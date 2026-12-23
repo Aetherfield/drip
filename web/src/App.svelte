@@ -18,6 +18,7 @@
 
   const code = $derived(/^\/r\/([a-z0-9]{4,16})\/?$/.exec(route.path)?.[1] ?? null);
   const payId = $derived(/^\/pay\/(drip_p_[0-9a-f]{32})\/?$/.exec(route.path)?.[1] ?? null);
+  const alert = $derived(!!(session.me?.notices?.length || session.me?.claims?.length));
   // The 红包 page names itself once it has loaded.
   const TITLES: Record<string, string> = { '/': 'Drip 红包', '/square': '广场 · Drip', '/send': '发红包 · Drip', '/wallet': '雨额 · Drip', '/merchant': 'LDC 商户 · Drip', '/connect': '接入 · Drip', '/admin': '管理后台 · Drip' };
   $effect(() => { if (!code) document.title = payId ? '付款 · Drip' : TITLES[route.path] ?? 'Drip 红包'; });
@@ -36,7 +37,7 @@
   </a>
   <span class="spacer"></span>
   {#if session.me?.user}
-    <a href="/wallet" class="pill" aria-label="雨额 {session.me.balance}"><Amount value={session.me.balance ?? '0.00'} tween /></a>
+    <a href="/wallet" class="pill" aria-label="雨额 {session.me.balance}{alert ? '，有争议要看' : ''}">{#if alert}<i class="alert"></i>{/if}<Amount value={session.me.balance ?? '0.00'} tween /></a>
     <UserMenu />
   {:else if !session.loading}
     <a href={loginUrl()} class="pill login">用 LINUX DO 登录</a>
@@ -81,5 +82,6 @@
   .nav.scrolled { box-shadow: 0 10px 34px rgba(0, 0, 0, 0.2), inset 0 0.5px 0 var(--shine); }
   .spacer { flex: 1; }
   .pill { display: inline-flex; align-items: center; height: 40px; padding: 0 16px; border-radius: 20px; background: var(--fill); font-size: 16px; }
+  .alert { width: 9px; height: 9px; margin-right: 8px; border-radius: 50%; background: var(--red); flex: none; }
   .pill.login { background: var(--ink); color: var(--on-ink); font-weight: 600; font-size: 15px; }
 </style>

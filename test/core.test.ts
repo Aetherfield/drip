@@ -3,7 +3,7 @@ import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import postgres from 'postgres';
 import { readFileSync, readdirSync } from 'node:fs';
-import { createPacket, grab, mint, upsertUser, balanceOf, refundExpired } from '../worker/core.ts';
+import { adjust, createPacket, grab, mint, upsertUser, balanceOf, refundExpired } from '../worker/core.ts';
 import { split, bandRange, MAX_TOTAL, parseAmount, formatAmount } from '../worker/money.ts';
 
 const url = process.env.DATABASE_URL;
@@ -486,71 +486,143 @@ test('收款应用: sign, pay once, notify until heard, refund once', { skip: !s
   await ledgerOk(db);
 });
 
-test('争议追踪: through transfers and 红包 to the last holder, who cannot 转出 it', { skip: !sql }, async () => {
+test('争议追踪: the 💧 is frozen in whoever holds it, all of it, everywhere', { skip: !sql }, async () => {
   const db = sql!;
-  const { traceDisputes, heldFor } = await import('../worker/trace.ts');
-  const { createDeposit, getMerchant, settleDeposit, takeBack, giveBack, startWithdraw, failWithdraw } = await import('../worker/credit.ts');
-  const { createKey, pointsTransfer } = await import('../worker/open.ts');
+  const { traceDisputes, heldFor, noticesFor } = await import('../worker/trace.ts');
+  const { createDeposit, getMerchant, settleDeposit, takeBack, giveBack, collectOwed, startWithdraw, failWithdraw } = await import('../worker/credit.ts');
+  const { createKey, pointsTransfer, pointsBalance, payOrder, refundOrder } = await import('../worker/open.ts');
   await db`update merchant set pid = 'p', secret_enc = 'x', deposit_on = true, withdraw_on = true, daily_out = 100000000, fee_in = 12`;
-  for (let i = 400; i < 470; i++) await upsertUser(db, user(i));
+  for (let i = 400; i < 480; i++) await upsertUser(db, user(i));
   const m = await getMerchant(db);
   const deposit = async (uid: number, gross: number) => { const d = await createDeposit(db, m, 's', uid, gross, 'https://x'); assert.ok(await settleDeposit(db, d.id, gross, 't')); return d.id; };
   const keys = new Map<number, string>(); let n = 0;
-  const pay = async (from: number, to: number, amount: number) => {
-    if (!keys.has(from)) keys.set(from, (await createKey(db, from, 'k', null))!);
-    assert.equal((await pointsTransfer(db, keys.get(from)!, { out_trade_no: `tr${n++}`, to: { id: to }, amount: String(amount) })).result, 'ok');
-  };
-  const of = async (payer: number) => (await traceDisputes(db)).find((c) => c.userId === payer);
+  const keyOf = async (u: number) => keys.get(u) ?? keys.set(u, (await createKey(db, u, 'k', null))!).get(u)!;
+  const pay = async (from: number, to: number, amount: number) =>
+    (await pointsTransfer(db, await keyOf(from), { out_trade_no: `tr${n++}`, to: { id: to }, amount: String(amount) })).result;
+  const of = async (payer: number) => (await traceDisputes(db)).find((c) => c.userId === payer)!;
+  const out = async (u: number, x: number) => { const r = await startWithdraw(db, u, x, await heldFor(db, u)); return r.ok ? 'ok' : r.reason; };
   const base = { title: 'x', passwords: [], public: false, openAt: null, ttlHours: 1 };
+
+  // They still have it: taken straight from their wallet, nobody else is touched.
+  await mint(db, 470, 100_00);
+  const own = await deposit(470, 30_00);
+  assert.equal(await pay(470, 471, 20_00), 'ok');
+  assert.ok(await takeBack(db, own));
+  assert.equal(await balanceOf(db, 470), 76_40); assert.equal(await heldFor(db, 471), 0);
 
   // 400 → 401 → a 红包 split between 402 and 403 → 402 passes theirs on to 404
   const id = await deposit(400, 100_00); // 88.00 arrives
   await mint(db, 402, 5_00); await mint(db, 404, 7_00);
-  await pay(400, 401, 88_00);
+  assert.equal(await pay(400, 401, 88_00), 'ok');
   const pk = (await createPacket(db, { ...base, senderId: 401, kind: 'equal', total: 88_00, count: 2 }))!;
   for (const u of [402, 403]) assert.ok((await grab(db, pk.code, u)).ok);
-  await pay(402, 404, 44_00);
-  const w = await startWithdraw(db, 403, 40_00); assert.ok(w.ok);  // gone before the dispute
+  assert.equal(await pay(402, 404, 44_00), 'ok');
+  assert.equal(await out(403, 40_00), 'ok');                        // gone before the dispute
   const f = await startWithdraw(db, 404, 1_00); assert.ok(f.ok); await failWithdraw(db, f.id, 'x'); // came back
-  assert.equal(await heldFor(db, 404), 0, 'nothing disputed, nothing held');
+  assert.equal(await heldFor(db, 404), 0, 'nothing disputed, nothing frozen');
 
   assert.ok(await takeBack(db, id));
-  const c = (await of(400))!;
+  const c = await of(400);
   assert.equal(c.disputed, 88_00); assert.equal(c.owed, 100_00);
   assert.deepEqual(c.holders.map((h) => [h.userId, h.here, h.gone, h.held]).sort(), [[403, 4_00, 40_00, 4_00], [404, 44_00, 0, 44_00]]);
   assert.deepEqual(c.holders.find((h) => h.userId === 404)!.path, [400, 401, 402, 404]);
   assert.equal(await heldFor(db, 402), 0, 'passed on: the middleman is free');
+  const [note] = await noticesFor(db, 404);
+  assert.equal(note.payer, 'u400'); assert.deepEqual(note.via, ['u402']); assert.equal((await noticesFor(db, 402)).length, 0);
+  assert.equal((await noticesFor(db, 403))[0].packets[0].code, pk.code);
 
-  // 404 has 51.00, of which 44.00 is held
-  assert.deepEqual(await startWithdraw(db, 404, 8_00, await heldFor(db, 404)), { ok: false, reason: 'held' });
-  assert.deepEqual(await startWithdraw(db, 404, 60_00, await heldFor(db, 404)), { ok: false, reason: 'balance' });
-  assert.ok((await startWithdraw(db, 404, 7_00, await heldFor(db, 404))).ok, 'their own 💧 still leaves');
-  assert.deepEqual(await startWithdraw(db, 404, 1_00, await heldFor(db, 404)), { ok: false, reason: 'held' }, 'and does not loosen the hold');
-  // moving it to another account moves the hold
-  await pay(404, 405, 44_00);
-  assert.equal(await heldFor(db, 404), 0); assert.equal(await heldFor(db, 405), 44_00);
+  // 404 has 51.00, 44.00 of it frozen: no 转出, no transfer, no 红包 beyond the other 7.00
+  assert.equal(((await pointsBalance(db, await keyOf(404))) as any).available, '700');
+  assert.equal(await out(404, 8_00), 'held'); assert.equal(await out(404, 60_00), 'balance');
+  assert.equal(await pay(404, 405, 8_00), 'insufficient');
+  assert.equal(await createPacket(db, { ...base, senderId: 404, kind: 'equal', total: 8_00, count: 1 }, await heldFor(db, 404)), null);
+  assert.equal(await out(404, 1_00), 'ok');
+  assert.equal(await pay(404, 405, 2_00), 'ok');
+  assert.ok(await createPacket(db, { ...base, senderId: 404, kind: 'equal', total: 4_00, count: 1 }, await heldFor(db, 404)));
+  assert.equal(await heldFor(db, 404), 44_00, 'spending their own does not loosen the freeze');
+  assert.equal(await heldFor(db, 405), 0, 'and does not freeze whoever they paid');
+  assert.equal(await pay(404, 405, 1), 'insufficient');
+
   await db`update credit_orders set released_at = now() where id = ${id}`;
-  assert.equal(await heldFor(db, 405), 0);
+  assert.equal(await heldFor(db, 404), 0);
   await db`update credit_orders set released_at = null where id = ${id}`;
-  // half paid off: holds shrink with the debt; withdrawn dispute: gone
-  await db`update wallets set owed = 4400 where user_id = 400`;
-  assert.equal(await heldFor(db, 405), 22_00);
-  await db`update wallets set owed = 10000 where user_id = 400`;
-  assert.ok(await giveBack(db, id));
-  assert.equal(await heldFor(db, 405), 0);
+  // The payer pays it back: free again.
+  await mint(db, 400, 100_00); await collectOwed(db);
+  assert.equal(await heldFor(db, 404), 0);
 
-  // scattered over 50 people: nobody is held; and a ring of transfers ends
+  // The owner refuses the dispute at Credit.
   const id2 = await deposit(410, 100_00);
   const big = (await createPacket(db, { ...base, senderId: 410, kind: 'equal', total: 88_00, count: 50 }))!;
   for (let i = 0; i < 50; i++) assert.ok((await grab(db, big.code, 415 + i)).ok);
   assert.ok(await takeBack(db, id2));
-  const s = (await of(410))!;
-  assert.ok(s.holders.every((h) => h.held === 0)); assert.equal(s.scattered + s.holders.reduce((a, h) => a + h.here, 0), 88_00);
+  assert.equal((await of(410)).holders.reduce((a, h) => a + h.held, 0), 88_00, 'scattered over 50 people: all of it is frozen');
+  assert.ok(await giveBack(db, id2, true));
+  assert.equal(await heldFor(db, 420), 0);
+  const { watchDeposits } = await import('../worker/credit.ts');
+  await watchDeposits(db, 'p', 's', { userId: 410, limit: 9 }, (async () => { throw new Error('must not ask again'); }) as any);
+
+  // round and round between two people
   const id3 = await deposit(411, 100_00);
   for (let i = 0; i < 5; i++) { await pay(411, 412, 88_00); await pay(412, 411, 88_00); }
   await pay(411, 412, 88_00);
   assert.ok(await takeBack(db, id3));
   assert.equal(await heldFor(db, 412), 88_00);
-  await db`update wallets set owed = 0 where user_id in (410, 411)`;
+
+  // A seller is told which order to undo, and refunding it is allowed and unfreezes them.
+  const id4 = await deposit(465, 100_00);
+  await db`insert into pay_apps (pid, owner_id, name, home_url, notify_url, return_url, secret_enc) values ('p2', 466, '节点', 'https://n.test/', 'https://n.test/n', 'https://n.test/b', 'sec')`;
+  await db`insert into pay_orders (id, pid, out_trade_no, name, amount, notify_url, return_url, expires_at) values ('o2', 'p2', 'N7', '一个月', 8800, 'https://n.test/n', 'https://n.test/b', now() + interval '1 hour')`;
+  assert.equal(await payOrder(db, 'o2', 465), 'ok');
+  assert.ok(await takeBack(db, id4)); await mint(db, 466, 50_00);
+  const [sale] = await noticesFor(db, 466);
+  assert.equal(sale.held, 88_00); assert.equal(sale.orders[0].no, 'N7'); assert.equal(sale.orders[0].buyer, 'u465');
+  assert.equal(await refundOrder(db, 'p2', 'o2', 88_00), 'ok'); await collectOwed(db);
+  assert.equal(await heldFor(db, 466), 0); assert.equal(await balanceOf(db, 466), 50_00, 'the fee the payer lost is not the seller\'s to cover');
+
+  await db`update wallets set owed = 0`;
+  await ledgerOk(db);
+});
+
+test('收款争议: frozen while open, silence refunds, a seller without 💧 pays when they have it', { skip: !sql }, async () => {
+  const db = sql!;
+  const { payOrder, openDispute, withdrawDispute, refuseDispute, refundSilent } = await import('../worker/open.ts');
+  const { heldFor } = await import('../worker/trace.ts');
+  for (const i of [500, 501, 502]) await upsertUser(db, user(i));
+  await mint(db, 501, 100_00);
+  await db`insert into pay_apps (pid, owner_id, name, home_url, notify_url, return_url, secret_enc) values ('p3', 500, 's', 'https://n.test/', 'https://n.test/n', 'https://n.test/b', 'sec')`;
+  let k = 0;
+  const buy = async (payer = 501) => {
+    const id = `d${k++}`;
+    await db`insert into pay_orders (id, pid, out_trade_no, name, amount, notify_url, return_url, expires_at) values (${id}, 'p3', ${id}, 'x', 1000, 'https://n.test/n', 'https://n.test/b', now() + interval '1 hour')`;
+    assert.equal(await payOrder(db, id, payer), 'ok'); return id;
+  };
+  const a = await buy();
+  assert.equal(await openDispute(db, a, 502, 'not mine'), false);
+  assert.equal(await openDispute(db, a, 501, '没发货'), true);
+  assert.equal(await openDispute(db, a, 501, 'again'), false);
+  assert.equal(await heldFor(db, 500), 10_00);
+  assert.equal(await withdrawDispute(db, a, 502), false); assert.equal(await withdrawDispute(db, a, 501), true);
+  assert.equal(await heldFor(db, 500), 0);
+  assert.equal(await openDispute(db, a, 501, '还是没发'), true);
+  assert.equal(await refuseDispute(db, a, 501, 'x'), false, 'only the seller refuses'); assert.equal(await refuseDispute(db, a, 500, '发了'), true);
+  assert.equal(await heldFor(db, 500), 0); assert.equal(await openDispute(db, a, 501, 'third'), false, 'refused is final');
+
+  const b = await buy();
+  await db`update pay_orders set paid_at = now() - interval '8 days' where id = ${b}`;
+  assert.equal(await openDispute(db, b, 501, 'late'), false);
+
+  // The seller spends everything, then says nothing for a week.
+  const c = await buy();
+  await adjust(db, 500, -(await balanceOf(db, 500)), 'spent');
+  assert.equal(await openDispute(db, c, 501, 'c'), true);
+  assert.equal(await refundSilent(db, 10), 0, 'not due yet');
+  await db`update pay_orders set dispute_at = now() - interval '8 days' where id = ${c}`;
+  assert.equal(await refundSilent(db, 10), 0, 'nothing to take');
+  await mint(db, 500, 4_00); assert.equal(await refundSilent(db, 10), 0);
+  assert.equal(await createPacket(db, { senderId: 500, kind: 'equal', title: 'x', total: 1_00, count: 1, passwords: [], public: false, openAt: null, ttlHours: 1 }, await heldFor(db, 500)), null, 'new income is frozen for it');
+  await mint(db, 500, 6_00);
+  const before = await balanceOf(db, 501);
+  assert.equal(await refundSilent(db, 10), 1);
+  assert.equal(await balanceOf(db, 501), before + 10_00); assert.equal(await balanceOf(db, 500), 0); assert.equal(await heldFor(db, 500), 0);
   await ledgerOk(db);
 });

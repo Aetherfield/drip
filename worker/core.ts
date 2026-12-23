@@ -40,15 +40,15 @@ export type NewPacket = {
   topicId?: number | null;
 };
 
-/** Debit the sender and create the packet with its shares. null = not enough 💧, or the account owes some. */
-export async function createPacket(sql: Sql, p: NewPacket): Promise<{ id: string; code: string } | null> {
+/** Debit the sender and create the packet with its shares. null = not enough 💧, or the account owes some. `held`: frozen 💧 that must stay. */
+export async function createPacket(sql: Sql, p: NewPacket, held = 0): Promise<{ id: string; code: string } | null> {
   const amounts = split(p.total, p.count, p.kind, p.rule);
   const idx = amounts.map((_, i) => i);
   const code = newCode();
   const rows = await sql`
     with debit as (
       update wallets set balance = balance - ${p.total}
-      where user_id = ${p.senderId} and balance >= ${p.total} and owed = 0
+      where user_id = ${p.senderId} and balance >= ${p.total + held} and owed = 0
       returning balance
     ), pk as (
       insert into packets (code, sender_id, kind, title, total, count, passwords, hint, public, open_at, expires_at, topic_id, rule, spread)

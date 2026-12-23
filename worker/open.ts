@@ -5,6 +5,7 @@ import { createHash, timingSafeEqual } from 'node:crypto';
 import type { Sql } from 'postgres';
 import { epaySign, epayVerify, today } from './credit.ts';
 import { formatAmount, parseAmount } from './money.ts';
+import { heldFor } from './trace.ts';
 
 const hex = () => crypto.randomUUID().replaceAll('-', '');
 const sha256 = (s: string) => createHash('sha256').update(s).digest('hex');
@@ -19,12 +20,14 @@ async function settled<T>(sql: Sql, f: (t: Sql) => Promise<T>): Promise<T> {
 
 type Move = { from: number; to: number; amount: number; via: 'points' | 'pay' | 'refund'; remark: string; keyId?: string; outTradeNo?: string };
 /** Move 💧 inside a transaction: wallets in id order, two ledger rows, one transfer. To oneself: the record alone. */
-async function move(t: Sql, m: Move): Promise<{ ok: true; id: string } | { ok: false; reason: 'balance' | 'frozen' | 'no_recipient' }> {
+async function move(t: Sql, m: Move): Promise<{ ok: true; id: string } | { ok: false; reason: 'balance' | 'held' | 'frozen' | 'no_recipient' }> {
   const ws = await t`select user_id, balance, owed from wallets where user_id = ${m.from} or user_id = ${m.to} order by user_id for update`;
   const from = ws.find((w) => Number(w.user_id) === m.from);
   if (!ws.some((w) => Number(w.user_id) === m.to)) return { ok: false, reason: 'no_recipient' };
   if (!from || Number(from.owed) > 0) return { ok: false, reason: 'frozen' };
   if (BigInt(from.balance) < BigInt(m.amount)) return { ok: false, reason: 'balance' };
+  // Frozen 💧 stays, unless it goes back to the very person whose dispute froze it.
+  if (m.from !== m.to && BigInt(from.balance) < BigInt(m.amount + (await heldFor(t, m.from, m.to)))) return { ok: false, reason: 'held' };
   const id = `drip_t_${hex()}`;
   await t`insert into transfers (id, from_id, to_id, amount, via, key_id, out_trade_no, remark)
     values (${id}, ${m.from}, ${m.to}, ${m.amount}, ${m.via}, ${m.keyId ?? null}, ${m.outTradeNo ?? null}, ${m.remark})`;
@@ -59,7 +62,8 @@ async function readKey(t: Sql, key: string): Promise<Key | null> {
     from api_keys k join users u on u.id = k.user_id join wallets w on w.user_id = k.user_id
     where k.hash = ${sha256(key)} and k.revoked_at is null`;
   if (!k) return null;
-  let available = Number(k.owed) > 0 ? 0n : BigInt(k.balance);
+  let available = Number(k.owed) > 0 ? 0n : BigInt(k.balance) - BigInt(await heldFor(t, Number(k.user_id)));
+  if (available < 0n) available = 0n;
   if (k.daily_limit !== null) {
     const left = BigInt(k.daily_limit) - BigInt(k.used);
     if (left < available) available = left > 0n ? left : 0n;
@@ -159,7 +163,7 @@ export async function submitOrder(sql: Sql, open: Open, q: Record<string, string
   return o ? { ok: true, id: o.id } : no('这个 out_trade_no 用过了，数量不一样');
 }
 
-export type PayResult = 'ok' | 'missing' | 'expired' | 'done' | 'balance' | 'frozen';
+export type PayResult = 'ok' | 'missing' | 'expired' | 'done' | 'balance' | 'held' | 'frozen';
 export async function payOrder(sql: Sql, id: string, payer: number): Promise<PayResult> {
   return settled(sql, async (t) => {
     const [o] = await t`
@@ -169,8 +173,8 @@ export async function payOrder(sql: Sql, id: string, payer: number): Promise<Pay
     if (o.status !== 'unpaid') return 'done';
     if (o.expired) return 'expired';
     const m = await move(t, { from: payer, to: Number(o.owner_id), amount: Number(o.amount), via: 'pay', remark: `${o.app} · ${o.name}` });
-    if (!m.ok) return m.reason === 'balance' ? 'balance' : 'frozen';
-    await t`update pay_orders set status = 'paid', payer_id = ${payer}, paid_at = now(), notify_next = now() where id = ${id}`;
+    if (!m.ok) return m.reason === 'no_recipient' ? 'missing' : m.reason;
+    await t`update pay_orders set status = 'paid', payer_id = ${payer}, transfer_id = ${m.id}, paid_at = now(), notify_next = now() where id = ${id}`;
     return 'ok';
   });
 }
@@ -186,9 +190,40 @@ export async function refundOrder(sql: Sql, pid: string, tradeNo: string, amount
     if (o.status === 'refunded') return 'ok';
     const m = await move(t, { from: Number(o.owner_id), to: Number(o.payer_id), amount, via: 'refund', remark: `${o.app} 退款 · ${o.name}` });
     if (!m.ok) return 'balance';
-    await t`update pay_orders set status = 'refunded', refunded_at = now(), notify_next = null where id = ${tradeNo}`;
+    await t`update pay_orders set status = 'refunded', refunded_at = now(), notify_next = null,
+      dispute_end = case when dispute_at is not null then 'refunded' end where id = ${tradeNo}`;
     return 'ok';
   });
+}
+
+/** Days to open a dispute after paying, and days the seller has to answer. The same as Credit's. */
+export const DISPUTE_DAYS = 7;
+
+/** The buyer says something is wrong. Once per order, unless they withdrew it themselves. */
+export async function openDispute(sql: Sql, id: string, payer: number, reason: string): Promise<boolean> {
+  const r = await sql`
+    update pay_orders o set dispute_at = now(), dispute_reason = ${reason}, dispute_end = null, dispute_reply = null
+    from pay_apps a where a.pid = o.pid and o.id = ${id} and o.payer_id = ${payer} and a.owner_id <> ${payer} and o.status = 'paid'
+      and o.paid_at > now() - make_interval(days => ${DISPUTE_DAYS}) and (o.dispute_at is null or o.dispute_end = 'withdrawn')
+    returning o.id`;
+  return r.length > 0;
+}
+export async function withdrawDispute(sql: Sql, id: string, payer: number): Promise<boolean> {
+  return (await sql`update pay_orders set dispute_end = 'withdrawn' where id = ${id} and payer_id = ${payer} and dispute_at is not null and dispute_end is null returning id`).length > 0;
+}
+export async function refuseDispute(sql: Sql, id: string, owner: number, reply: string): Promise<boolean> {
+  return (await sql`
+    update pay_orders o set dispute_end = 'refused', dispute_reply = ${reply} from pay_apps a
+    where a.pid = o.pid and a.owner_id = ${owner} and o.id = ${id} and o.dispute_at is not null and o.dispute_end is null returning o.id`).length > 0;
+}
+/** Cron: the seller said nothing for 7 days. One who has too little 💧 stays frozen and is tried again. */
+export async function refundSilent(sql: Sql, limit: number): Promise<number> {
+  const rows = await sql`
+    select id, pid, amount from pay_orders
+    where dispute_at is not null and dispute_end is null and dispute_at <= now() - make_interval(days => ${DISPUTE_DAYS}) order by random() limit ${limit}`;
+  let n = 0;
+  for (const o of rows) if ((await refundOrder(sql, o.pid, o.id, Number(o.amount))) === 'ok') n++;
+  return n;
 }
 
 /** pid + key, as the query and refund calls carry them. */

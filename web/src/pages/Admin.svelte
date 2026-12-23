@@ -18,6 +18,7 @@
   let users = $state<U[]>([]);
   let ledger = $state<L[]>([]);
   let q = $state('');
+  const live = $derived(session.me?.disputes ?? 0);
   let picked = $state<U | null>(null);
   let amount = $state('');
   let reason = $state('');
@@ -59,7 +60,7 @@
   {#if denied}
     <p class="subhead">这里只有站长能进。</p>
   {:else}
-    <div class="tabs"><Seg label="栏目" bind:value={tab} options={[['overview', '总览'], ['users', '用户'], ['ledger', '流水'], ['disputes', '争议'], ['merchant', '商户']]} /></div>
+    <div class="tabs"><Seg label="栏目" bind:value={tab} options={[['overview', '总览'], ['users', '用户'], ['ledger', '流水'], ['disputes', live ? `争议 ${live}` : '争议'], ['merchant', '商户']]} /></div>
     {#if tab === 'merchant'}<Merchant />{/if}
     {#if tab === 'disputes'}<Disputes />{/if}
 

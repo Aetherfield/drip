@@ -14,7 +14,11 @@ export async function api<T>(path: string, init?: { method?: string; body?: unkn
   return data as T;
 }
 
-export type Me = { user: { id: number; username: string; name: string | null; avatar: string | null } | null; balance?: string; canMint?: boolean; isAdmin?: boolean; owed?: string | null };
+/** Someone disputed a 转入 at Credit after spending it; part of it is with me, or they bought something from me. */
+export type Notice = { payer: string; held: string | null; via: string[]; packets: { code: string; title: string }[]; orders: { id: string; pid: string; no: string; name: string; app: string; buyer: string; amount: string }[] };
+/** A buyer disputes something I sold for 💧. */
+export type Claim = { id: string; pid: string; no: string; name: string; app: string; buyer: string; amount: string; reason: string; due: string };
+export type Me = { held?: string | null; notices?: Notice[]; claims?: Claim[]; disputes?: number; user: { id: number; username: string; name: string | null; avatar: string | null } | null; balance?: string; canMint?: boolean; isAdmin?: boolean; owed?: string | null };
 /** 手速王 / 手气王. ms: how long after opening they took it. */
 export type King = { username: string; avatar: string | null; amount: string; ms: number };
 export type Packet = {
@@ -44,7 +48,7 @@ export function avatar(url: string | null, size = 96) {
 
 /** The /credit answer: whether 转入/转出 are open, what they cost, and my recent orders. */
 export type Credit = {
-  /** Came from someone else's disputed 转入: cannot 转出 for now. */
+  /** Frozen: someone else's disputed 转入, or a sale the buyer disputes. */
   held: string | null;
   depositOn: boolean; withdrawOn: boolean; feeIn: number; feeOut: number; min: string; dailyOut: string; leftToday: string;
   orders: { id: string; dir: 'in' | 'out'; gross: string; net: string; status: 'pending' | 'done' | 'failed' | 'disputed'; note: string | null; at: string }[];

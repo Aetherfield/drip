@@ -2,10 +2,10 @@ import { Hono, type Context } from 'hono';
 import { getCookie, setCookie, deleteCookie } from 'hono/cookie';
 import postgres from 'postgres';
 import { addPasswords, adjust, balanceOf, createPacket, grab, kings, MAX_PASSWORDS, type King, mint, refundExpired, upsertUser } from './core.ts';
-import { createDeposit, epayVerify, feeOf, getMerchant, openSecret, payOut, queryOrder, reconcile, reserve, sealSecret, settleDeposit, startWithdraw, watchDeposits, collectOwed, withdrawnToday, type Merchant } from './credit.ts';
+import { createDeposit, epayVerify, feeOf, getMerchant, openSecret, payOut, queryOrder, reconcile, reserve, sealSecret, settleDeposit, startWithdraw, watchDeposits, collectOwed, giveBack, withdrawnToday, type Merchant } from './credit.ts';
 import { createLdcPacket, forgetSecrets, grabLdc, payShare, retryPayouts } from './ldc.ts';
-import { appOf, createKey, newPid, newSecret, MAX_APPS, payOrder, pointsBalance, pointsQuery, pointsTransfer, readUrl, refundOrder, sendNotifies, submitOrder, wayBack } from './open.ts';
-import { heldFor, namesOf, traceDisputes } from './trace.ts';
+import { appOf, createKey, newPid, newSecret, MAX_APPS, openDispute, withdrawDispute, refuseDispute, refundSilent, DISPUTE_DAYS, payOrder, pointsBalance, pointsQuery, pointsTransfer, readUrl, refundOrder, sendNotifies, submitOrder, wayBack } from './open.ts';
+import { heldFor, namesOf, noticesFor, traceDisputes } from './trace.ts';
 import { MAX_TOTAL, type Rule, formatAmount, hashPassword, parseAmount } from './money.ts';
 import { sign, verify } from './session.ts';
 export { PacketRoom } from './room.ts';
@@ -87,7 +87,8 @@ app.get('/epay/api.php', async (c) => {
   if (!o) return c.json({ code: -1, msg: '订单不存在' }, 404);
   return c.json({
     code: 1, msg: '查询订单号成功！', trade_no: o.id, out_trade_no: o.out_trade_no, type: 'epay', pid,
-    addtime: beijing(o.created_at), endtime: beijing(o.paid_at), name: o.name, money: formatAmount(o.amount), status: o.status === 'paid' ? 1 : 0,
+    addtime: beijing(o.created_at), endtime: beijing(o.paid_at), name: o.name, money: formatAmount(o.amount), // As at Credit: 0 while the buyer disputes it.
+    status: o.status === 'paid' && !(o.dispute_at && !o.dispute_end) ? 1 : 0,
   });
 });
 app.post('/epay/api.php', async (c) => {
@@ -202,12 +203,23 @@ app.get('/api/me', async (c) => {
     select u.id, u.username, u.name, u.avatar, w.balance, w.owed
     from users u join wallets w on w.user_id = u.id where u.id = ${uid}`;
   if (!u) return c.json({ user: null });
+  const notices = await noticesFor(sql, uid);
+  const claims = await sql`
+    select o.id, o.pid, o.name, o.amount, o.out_trade_no, o.dispute_at, o.dispute_reason, a.name as app, b.username as buyer
+    from pay_orders o join pay_apps a on a.pid = o.pid join users b on b.id = o.payer_id
+    where a.owner_id = ${uid} and o.dispute_at is not null and o.dispute_end is null order by o.dispute_at limit 20`;
+  const held = Math.min(Number(u.balance), notices.length || claims.length ? await heldFor(sql, uid) : 0);
+  const admin = isAdmin(c.env, uid);
+  const [d] = admin ? await sql`select count(*)::int as n from credit_orders where dir = 'in' and status = 'disputed' and disputed_at > now() - interval '7 days'` : [{ n: 0 }];
   return c.json({
+    held: held ? formatAmount(held) : null, disputes: d.n,
+    claims: claims.map((o) => ({ id: o.id, pid: o.pid, no: o.out_trade_no, name: o.name, app: o.app, buyer: o.buyer, amount: formatAmount(o.amount), reason: o.dispute_reason, due: new Date(+new Date(o.dispute_at) + DISPUTE_DAYS * 86400_000) })),
+    notices: notices.map((n) => ({ ...n, held: n.held ? formatAmount(n.held) : null, orders: n.orders.map((o) => ({ ...o, amount: formatAmount(o.amount) })) })),
     user: { id: Number(u.id), username: u.username, name: u.name, avatar: u.avatar },
     balance: formatAmount(u.balance),
     owed: Number(u.owed) ? formatAmount(u.owed) : null,
     canMint: c.env.ALLOW_MINT === '1',
-    isAdmin: isAdmin(c.env, uid),
+    isAdmin: admin,
   });
 });
 
@@ -215,13 +227,13 @@ app.get('/api/wallet/ledger', async (c) => {
   const uid = needUser(c);
   const rows = await c.get('sql')`
     select l.id, l.delta, l.balance_after, l.kind, l.ref, l.created_at, p.title, p.code,
-      t.remark, (select username from users where id = case when l.delta < 0 then t.to_id else t.from_id end) as peer
+      t.remark, (select id from pay_orders where transfer_id = t.id) as order_id, (select username from users where id = case when l.delta < 0 then t.to_id else t.from_id end) as peer
     from ledger l left join packets p on p.id::text = l.ref left join transfers t on t.id = l.ref
     where l.user_id = ${uid} order by l.id desc limit 50`;
   return c.json({
     items: rows.map((r) => ({
       id: Number(r.id), delta: formatAmount(r.delta), after: formatAmount(r.balance_after),
-      kind: r.kind, at: r.created_at, title: r.title, code: r.code,
+      kind: r.kind, at: r.created_at, title: r.title, code: r.code, order: r.kind === 'transfer_out' ? r.order_id : null,
       note: r.kind === 'adjust' ? r.ref : r.peer ? `@${r.peer}${r.remark ? `（${r.remark}）` : ''}` : null,
     })),
   });
@@ -384,12 +396,33 @@ app.delete('/api/apps/:pid', async (c) => {
 app.get('/api/apps/:pid/orders', async (c) => {
   const uid = needUser(c);
   const rows = await c.get('sql')`
-    select o.*, u.username from pay_orders o join pay_apps a on a.pid = o.pid left join users u on u.id = o.payer_id
+    select o.*, o.dispute_at is not null and o.dispute_end is null as disputed, u.username from pay_orders o join pay_apps a on a.pid = o.pid left join users u on u.id = o.payer_id
     where o.pid = ${c.req.param('pid')} and a.owner_id = ${uid} and o.status <> 'unpaid' order by o.paid_at desc limit 30`;
   return c.json({ items: rows.map((o) => ({
-    id: o.id, no: o.out_trade_no, name: o.name, amount: formatAmount(o.amount), status: o.status, payer: o.username, at: o.paid_at,
+    id: o.id, no: o.out_trade_no, name: o.name, amount: formatAmount(o.amount), status: o.status, disputed: o.disputed, payer: o.username, at: o.paid_at,
     notified: o.notified_at !== null, note: o.notify_note, retrying: o.notify_next !== null,
   })) });
+});
+/** The owner gives an order's 💧 back, e.g. after switching the service off because its payer disputed. */
+app.post('/api/apps/:pid/refund/:id', async (c) => {
+  const uid = needUser(c);
+  const sql = c.get('sql');
+  const pid = c.req.param('pid'), id = c.req.param('id');
+  const [o] = await sql`select o.amount from pay_orders o join pay_apps a on a.pid = o.pid where o.id = ${id} and o.pid = ${pid} and a.owner_id = ${uid}`;
+  if (!o) throw new HttpError(404, 'missing');
+  const r = await refundOrder(sql, pid, id, Number(o.amount));
+  if (r !== 'ok') throw new HttpError(409, r);
+  await collectOwed(sql); // it pays the payer's debt at once, which is what unfreezes the seller
+  return c.json({ balance: formatAmount(await balanceOf(sql, uid)) });
+});
+/** The seller answers a dispute with no; paying back is the refund above. */
+app.post('/api/claims/:id/refuse', async (c) => {
+  const uid = needUser(c);
+  const b = (await c.req.json().catch(() => ({}))) as { reply?: unknown };
+  const reply = typeof b.reply === 'string' ? b.reply.trim() : '';
+  if (!reply || [...reply].length > 200) throw new HttpError(400, 'bad_input');
+  if (!(await refuseDispute(c.get('sql'), c.req.param('id'), uid, reply))) throw new HttpError(404, 'missing');
+  return c.json({ ok: true });
 });
 app.post('/api/apps/:pid/notify/:id', async (c) => {
   const uid = needUser(c);
@@ -408,15 +441,32 @@ app.get('/api/pay/:id', async (c) => {
   const sql = c.get('sql');
   const id = c.req.param('id');
   const [o] = await sql`
-    select o.name, o.amount, o.status, o.payer_id, o.expires_at, o.expires_at <= now() as expired, a.name as app, a.home_url, a.owner_id, a.closed_at, u.username, u.avatar
+    select o.name, o.amount, o.status, o.payer_id, o.paid_at, o.dispute_at, o.dispute_reason, o.dispute_end, o.dispute_reply, o.expires_at, o.expires_at <= now() as expired, a.name as app, a.home_url, a.owner_id, a.closed_at, u.username, u.avatar
     from pay_orders o join pay_apps a on a.pid = o.pid join users u on u.id = a.owner_id where o.id = ${id}`;
   if (!o || (o.closed_at && o.status === 'unpaid')) throw new HttpError(404, 'missing');
   const mine = uid !== null && Number(o.payer_id) === uid;
   return c.json({
     name: o.name, amount: formatAmount(o.amount), app: o.app, site: new URL(o.home_url).host, owner: { username: o.username, avatar: o.avatar },
     status: o.status, expired: o.expired, expiresAt: o.expires_at, mine, own: Number(o.owner_id) === uid,
+    // Between buyer and seller only.
+    dispute: (mine || Number(o.owner_id) === uid) && o.dispute_at
+      ? { reason: o.dispute_reason, end: o.dispute_end, reply: o.dispute_reply, due: new Date(+new Date(o.dispute_at) + DISPUTE_DAYS * 86400_000) } : null,
+    canDispute: mine && Number(o.owner_id) !== uid && o.status === 'paid' && (!o.dispute_at || o.dispute_end === 'withdrawn') && Date.now() - +new Date(o.paid_at) < DISPUTE_DAYS * 86400_000,
     back: mine ? await wayBack(sql, opener(c.env), id, uid!) : null,
   });
+});
+app.post('/api/pay/:id/dispute', async (c) => {
+  const uid = needUser(c);
+  const b = (await c.req.json().catch(() => ({}))) as { reason?: unknown };
+  const reason = typeof b.reason === 'string' ? b.reason.trim() : '';
+  if (!reason || [...reason].length > 200) throw new HttpError(400, 'bad_input');
+  if (!(await openDispute(c.get('sql'), c.req.param('id'), uid, reason))) throw new HttpError(409, 'closed');
+  return c.json({ ok: true });
+});
+app.delete('/api/pay/:id/dispute', async (c) => {
+  const uid = needUser(c);
+  if (!(await withdrawDispute(c.get('sql'), c.req.param('id'), uid))) throw new HttpError(409, 'closed');
+  return c.json({ ok: true });
 });
 app.post('/api/pay/:id', async (c) => {
   const uid = needUser(c);
@@ -499,8 +549,8 @@ app.get('/api/admin/disputes', async (c) => {
     const t = cases.find((x) => x.userId === Number(r.user_id));
     return {
       userId: Number(r.user_id), username: r.username, gross: formatAmount(r.gross), owed: formatAmount(r.owed), at: r.at, released: r.released,
-      scattered: t?.scattered ? formatAmount(t.scattered) : null, cut: t?.cut ?? false,
-      holders: (t?.holders ?? []).slice(0, 20).map((h) => ({
+      crumbs: t?.crumbs ? formatAmount(t.crumbs) : null, cut: t?.cut ?? false,
+      more: Math.max(0, (t?.holders.length ?? 0) - 20), holders: (t?.holders ?? []).slice(0, 20).map((h) => ({
         username: names.get(h.userId), here: formatAmount(h.here), gone: formatAmount(h.gone), held: h.held ? formatAmount(h.held) : null, path: h.path.map((p) => names.get(p)),
       })),
     };
@@ -513,6 +563,16 @@ app.post('/api/admin/disputes/release', async (c) => {
   const id = Number(b.userId);
   if (!Number.isSafeInteger(id) || typeof b.release !== 'boolean') throw new HttpError(400, 'bad_input');
   await c.get('sql')`update credit_orders set released_at = ${b.release ? new Date().toISOString() : null}::timestamptz where user_id = ${id} and dir = 'in' and status = 'disputed'`;
+  return c.json({ ok: true });
+});
+
+/** The owner refused this person's disputes at Credit. The LDC stays with us, so everything taken back is returned and unfrozen. */
+app.post('/api/admin/disputes/rejected', async (c) => {
+  needAdmin(c);
+  const id = Number(((await c.req.json().catch(() => ({}))) as { userId?: unknown }).userId);
+  if (!Number.isSafeInteger(id)) throw new HttpError(400, 'bad_input');
+  const sql = c.get('sql');
+  for (const o of await sql`select id from credit_orders where user_id = ${id} and dir = 'in' and status = 'disputed'`) await giveBack(sql, o.id, true);
   return c.json({ ok: true });
 });
 
@@ -618,6 +678,7 @@ app.post('/api/packets', async (c) => {
     throw new HttpError(400, 'bad_input');
   }
   const ldc = b.currency === 'ldc';
+  const held = ldc ? 0 : await heldFor(c.get('sql'), uid);
   const made = await (ldc ? createLdcPacket : createPacket)(c.get('sql'), {
     senderId: uid, kind, rule: kind === 'lucky' ? rule : undefined, title, total, count,
     passwords, hint: passwords.length && hint ? hint : null,
@@ -625,11 +686,11 @@ app.post('/api/packets', async (c) => {
     openAt: openAt && +openAt > Date.now() ? openAt : null,
     ttlHours,
     topicId,
-  });
+  }, held);
   if (!made && ldc) throw new HttpError(409, 'no_merchant');
   if (!made) {
-    const [w] = await c.get('sql')`select owed > 0 as owes from wallets where user_id = ${uid}`;
-    throw new HttpError(409, w?.owes ? 'frozen' : 'balance');
+    const [w] = await c.get('sql')`select owed > 0 as owes, balance >= ${total} as enough from wallets where user_id = ${uid}`;
+    throw new HttpError(409, w?.owes ? 'frozen' : w?.enough ? 'held' : 'balance');
   }
   return c.json({ code: made.code });
 });
@@ -853,6 +914,7 @@ export default {
         await collectOwed(sql);
         await retryPayouts(sql, (s) => openSecret(env.SESSION_SECRET, s), { limit: 6, waitSeconds: 1500 });
         await forgetSecrets(sql);
+        await refundSilent(sql, 10);
         await sendNotifies(sql, opener(env), { limit: 8 });
       } finally { await sql.end(); }
     })());

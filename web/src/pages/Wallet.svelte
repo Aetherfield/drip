@@ -2,12 +2,13 @@
   import { onMount } from 'svelte';
   import { slide } from 'svelte/transition';
   import Amount from '../lib/Amount.svelte';
+  import Notices from '../lib/Notices.svelte';
   import CreditPanel from '../lib/CreditPanel.svelte';
   import { unfold } from '../lib/motion';
   import { api, loginUrl, type Credit } from '../lib/api';
   import { session, refreshMe, go } from '../lib/state.svelte';
 
-  type Item = { id: number; delta: string; after: string; kind: string; at: string; title: string | null; code: string | null; note: string | null };
+  type Item = { id: number; delta: string; after: string; kind: string; at: string; title: string | null; code: string | null; order: string | null; note: string | null };
   let items = $state<Item[] | null>(null);
   let credit = $state<Credit | null>(null);
   let panel = $state<'in' | 'out' | null>(null);
@@ -58,6 +59,7 @@
       {#if session.me.canMint}<button class="btn btn-plain" onclick={mint}>领 100 测试雨额</button>{/if}
     </div>
     {#if session.me.owed}<p class="frozen">你有转入在 Credit 发起了争议，还差 {session.me.owed} 雨额没扣回。还清之前不能发红包和转出，之后收到的雨额会先拿来还；撤销争议会自动退回。</p>{/if}
+    <Notices ondone={async () => { await refreshMe(); load(); }} />
     {#if banner}<p class="footnote" role="status" transition:slide={unfold()}>{banner}</p>{/if}
     {#if credit && !credit.depositOn && !credit.withdrawOn}<p class="footnote">转入、转出 Credit 还没开放。</p>{/if}
     {#if credit && panel}{#key panel}<div transition:slide={unfold()}><CreditPanel dir={panel} {credit} balance={session.me.balance ?? '0.00'} ondone={async () => { await refreshMe(); load(); }} /></div>{/key}{/if}
@@ -70,7 +72,7 @@
             <span class="grow"><span>{KIND[it.kind] ?? it.kind}{it.title ? ` · ${it.title}` : it.note ? ` · ${it.note}` : ''}</span><span class="footnote">{when(it.at)}</span></span>
             <span class={{ plus: !it.delta.startsWith('-') }}><Amount value={it.delta.startsWith('-') ? it.delta : `+${it.delta}`} /></span>
           {/snippet}
-          {#if it.code}<a class="row rise" style="--i:{Math.min(i, 12)}" href="/r/{it.code}">{@render body()}</a>{:else}<div class="row rise" style="--i:{Math.min(i, 12)}">{@render body()}</div>{/if}
+          {#if it.code || it.order}<a class="row rise" style="--i:{Math.min(i, 12)}" href={it.code ? `/r/${it.code}` : `/pay/${it.order}`}>{@render body()}</a>{:else}<div class="row rise" style="--i:{Math.min(i, 12)}">{@render body()}</div>{/if}
         {/each}
       </div>
     {:else if items}

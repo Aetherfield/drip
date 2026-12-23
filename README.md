@@ -1,6 +1,6 @@
 # Drip
 
-Linux.DO 的红包站。余额叫「雨额」，1💧 = 1 LDC。
+给 [LINUX DO](https://linux.do) 佬友用的红包站：<https://drip.abnt.it>。余额叫「雨额」，1💧 = 1 LDC。
 
 - 前端：Svelte 5 + Vite，纯静态，`web/`
 - 后端：Cloudflare Worker（Hono），`worker/`
@@ -74,6 +74,7 @@ DATABASE_URL=postgres://localhost/drip_test npm test
 
 ## 致谢
 
+- 社区：[LINUX DO](https://linux.do)，本项目认可并感谢 LINUX DO 社区
 - 图标：[Font Awesome Free](https://fontawesome.com)，CC BY 4.0
 - 数字字体：[JetBrains Mono](https://www.jetbrains.com/lp/mono/)，SIL OFL 1.1
 - 首页背景图：[Pexels](https://www.pexels.com)

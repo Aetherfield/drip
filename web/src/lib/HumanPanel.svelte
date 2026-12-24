@@ -67,7 +67,7 @@
   </div>
   <div class="try" bind:this={box}></div>
   {#if msg}<p class={['footnote under', { bad }]} role="status">{msg}</p>{/if}
-  <p class="footnote under">{t('同时只能开一个。Cap 和 Turnstile 在点「拆」之前就在后台做完，hCaptcha 是点的时候才做。用令牌的程序不验证，发红包的人可以自己关掉「允许令牌领」。')}</p>
+  <p class="footnote under">{t('同时只能开一个。一进红包页就在后台验，点「拆」时不用等。用令牌的程序不验证，发红包的人可以自己关掉「允许令牌领」。')}</p>
 {/if}
 
 <style>

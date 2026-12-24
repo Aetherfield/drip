@@ -88,8 +88,8 @@
     } catch { resumed = t('没连上，再试一次'); } finally { resuming = false; }
   }
 
-  // 人机验证 runs before the tap where nobody would see it. hCaptcha may put pictures up, so that one waits for the tap,
-  // or for the last seconds of a countdown.
+  // 人机验证 starts with the page, so that the tap only has to hand over the pass. It is good for ten minutes: renewed
+  // while somebody is looking, and not begun long before a 红包 opens.
   let box = $state<HTMLElement>();
   let guarded: { of: string; g: ReturnType<typeof guard> } | null = null;
   const pass = () => {
@@ -99,8 +99,15 @@
     if (guarded?.of !== of) guarded = { of, g: guard(h, code, () => box!) };
     return guarded.g;
   };
-  const soon = $derived(openIn > 0 && openIn < 25_000);
-  $effect(() => { if (box && session.me?.user && (soon || (canGrab && p?.human?.kind !== 'hcaptcha'))) pass()?.ahead(); });
+  const ready = $derived(!!session.me?.user && (canGrab || (openIn > 0 && openIn < 540_000 && !p?.tooLow && !p?.blocked)));
+  $effect(() => {
+    if (!box || !ready) return;
+    const go = () => { if (document.visibilityState === 'visible') pass()?.ahead(); };
+    go();
+    const h = setInterval(go, 30_000);
+    document.addEventListener('visibilitychange', go);
+    return () => { clearInterval(h); document.removeEventListener('visibilitychange', go); };
+  });
 
   async function grab() {
     for (let again = false; ; again = true) {
@@ -248,7 +255,7 @@
       {#if (p.blocked || session.me?.banned) && !mine && !p.over && p.left > 0}<p class="footnote why">{session.me?.banned ? t('你的号被站长封了：{0}', session.me.banned.reason) : t('这个红包你抢不了')}</p>{/if}
       {#if p.tooLow && !p.blocked && !mine && !p.over && p.left > 0}<p class="footnote why">{t('这个红包要 LINUX DO 信任等级 {0} 级以上。刚升级的话，重新登录一次就行。', p.minLevel)}</p>{/if}
       <div class="human" bind:this={box}></div>
-      {#if canGrab && session.me?.user && p.human?.kind === 'hcaptcha'}<p class="footnote why">{t('抢的时候会用 hCaptcha 确认你是真人：')}<a href="https://www.hcaptcha.com/privacy" target="_blank" rel="noopener">{t('隐私政策')}</a> · <a href="https://www.hcaptcha.com/terms" target="_blank" rel="noopener">{t('条款')}</a></p>{/if}
+      {#if ready && p.human?.kind === 'hcaptcha'}<p class="footnote why">{t('这个页面用 hCaptcha 确认你是真人：')}<a href="https://www.hcaptcha.com/privacy" target="_blank" rel="noopener">{t('隐私政策')}</a> · <a href="https://www.hcaptcha.com/terms" target="_blank" rel="noopener">{t('条款')}</a></p>{/if}
       {#if note}{#key note}<p class="note" role="status" in:fly={{ y: 8, duration: dur(260) }}>{note}</p>{/key}{/if}
     </section>
 

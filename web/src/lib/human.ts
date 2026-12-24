@@ -52,17 +52,18 @@ async function hcaptcha(key: string, box: HTMLElement): Promise<string> {
 export const answer = (h: Human, code: string, box: HTMLElement): Promise<string> =>
   demo.on ? Promise.resolve('demo') : h.kind === 'cap' ? cap(code) : h.kind === 'turnstile' ? turnstile(h.key!, box) : hcaptcha(h.key!, box);
 
-/** Gets the pass once and keeps it while it is good. `ahead`: before anybody asks, so that a failure is nobody's business yet. */
+/** Gets the pass once and keeps it while it is good. `ahead`: before anybody asks. If that fails nobody hears of it, and
+    it is not tried again by itself: somebody may have closed the pictures on purpose. The tap tries again. */
 export function guard(h: Human, code: string, box: () => HTMLElement) {
-  let now: Promise<Pass> | null = null;
+  let now: Promise<Pass> | null = null, until = 0, gaveUp = false;
   const make = async (): Promise<Pass> => {
     const a = await answer(h, code, box());
     return h.kind === 'cap' ? { pass: a, expires: Date.now() + 9 * 60_000 } : api<Pass>(`/human/${code}`, { body: { token: a } });
   };
-  const start = () => { const p = make(); now = p; p.catch(() => { if (now === p) now = null; }); return p; };
+  const start = () => { const p = make(); now = p; until = Infinity; p.then((r) => (until = r.expires), () => { if (now === p) now = null; }); return p; };
   return {
     kind: h.kind,
-    ahead() { if (!now) start().catch(() => {}); },
+    ahead() { if (!gaveUp && (!now || until < Date.now() + 90_000)) start().catch(() => (gaveUp = true)); },
     async pass(): Promise<string> {
       let p = await (now ?? start());
       if (p.expires < Date.now() + 5000) p = await start();

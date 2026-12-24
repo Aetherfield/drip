@@ -105,6 +105,7 @@ const RULES: Rule[] = [
   ['GET', /^\/wallet\/ledger$/, (w, m) => m.input.includes('before=') ? { items: [], more: false } : { items: w.ledger, more: w.more }],
   ['GET', /^\/credit$/, (w) => w.credit],
   ['POST', /^\/credit\/withdraw$/, (w, _, b) => { w.user.balance = add(w.user.balance, -Number(b.amount)); return { status: 'done', note: null, net: (Number(b.amount) * 0.86).toFixed(2) }; }],
+  ['POST', /^\/credit\/check\/\w+$/, async (w) => { await new Promise((ok) => setTimeout(ok, 900)); w.user.balance = add(w.user.balance, 43); return { status: 'done' }; }],
   ['POST', /^\/credit\/deposit$/, () => no('off')],
   ['POST', /^\/letters$/, () => ({})],
   ['GET', /^\/merchant$/, (w) => w.merchant],

@@ -16,8 +16,9 @@
   import { groups } from './scenes';
 
   const all = groups();
-  let device = $state<'phone' | 'desktop'>('phone');
-  const size = $derived(device === 'phone' ? { w: 390, h: 800, k: 0.8 } : { w: 1180, h: 760, k: 0.5 });
+  const SIZES = { phone: { w: 390, h: 800, k: 0.8 }, shut: { w: 382, h: 580, k: 0.8 }, open: { w: 951, h: 585, k: 0.6 }, desktop: { w: 1280, h: 800, k: 0.5 } };
+  let device = $state<keyof typeof SIZES>('phone');
+  const size = $derived(SIZES[device]);
   // On a touch screen a live frame would swallow the scrolling, so there a tap opens it instead.
   const touch = matchMedia('(pointer: coarse)').matches;
 
@@ -33,6 +34,7 @@
 
   let seg = $state('a');
   let on = $state(true);
+  let level = $state(40);
   let sum = $state('12.30');
   let word = $state(0);
   const WORDS = ['Drip', 'LINUX DO', 'LDC'];
@@ -53,7 +55,7 @@
     </div>
     <div class="group set">
       <Settings />
-      <div class="line"><span class="subhead">{t('框的大小')}</span><Seg small label={t('框的大小')} bind:value={device} options={[['phone', t('手机')], ['desktop', t('电脑')]]} /></div>
+      <div class="line"><span class="subhead">{t('框的大小')}</span><Seg small label={t('框的大小')} bind:value={device} options={[['phone', t('手机')], ['shut', t('Duo 合上')], ['open', t('Duo 展开')], ['desktop', t('电脑')]]} /></div>
     </div>
   </header>
 
@@ -101,6 +103,7 @@
       <div class="group pad col"><span class="large-title">{t('大标题')}</span><span class="title2">{t('标题')}</span><span class="headline">{t('小标题')}</span><span>{t('正文')}</span><span class="subhead">{t('说明')}</span><span class="footnote">{t('注脚')}</span><span class="code">0O1lI drip_pat_…</span></div></section>
     <section><h3 class="section-head">{t('颜色')}</h3>
       <div class="group pad swatches">{#each COLORS as c}<span><i style="background: var({c})"></i><span class="footnote code">{c}</span></span>{/each}</div></section>
+    <section><h3 class="section-head">{t('滑块')}</h3><div class="group pad col"><input type="range" class="range" min="0" max="100" bind:value={level} style="--v:{level / 100}" aria-label={t('滑块')} /></div></section>
     <section><h3 class="section-head">{t('拼手气算法')}</h3><SplitRule bind:rule bind:spread cents={2000} count={8} /></section>
     <section><h3 class="section-head">{t('口令')}</h3><div class="group"><Passwords bind:values={codes} /></div></section>
     <section><h3 class="section-head">{t('只显示一次的密钥')}</h3>
@@ -117,7 +120,7 @@
   main { max-width: 1400px; margin: 0 auto; padding: 40px 20px 80px; }
   header { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 20px; }
   header .subhead { margin: 6px 0 0; color: var(--label2); }
-  .set { width: min(360px, 100%); padding: 4px 0; }
+  .set { width: min(420px, 100%); padding: 4px 0; }
   .set .subhead { margin: 0; color: inherit; }
   .line { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 12px; }
   .jump { display: flex; flex-wrap: wrap; gap: 8px; margin: 20px 0 0; }

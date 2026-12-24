@@ -82,13 +82,13 @@
   }
 </script>
 
-<main class="page">
+<main class="page split">
   <h1 class="large-title">{t('发红包')}</h1>
   {#if !session.me?.user && !session.loading}
     <p class="subhead">{t('发红包要先登录。')}</p>
     <a class="btn btn-dark" href={loginUrl()}>{t('用 LINUX DO 登录')}</a>
   {:else}
-  <form onsubmit={submit}>
+  <form onsubmit={submit}><div class="cols"><div class="col">
     <Seg label={t('发什么')} bind:value={currency} options={[['drip', t('雨额')], ['ldc', 'LDC']]} />
     {#if ldc}<p class="footnote hint" transition:slide={unfold()}>
       {#if hasMerchant === false}{t('要先')}<a href="/merchant" class="go">{t('填好自己的 Credit 应用')}</a>{t('。')}{:else}{t('从你的 Credit 直接付给抢到的人，本站不经手也不垫付。Credit 会从到账里扣手续费，还占你的每日限额。')}{/if}
@@ -109,6 +109,7 @@
     {#if lucky}<div transition:slide={unfold()}><SplitRule bind:rule bind:spread {cents} {count} /></div>
     {:else if cents > 0}<p class="footnote hint">{t('每人')} <span class="num">{f(Math.floor(cents / count))}</span></p>{/if}
 
+    </div><div class="col">
     <div class="group">
       <label class="row"><span class="k grow">{t('出现在广场')}<span class="footnote sub">{pub ? t('所有人都能在广场看到') : t('关着时，只有拿到链接的人能抢')}</span></span><input type="checkbox" class="switch" bind:checked={pub} /></label>
       <label class="row"><span class="k">{t('帖子')}</span><input bind:value={topic} inputmode="url" placeholder={t('可选：linux.do/t/… 帖子链接')} /></label>
@@ -131,12 +132,13 @@
     </p>
     {#if err}<p class="status bad">{err}</p>{/if}
     <button class="btn btn-dark send" bind:this={button} disabled={!!problem || busy}>{t('塞进红包 ·')} <Amount value={Number.isFinite(cents) ? f(cents) : '0.00'} unit={currency} /></button>
-  </form>
+  </div></div></form>
   {/if}
 </main>
 
 <style>
   form { display: flex; flex-direction: column; gap: 12px; margin-top: 20px; }
+  @media (min-width: 880px) { .col { display: flex !important; flex-direction: column; gap: 12px; } }
   .go { color: var(--blue); }
   .k { flex: none; min-width: 64px; }
   .line { box-shadow: inset 0 0.5px 0 var(--sep); }

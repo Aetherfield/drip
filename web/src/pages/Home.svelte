@@ -170,6 +170,7 @@
   @media (prefers-color-scheme: dark) { :global(html:not([data-theme='light']):has(.lake-photo)) { --deep: #16324f; } }
   :global(html[data-theme='dark']:has(.lake-photo)) { --deep: #16324f; }
   main { min-height: 100svh; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 96px 16px 64px; gap: 40px; }
+  @media (max-height: 480px) { main { padding: 76px 16px 16px; gap: 22px; } }
   .search { position: relative; width: min(620px, 100%); z-index: 2; }
   .field { display: flex; align-items: center; gap: 12px; height: 60px; padding: 0 8px 0 20px; border-radius: 30px; background: color-mix(in srgb, var(--card) 72%, transparent); }
   .field { transition: background 0.25s ease, box-shadow 0.35s ease; }

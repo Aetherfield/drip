@@ -150,13 +150,14 @@
   }
 </script>
 
-<main class="page">
+<main class="page split">
   {#if err}
     <h1 class="large-title">{err}</h1>
     <p class="subhead"><a href="/" style="color: var(--blue)">{t('回首页')}</a></p>
   {:else if !p}
     <div class="env bone" aria-busy="true"></div>
   {:else}
+    <div class="cols"><div class="col stay">
     <div class={['env', { opened: !!mine, live: !!got, busy, dim: !mine && (p.over || p.left === 0) }]} bind:this={env} style="view-transition-name: packet">
       <div class="in">
       <div class="letter">
@@ -213,6 +214,7 @@
     </section>
 
     <button class="btn btn-plain wide share" onclick={share}><Icon icon={copied ? 'check' : 'share'} size={16} />{copied ? t('链接已复制') : t('分享链接')}</button>
+    </div><div class="col">
 
     {#if p.isSender && ldc && (p.unpaid > 0 || p.paused)}
       <section class="stuck" transition:slide={unfold()}>
@@ -272,6 +274,7 @@
         {/each}
       </div>
     {/if}
+    </div></div>
   {/if}
 </main>
 
@@ -280,6 +283,13 @@
   .env { position: relative; width: min(320px, 100%); height: 420px; margin: 4px auto 0; border-radius: 28px; background: #a81f17; box-shadow: 0 22px 50px rgba(150, 30, 20, 0.28); transition: box-shadow 0.6s ease, background 0.2s linear 0.6s, filter 0.4s ease; }
   /* Nothing here is clipped by the parent (that leaves dark corners while a 3D child moves): each layer has its own shape. */
   .in { position: absolute; inset: 0; perspective: 900px; }
+  @media (max-height: 640px) {
+    .env { height: max(300px, calc(100svh - 236px)); }
+    .flap { padding-top: 22px; }
+    .from { gap: 4px; }
+    .env h1 { margin: 8px 0 4px; font-size: 22px; -webkit-line-clamp: 2; line-clamp: 2; }
+  }
+  @media (max-height: 480px) { .env { height: 280px; } .from img { display: none; } }
   .env.bone { background-color: var(--fill); box-shadow: none; }
   .env.dim { filter: saturate(0.35) brightness(0.92); }
   .env.opened { background: var(--card); box-shadow: 0 18px 44px rgba(0, 0, 0, 0.14); }
@@ -340,6 +350,7 @@
   .two { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; padding: 12px 16px 16px; }
   .under { margin: 8px 16px 0; }
   .kings { display: flex; gap: 12px; margin: 28px 0 0; }
+  .kings:first-child { margin-top: 4px; }
   .king { --tint: #0a84ff; flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 18px 12px 16px; border-radius: var(--r-card); background: var(--card); text-align: center; }
   .king.luck { --tint: #f5a300; }
   .face2 { position: relative; width: 52px; height: 52px; margin-bottom: 8px; border-radius: 50%; box-shadow: 0 0 0 2px var(--card), 0 0 0 4px var(--tint); }

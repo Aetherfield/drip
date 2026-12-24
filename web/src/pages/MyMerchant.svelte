@@ -41,13 +41,14 @@
   const FIELDS = [[t('应用主页 URL'), 'https://drip.abnt.it'], [t('通知 URL'), 'https://drip.abnt.it/api/credit/notify']] as const;
 </script>
 
-<main class="page">
+<main class="page split">
   <h1 class="large-title">{t('LDC 商户')}</h1>
   {#if !session.me?.user}
     {#if !session.loading}<p class="subhead">{t('登录后才能配置。')}</p><a class="btn btn-dark" href={loginUrl()}>{t('用 LINUX DO 登录')}</a>{/if}
   {:else if !m}
     <div class="bone" style="height: 200px; margin-top: 20px" aria-busy="true"></div>
   {:else}
+    <div class="cols"><div class="col">
     <p class="subhead lead">{t('填自己的 Credit 应用，发红包时就能选 LDC：别人抢到，LDC 从你的号直接付给他，不经过本站。')}</p>
     <form onsubmit={save}>
       <!-- An app key, not a login: with a real password box, password managers cover the fields with their icons. -->
@@ -58,6 +59,7 @@
       <button class="btn btn-dark" bind:this={button} disabled={busy || !pid.trim() || !secret.trim()}>{busy ? t('稍等…') : t('检查并保存')}</button>
       {#if msg}<p class={['footnote', { bad }]} role="status">{msg}</p>{/if}
     </form>
+    </div><div class="col main">
 
     <h2 class="section-head">{t('怎么拿到')}</h2>
     <div class="group">
@@ -73,7 +75,9 @@
       <div class="row">{t('Credit 按你的分发费率从到账里扣手续费，对方收到的会比抢到的少一点。')}</div>
       <div class="row">{t('你的余额或当天额度不够时，红包会先暂停；已经抢到的份会留着，补上后自动补发。')}</div>
     </div>
+    </div><div class="col tail">
     {#if m.pid}<button class="btn btn-plain del" disabled={busy} onclick={remove}>{sure ? t('再点一次，确认删除') : t('删除商户')}</button>{/if}
+    </div></div>
   {/if}
 </main>
 

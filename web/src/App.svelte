@@ -26,6 +26,7 @@
   // The 红包 page names itself once it has loaded.
   const TITLES: Record<string, string> = { '/': t('Drip 红包'), '/square': t('广场 · Drip'), '/send': t('发红包 · Drip'), '/wallet': t('雨额 · Drip'), '/mine': t('我的红包 · Drip'), '/merchant': t('LDC 商户 · Drip'), '/connect': t('接入 · Drip'), '/admin': t('管理后台 · Drip') };
   $effect(() => { if (!code) document.title = payId ? t('付款 · Drip') : TITLES[route.path] ?? t('Drip 红包'); });
+  const TABS = [['/square', t('广场')], ['/send', t('发红包')], ['/mine', t('我的红包')], ['/connect', t('接入')]] as const;
   let scrolled = $state(false);
   onMount(() => {
     const f = () => (scrolled = scrollY > 8);
@@ -39,6 +40,9 @@
     <img src="/icon.svg" alt="" width="36" height="36" />
     <span>Drip</span>
   </a>
+  <nav class="tabs" aria-label={t('页面')}>
+    {#each TABS as [to, name] (to)}<a href={to} aria-current={route.path === to ? 'page' : undefined}>{name}</a>{/each}
+  </nav>
   <span class="spacer"></span>
   {#if session.me?.user}
     <a href="/wallet" class="pill" aria-label={t('雨额 {0}{1}', session.me.balance, alert ? t('，有争议要看') : '')}>{#if alert}<i class="alert"></i>{/if}<Amount value={session.me.balance ?? '0.00'} tween /></a>
@@ -78,8 +82,8 @@
 <style>
   /* Capsule nav. Inner items are circles/capsules with radius = 26 - 6 = 20, so corners stay concentric. */
   .nav {
-    position: fixed; z-index: 20; top: max(10px, env(safe-area-inset-top)); left: 50vw; transform: translateX(-50%);
-    width: min(720px, calc(100% - 20px)); height: 52px; padding: 6px; border-radius: 26px;
+    position: fixed; z-index: 20; top: max(10px, env(safe-area-inset-top)); left: calc(50vw + (env(safe-area-inset-left) - env(safe-area-inset-right)) / 2); transform: translateX(-50%);
+    width: min(720px, calc(100% - 20px - env(safe-area-inset-left) - env(safe-area-inset-right))); height: 52px; padding: 6px; border-radius: 26px;
     display: flex; align-items: center; gap: 6px;
     transition: box-shadow 0.3s ease;
   }
@@ -90,6 +94,13 @@
   .brand:active img { transform: scale(0.88); }
   .nav.scrolled { box-shadow: 0 10px 34px rgba(0, 0, 0, 0.2), inset 0 0.5px 0 var(--shine); }
   .spacer { flex: 1; }
+  .tabs { display: none; }
+  @media (min-width: 880px) {
+    .nav { width: min(1112px, calc(100% - 20px - env(safe-area-inset-left) - env(safe-area-inset-right))); }
+    .tabs { display: flex; gap: 2px; }
+    .tabs a { display: inline-flex; align-items: center; height: 40px; padding: 0 16px; border-radius: 20px; font-size: 15px; font-weight: 500; color: var(--label2); transition: background 0.25s ease, color 0.25s ease; }
+    .tabs a[aria-current] { background: var(--fill); color: var(--label); font-weight: 600; }
+  }
   .pill { display: inline-flex; align-items: center; height: 40px; padding: 0 16px; border-radius: 20px; background: var(--fill); font-size: 16px; }
   .alert { width: 9px; height: 9px; margin-right: 8px; border-radius: 50%; background: var(--red); flex: none; }
   .pill.login { background: var(--ink); color: var(--on-ink); font-weight: 600; font-size: 15px; }

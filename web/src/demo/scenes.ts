@@ -47,6 +47,7 @@ export const groups = (): Group[] => [
   { name: t('雨额'), scenes: [
     { id: 'wallet', name: t('余额和流水'), path: '/wallet', set: (w) => { w.more = true; } },
     { id: 'wallet-in', name: t('转入'), path: '/wallet', click: ['.acts button'] },
+    { id: 'wallet-paid', name: t('转入刚到账'), path: '/wallet', set: () => { try { sessionStorage.setItem('drip.deposit', 'demo'); } catch {} } },
     { id: 'wallet-out', name: t('转出'), path: '/wallet', click: ['.acts button:last-child'] },
     { id: 'wallet-held', name: t('被冻结，还有争议要处理'), path: '/wallet', set: (w) => { w.user.held = w.credit.held = '6.05'; w.user.notices = [NOTICE]; w.user.claims = [CLAIM]; } },
     { id: 'wallet-owed', name: t('自己有争议没还清'), path: '/wallet', set: (w) => { w.user.balance = '0.00'; w.user.owed = '12.75'; } },

@@ -55,7 +55,7 @@
   const valid = $derived(/^\d{1,9}(\.\d{1,2})?$/.test(amount.trim()) && Number(amount) > 0 && reason.trim().length > 0);
 </script>
 
-<main class="page wide">
+<main class="page broad">
   <h1 class="large-title">{t('管理后台')}</h1>
   {#if denied}
     <p class="subhead">{t('这里只有站长能进。')}</p>
@@ -127,7 +127,6 @@
 </main>
 
 <style>
-  .wide { max-width: 860px; }
   /* As wide as its longest label asks, times five; phones scroll it. */
   .tabs { margin: 16px 0; max-width: 100%; overflow-x: auto; scrollbar-width: none; }
   .tabs > :global(.seg) { width: max-content; min-width: min(100%, 420px); }
@@ -137,6 +136,7 @@
   dt { font-size: 13px; color: var(--label2); }
   dd { margin: 0; }
   .tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 12px; }
+  @media (min-width: 880px) { .tiles { grid-template-columns: repeat(3, 1fr); } }
   .tile { display: flex; flex-direction: column; gap: 4px; padding: 16px; border-radius: var(--r-card); background: var(--card); }
   .big { font-weight: 600; font-size: 28px; }
   .search { display: flex; align-items: center; gap: 10px; padding: 0 16px; height: 44px; margin-bottom: 12px; color: var(--label2); }

@@ -16,7 +16,7 @@ export const en: Record<string, string> = {
   '全部': 'All', 'Credit 手续费 {0}%': 'Credit fee {0}%', '到账雨额': 'Drops you get', '对方到账 LDC': 'LDC that arrives',
   '有 {0} 雨额因为争议冻结了，原因在上面。': '{0} drops are frozen by a dispute. The reason is above.', '付的': 'all the',
   '手续费是 Credit 从收款里扣的，本站不另外收。付款时会跳到 Credit 输支付密码。付完在 Credit 发起争议，会按原价扣回 {0} 雨额，不够扣就冻结账号。': 'Credit takes the fee; Drip adds none. You enter your payment password at Credit. If you dispute the payment there later, {0} drops are taken back, and your account is frozen if you have fewer.',
-  '全站今天还能转出 {0} / {1}。转出要扣 {2}%，站内发红包不扣。': '{0} of {1} left for everyone today. Withdrawing costs {2}%; red packets on Drip are free.',
+  '全站今天还能转出 {0} / {1}。': '{0} of {1} left for everyone today.', '不如发个红包': 'Or send a red packet', '转出要被扣掉 {0}，只到账 {1}。发成红包一分不扣，{2} 全到大家手里。': 'Withdrawing costs {0} and {1} arrives. As a red packet it costs nothing: all {2} reaches people.', '转出要扣 {0}%。发成红包一分不扣，全到大家手里，雨额也能接着流动。': 'Withdrawing costs {0}%. A red packet costs nothing: all of it reaches people, and drops keep moving.',
   '稍等…': 'One moment…', '去 Credit 付款': 'Pay at Credit', '确认转出': 'Withdraw',
   '转入': 'Deposit', '转出': 'Withdraw', '转入、转出 Credit 还没开放。': 'Deposits and withdrawals are not open yet.',
 
@@ -139,4 +139,5 @@ export const en: Record<string, string> = {
   '能抢，有人在抢': 'Open, others grabbing', '要口令：{0}': 'Passphrase: {0}', '还没开抢': 'Not open yet', '抢到了': 'Grabbed', '过期了': 'Expired', '等级不够': 'Level too low', '没登录': 'Logged out', 'LDC 红包': 'LDC packet', 'LDC，等着补发': 'LDC, waiting to be paid', 'LDC，我付不出去了': 'LDC, I cannot pay',
   '发雨额': 'Send drops', '发 LDC，没配商户': 'Send LDC, no merchant', '还没发过': 'None sent yet', '余额和流水': 'Balance and ledger', '被冻结，还有争议要处理': 'Frozen, with a dispute to answer', '自己有争议没还清': 'Owing after a dispute', '新用户': 'New user',
   '付款': 'Payment', '订单过期': 'Order expired', '接入和商户': 'Connections and merchant', '只显示一次的密钥': 'Secret shown once', 'LDC 商户，没填': 'LDC merchant, not set', 'LDC 商户，填好了': 'LDC merchant, set',
+  '页面': 'Pages', '接入': 'Connect', '还没有密钥。': 'No keys yet.', '还没有令牌。': 'No tokens yet.', 'Duo 合上': 'Duo shut', 'Duo 展开': 'Duo open', '滑块': 'Slider', '转入刚到账': 'Deposit just in',
 };

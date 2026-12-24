@@ -9,7 +9,7 @@
   onMount(async () => { items = (await api<{ items: SquareItem[] }>('/square')).items; });
 </script>
 
-<main class="page">
+<main class="page broad">
   <h1 class="large-title">{t('广场')}</h1>
   <p class="footnote">{t('发红包时打开「出现在广场」的才会在这里。')}</p>
   {#if items && items.length}
@@ -30,7 +30,7 @@
 </main>
 
 <style>
-  .list { display: grid; gap: 12px; margin-top: 20px; }
+  .list { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(300px, 100%), 1fr)); gap: 12px; margin-top: 20px; }
   .card { display: flex; flex-direction: column; gap: 4px; padding: 16px; border-radius: var(--r-card); background: var(--card); transition: transform 0.4s cubic-bezier(0.3, 1.5, 0.4, 1), box-shadow 0.3s ease; }
   @media (hover: hover) { .card:hover { transform: translateY(-3px); box-shadow: 0 12px 30px rgba(0, 0, 0, 0.1); } }
   .card:active { transform: scale(0.975); }

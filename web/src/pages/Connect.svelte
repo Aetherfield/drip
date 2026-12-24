@@ -96,7 +96,7 @@
   </div>
 {/snippet}
 
-<main class="page">
+<main class="page split">
   <h1 class="large-title">{t('接入别的站')}</h1>
   {#if !session.me?.user}
     {#if !session.loading}<p class="subhead">{t('登录后才能用。')}</p><a class="btn btn-dark" href={loginUrl()}>{t('用 LINUX DO 登录')}</a>{/if}
@@ -107,6 +107,7 @@
       <Seg label={t('接入方式')} bind:value={tab} options={[['keys', t('密钥##tab')], ['apps', t('收款应用')], ['tokens', t('令牌##tab')]]} onpick={() => (msg = '')} />
       {#if made}<Secret items={made} ondone={() => (made = null)} />{/if}
 
+      <div class="cols"><div class="col">
       {#if tab === 'keys'}
         <p class="subhead lead">{t('在 lafish 红包站用你的雨额发红包：建一把密钥，贴过去就行。抢到的人在 Drip 登录过才收得到。')}</p>
         <form onsubmit={makeKey}>
@@ -117,11 +118,6 @@
           <p class="footnote warn">{t('拿到密钥的人能把你的雨额转走，最多到这个上限；留空就是全部余额。上限要比你想发的红包大。只贴给信得过的站，不用了就删。')}</p>
           <button class="btn btn-dark" bind:this={button} disabled={busy || !keyName.trim()}>{t('建一把密钥')}</button>
         </form>
-        {#if d.keys.length}
-          <div class="group">
-            {#each d.keys as k (k.id)}{@render held(k, 'keys')}{/each}
-          </div>
-        {/if}
       {:else if tab === 'tokens'}
         <p class="subhead lead">{t('给你自己的程序用，比如 hb：看广场、看红包、领红包、查余额。它碰不到转出和设置。')}</p>
         <form onsubmit={makeToken}>
@@ -133,8 +129,6 @@
           <p class="footnote warn">{t('令牌等于你本人，别贴到别人的站。漏了就在这里删，马上失效。')}</p>
           <button class="btn btn-dark" bind:this={button} disabled={busy || !tokenName.trim() || (maySend && !tokenLimit.trim())}>{t('建一个令牌')}</button>
         </form>
-        {#if d.tokens.length}<div class="group">{#each d.tokens as k (k.id)}{@render held(k, 'tokens')}{/each}</div>{/if}
-        <p class="footnote warn">{t('怎么调用：')}<a class="go" href="https://github.com/Aetherfield/drip/blob/main/docs/api.md" target="_blank" rel="noopener">docs/api.md</a></p>
       {:else}
         <p class="subhead lead">{t('让你的站能收雨额，用的是易支付接口，跟 LINUX DO Credit 一个样子。付的雨额直接进你的余额，不收手续费。')}</p>
         <form onsubmit={saveApp}>
@@ -147,6 +141,14 @@
           <button class="btn btn-dark" bind:this={button} disabled={busy || !form.name.trim() || !form.homeUrl || !form.notifyUrl || !form.returnUrl}>{editing ? t('保存改动') : t('建一个应用')}</button>
           {#if editing}<button type="button" class="btn btn-plain" onclick={() => { editing = null; form = { ...BLANK }; }}>{t('不改了')}</button>{/if}
         </form>
+      {/if}
+      </div><div class="col">
+      {#if tab === 'keys'}
+        {#if d.keys.length}<div class="group">{#each d.keys as k (k.id)}{@render held(k, 'keys')}{/each}</div>{:else}<p class="footnote warn">{t('还没有密钥。')}</p>{/if}
+      {:else if tab === 'tokens'}
+        {#if d.tokens.length}<div class="group">{#each d.tokens as k (k.id)}{@render held(k, 'tokens')}{/each}</div>{:else}<p class="footnote warn">{t('还没有令牌。')}</p>{/if}
+        <p class="footnote warn">{t('怎么调用：')}<a class="go" href="https://github.com/Aetherfield/drip/blob/main/docs/api.md" target="_blank" rel="noopener">docs/api.md</a></p>
+      {:else}
         {#each d.apps as a (a.pid)}
           <section class="group" transition:slide={unfold()}>
             <div class="row"><span class="grow"><span class="headline">{a.name}</span><span class="footnote code v">pid <span class="copy whole">{a.pid}</span></span></span><span class="end"><Amount value={a.sum} /><span class="footnote">{t('{0} 笔', a.paid)}</span></span></div>
@@ -174,6 +176,7 @@
           <div class="row small-text">{t('type 填 epay，签名用 MD5。付完会 GET 你的通知地址，要回 success，没回会再试 5 次。没付的订单 30 分钟过期。买家 7 天内可以发起争议，你 7 天没处理就自动退款；争议中查单的 status 是 0。')}</div>
         </div>
       {/if}
+      </div></div>
       {#if msg}<p class="footnote bad under" role="status">{msg}</p>{/if}
     </div>
   {/if}
@@ -182,6 +185,7 @@
 <style>
   .stack, form { display: flex; flex-direction: column; gap: 14px; }
   .stack { margin-top: 20px; }
+  @media (min-width: 880px) { .col { display: flex !important; flex-direction: column; gap: 14px; } .stack > :global(.seg), .stack > :global(section) { width: calc(50% - 16px); } }
   .lead, .warn, .under { margin: 0 16px; }
   .lead { color: var(--label2); }
   .k { flex: none; min-width: 72px; }

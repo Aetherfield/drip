@@ -26,7 +26,7 @@
   {#if rule === 'band'}
     <label class="spread" transition:slide={unfold()}>
       <span class="num">±{spread}%</span>
-      <input type="range" min="1" max="100" bind:value={spread} aria-label={t('上下浮动百分比')} />
+      <input type="range" class="range" style="--v:{(spread - 1) / 99}" min="1" max="100" bind:value={spread} aria-label={t('上下浮动百分比')} />
     </label>
   {/if}
   <p class="footnote">
@@ -47,7 +47,6 @@
   p { margin: 0 16px; }
   .spread { display: flex; align-items: center; gap: 14px; margin: 0 16px; }
   .spread .num { min-width: 56px; font-size: 17px; font-weight: 600; }
-  .spread input { flex: 1; min-width: 0; min-height: 32px; accent-color: var(--blue); }
   .demo { display: flex; flex-direction: column; gap: 10px; width: 100%; padding: 14px 16px 12px; border-radius: var(--r-card); background: var(--card); text-align: left; }
   .bars { display: flex; align-items: flex-end; justify-content: center; gap: 3px; height: 64px; }
   .bars i { flex: 1; max-width: 28px; border-radius: 4px; background: color-mix(in srgb, var(--blue) 35%, transparent); transition: height 0.45s cubic-bezier(0.3, 1.4, 0.4, 1); }

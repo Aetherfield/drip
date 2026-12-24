@@ -506,7 +506,7 @@ test('争议追踪: the 💧 is frozen in whoever holds it, all of it, everywher
   const pay = async (from: number, to: number, amount: number) =>
     (await pointsTransfer(db, await keyOf(from), { out_trade_no: `tr${n++}`, to: { id: to }, amount: String(amount) })).result;
   const of = async (payer: number) => (await traceDisputes(db)).find((c) => c.userId === payer)!;
-  const out = async (u: number, x: number) => { const r = await startWithdraw(db, u, x, await heldFor(db, u)); return r.ok ? 'ok' : r.reason; };
+  const out = async (u: number, x: number) => { const r = await startWithdraw(db, u, x); return r.ok ? 'ok' : r.reason; };
   const base = { title: 'x', passwords: [], public: false, openAt: null, ttlHours: 1 };
 
   // They still have it: taken straight from their wallet, nobody else is touched.
@@ -923,7 +923,7 @@ test('one taker Credit refuses does not stop an LDC 红包, a settled payout is 
   const many = await Promise.all(Array.from({ length: 30 }, () => createDeposit(db, m, 'x', 9806, 10_00, 'https://x')));
   assert.equal(many.filter(Boolean).length, 5);
   await mint(db, 9806, 10_00);
-  assert.deepEqual(await startWithdraw(db, 9806, 5_00, 0, 'another'), { ok: false, reason: 'retry' });
+  assert.deepEqual(await startWithdraw(db, 9806, 5_00, 'another'), { ok: false, reason: 'retry' });
   assert.equal(await balanceOf(db, 9806), 10_00);
 
   // Once the 站长 has refused a dispute, a late "unpaid" does not take the 💧 back again.
@@ -933,4 +933,104 @@ test('one taker Credit refuses does not stop an LDC 红包, a settled payout is 
   const answer = (x: object) => queryOrder('p', 's', 'o', (async () => reply(200, { code: 1, out_trade_no: 'o', ...x })) as unknown as typeof fetch);
   assert.equal((await answer({})).state, 'unknown');
   assert.equal((await answer({ status: 0 })).state, 'unpaid');
+});
+
+test('the freeze cannot be walked around: many payers, crumbs, undone disputes, somebody else\'s debt, long histories', { skip: !sql }, async () => {
+  const db = sql!;
+  const { heldFor, traceDisputes } = await import('../worker/trace.ts');
+  const { createDeposit, getMerchant, settleDeposit, takeBack, giveBack, collectOwed, startWithdraw } = await import('../worker/credit.ts');
+  const { createKey, pointsTransfer, payOrder, refundOrder, openDispute, submitOrder, readUrl } = await import('../worker/open.ts');
+  const { epaySign } = await import('../worker/credit.ts');
+  const { sendPacket } = await import('../worker/tokens.ts');
+  await db`update merchant set pid = 'p', secret_enc = 'x', withdraw_on = true, daily_out = 100000000, fee_in = 12, fee_out = 0`;
+  await db`update wallets set owed = 0`;
+  for (let i = 9000; i < 9060; i++) await upsertUser(db, user(i));
+  const m = await getMerchant(db);
+  const deposit = async (u: number, gross = 100_00) => { const d = (await createDeposit(db, m, 's', u, gross, 'https://x'))!; assert.ok(await settleDeposit(db, d.id, gross, 't')); return d.id; };
+  const keys = new Map<number, string>(); let n = 0;
+  const pay = async (a: number, b: number, x: number) => {
+    if (!keys.has(a)) keys.set(a, (await createKey(db, a, 'k', null))!);
+    assert.equal((await pointsTransfer(db, keys.get(a)!, { out_trade_no: `w${n++}`, to: { id: b }, amount: String(x) })).result, 'ok');
+  };
+  const held = (u: number) => heldFor(db, u);
+  const done = async () => { await db`update credit_orders set released_at = now() where status = 'disputed'`; await db`update wallets set owed = 0`; };
+  const fits = async () => { for (const c of await traceDisputes(db)) for (const h of c.holders) assert.ok(h.held <= await balanceOf(db, h.userId)); };
+
+  // Three payers through one person, who passes on a third: each 分 is one payer's.
+  const three = []; for (const u of [9000, 9001, 9002]) { three.push(await deposit(u)); await pay(u, 9003, 88_00); }
+  await pay(9003, 9004, 88_00);
+  for (const d of three) assert.ok(await takeBack(db, d));
+  assert.equal(await held(9003), 176_00); assert.equal(await held(9004), 88_00); await fits(); await done();
+
+  // In crumbs, each too small to follow alone.
+  const c = await deposit(9005); for (let i = 0; i < 100; i++) await pay(9005, 9006, 9);
+  await pay(9005, 9007, 79_00); assert.ok(await takeBack(db, c));
+  assert.equal(await held(9006), 9_00); await done();
+
+  // A dispute that was withdrawn does not use up the trace of the next one.
+  const [x1, x2] = [await deposit(9008), await deposit(9008)];
+  assert.ok(await takeBack(db, x1)); assert.ok(await giveBack(db, x1));
+  await pay(9008, 9009, 176_00); assert.ok(await takeBack(db, x2));
+  assert.equal(await held(9009), 88_00); await done();
+
+  // Frozen 💧 in a debtor's wallet is not theirs to pay the debt with.
+  const [a, b] = [await deposit(9010), await deposit(9011)];
+  await pay(9010, 9012, 88_00); await pay(9011, 9010, 88_00);
+  assert.ok(await takeBack(db, b)); assert.ok(await takeBack(db, a)); await collectOwed(db);
+  assert.equal(await balanceOf(db, 9010), 88_00); assert.equal(await held(9012), 88_00); await done();
+
+  // 40 small deposits in one 红包 for many people: rounding loses nothing.
+  const many = []; for (let i = 0; i < 40; i++) many.push(await deposit(9013, 1_00));
+  const pk = (await createPacket(db, { senderId: 9013, kind: 'equal', title: 'x', total: 35_20, count: 40, passwords: [], public: false, openAt: null, ttlHours: 1 }))!;
+  for (let i = 0; i < 40; i++) assert.ok((await grab(db, pk.code, 9015 + i)).ok);
+  for (const d of many) assert.ok(await takeBack(db, d));
+  const t = (await traceDisputes(db)).find((k) => k.userId === 9013)!;
+  assert.equal(t.crumbs + t.holders.reduce((s, h) => s + h.held, 0), 35_20); await done();
+
+  // Thousands of movements before the one that matters: summed up, still followed.
+  const long = await deposit(9055);
+  await db`insert into transfers (id, from_id, to_id, amount, via) select 'long' || i, 9055, 9056, 1, 'points' from generate_series(1, 3000) i`;
+  await db`insert into ledger (user_id, delta, balance_after, kind, ref) select 9055, -1, 8800 - i, 'transfer_out', 'long' || i from generate_series(1, 3000) i`;
+  await db`insert into ledger (user_id, delta, balance_after, kind, ref) select 9056, 1, i, 'transfer_in', 'long' || i from generate_series(1, 3000) i`;
+  await db`update wallets set balance = case user_id when 9055 then 5800 else 3000 end where user_id in (9055, 9056)`;
+  await pay(9055, 9057, 58_00); assert.ok(await takeBack(db, long));
+  assert.equal(await held(9056), 30_00); assert.equal(await held(9057), 58_00); await done();
+
+  // The buyer paid with somebody's disputed 💧: the seller may still refund, and the freeze goes along. Both claims on one sale are one.
+  await db`insert into pay_apps (pid, owner_id, name, home_url, notify_url, return_url, secret_enc) values ('p9', 9058, 's', 'https://n.test/', 'https://n.test/n', 'https://n.test/b', 'sec')`;
+  await db`insert into pay_orders (id, pid, out_trade_no, name, amount, notify_url, return_url, expires_at) values ('o9', 'p9', 'o9', 'x', 8800, 'https://n.test/n', 'https://n.test/b', now() + interval '1 hour')`;
+  const far = await deposit(9014); await pay(9014, 9059, 88_00);
+  assert.equal(await payOrder(db, 'o9', 9059), 'ok'); await mint(db, 9058, 5_00);
+  assert.ok(await takeBack(db, far)); assert.equal(await openDispute(db, 'o9', 9059, 'x'), true);
+  assert.equal(await held(9058), 88_00);
+  assert.equal(await refundOrder(db, 'p9', 'o9', 88_00), 'ok');
+  assert.equal(await held(9058), 0); assert.equal(await held(9059), 88_00);
+
+  // Asked under the lock: 💧 frozen on arrival cannot leave in the same breath.
+  const send = () => sendPacket(db, { senderId: 9059, kind: 'equal', title: 'x', total: 1_00, count: 1, passwords: [], public: false, openAt: null, ttlHours: 1 }, { held: (q) => heldFor(q, 9059) });
+  assert.deepEqual(await send(), { ok: false, reason: 'balance' });
+  assert.deepEqual(await startWithdraw(db, 9059, 1_00), { ok: false, reason: 'held' });
+  await done(); assert.equal((await send()).ok, true);
+
+  // Signed text that could be read two ways, and addresses that are nobody's site.
+  const q: Record<string, string> = { pid: 'p9', type: 'epay', out_trade_no: 'z', name: 'x', money: '0.01', clientip: '1.1.1.1&money=10.00&name=x' };
+  assert.equal((await submitOrder(db, async () => 'S', { ...q, sign: epaySign(q, 'S') }, 'https://drip.test')).ok, false);
+  for (const u of ['http://127.0.0.1/', 'http://localhost/', 'http://[::1]/', 'http://169.254.169.254/', 'https://drip.test./x']) assert.equal(readUrl(u, 'https://drip.test'), null, u);
+  assert.ok(readUrl('https://shop.example.com:8443/a?b=1', 'https://drip.test'));
+  await ledgerOk(db);
+});
+
+test('口令 added twice at once both open it, and a repeated grab hides no share from others', { skip: !sql }, async () => {
+  const db = sql!;
+  const { addPasswords } = await import('../worker/core.ts');
+  for (let i = 9901; i <= 9904; i++) await upsertUser(db, user(i));
+  await mint(db, 9901, 100_00);
+  const h = (s: string) => s.repeat(64).slice(0, 64);
+  for (let i = 0; i < 25; i++) {
+    const p = (await createPacket(db, { senderId: 9901, kind: 'equal', title: 'x', total: 2, count: 2, passwords: [h('a')], public: false, openAt: null, ttlHours: 1 }))!;
+    await Promise.all([addPasswords(db, p.code, 9901, [h('b')]), addPasswords(db, p.code, 9901, [h('c')])]);
+    const [r] = await db`select cardinality(passwords) as n from packets where code = ${p.code}`; assert.equal(r.n, 3);
+    const got = await Promise.all([...[1, 2, 3, 4].map(() => grab(db, p.code, 9902, h('b'))), grab(db, p.code, 9903, h('c'))]);
+    assert.equal(got[4].ok, true); assert.equal(got.filter((x) => x.ok).length, 2);
+  }
 });

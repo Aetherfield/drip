@@ -3,7 +3,9 @@
 // refunded only once Credit itself says the order does not exist.
 import { createHash, timingSafeEqual } from 'node:crypto';
 import type { Sql } from 'postgres';
+import { again } from './core.ts';
 import { formatAmount, parseAmount } from './money.ts';
+import { heldFor, traceDisputes } from './trace.ts';
 
 const BASE = 'https://credit.linux.do';
 export const SUBMIT_URL = `${BASE}/epay/pay/submit.php`;
@@ -135,10 +137,10 @@ export type WithdrawStart = { ok: true; id: string; net: number } | { ok: false;
 
 /** Take the 💧 and record the order. Locking the merchant row makes the daily cap exact. */
 /**
- * `held`: 💧 from someone else's disputed 转入, which must stay in the wallet (trace.ts).
+ * Frozen 💧 stays in the wallet (trace.ts). It is asked for once the wallet is locked, so none can arrive in between.
  * `pid`: the app that will pay. If the owner has switched since, nothing starts: an order must be looked up at the app that paid it.
  */
-export async function startWithdraw(sql: Sql, userId: number, gross: number, held = 0, pid?: string): Promise<WithdrawStart> {
+export async function startWithdraw(sql: Sql, userId: number, gross: number, pid?: string): Promise<WithdrawStart> {
   const id = newOrderId('out');
   return sql.begin(async (tx) => {
     const t = tx as unknown as Sql;
@@ -148,8 +150,9 @@ export async function startWithdraw(sql: Sql, userId: number, gross: number, hel
     const net = gross - feeOf(gross, m.fee_out);
     if (gross < Number(m.min_amount) || net < 1) return { ok: false, reason: 'min' } as const;
     if (await withdrawnToday(t) + gross > Number(m.daily_out)) return { ok: false, reason: 'daily' } as const;
-    const [debt] = await t`select 1 from wallets where user_id = ${userId} and owed > 0`;
-    if (debt) return { ok: false, reason: 'frozen' } as const;
+    const [mine] = await t`select owed from wallets where user_id = ${userId} for update`;
+    const held = await heldFor(t, userId);
+    if (Number(mine?.owed) > 0) return { ok: false, reason: 'frozen' } as const;
     const [w] = await t`update wallets set balance = balance - ${gross} where user_id = ${userId} and balance >= ${gross + held} and owed = 0 returning balance`;
     if (!w) {
       const [b] = await t`select balance >= ${gross} as enough, owed > 0 as owes from wallets where user_id = ${userId}`;
@@ -185,20 +188,23 @@ export async function failWithdraw(sql: Sql, id: string, note: string) {
  * from the merchant, fee included, so the user gives back `gross`, not the smaller `net` they got.
  */
 export async function takeBack(sql: Sql, id: string): Promise<boolean> {
-  return sql.begin(async (tx) => {
+  return again(() => sql.begin(async (tx) => {
     const t = tx as unknown as Sql;
     const [o] = await t`
       update credit_orders set status = 'disputed', disputed_at = now(), checked_at = now()
       where id = ${id} and dir = 'in' and status = 'done' and rejected_at is null returning user_id, gross`;
     if (!o) return false;
+    // 红包 before the wallet, the order in which closing one locks them.
+    await t`select 1 from packets where sender_id = ${o.user_id} and currency = 'drip' and refunded_at is null and expires_at > now() order by id for update`;
     const [w] = await t`select balance from wallets where user_id = ${o.user_id} for update`;
-    const gross = Number(o.gross), take = Math.min(Number(w.balance), gross);
+    // 💧 frozen here for somebody else's dispute is not theirs to pay with.
+    const gross = Number(o.gross), take = Math.min(Math.max(0, Number(w.balance) - await heldFor(t, Number(o.user_id))), gross);
     await t`update wallets set balance = balance - ${take}, owed = owed + ${gross - take} where user_id = ${o.user_id}`;
     if (take) await t`insert into ledger (user_id, delta, balance_after, kind, ref) values (${o.user_id}, ${-take}, ${Number(w.balance) - take}, 'dispute', ${id})`;
     // Shares nobody took yet come back to pay the debt (the refund cron returns them).
     if (gross > take) await t`update packets set expires_at = now() where sender_id = ${o.user_id} and currency = 'drip' and refunded_at is null and expires_at > now()`;
     return true;
-  }) as Promise<boolean>;
+  }) as Promise<boolean>);
 }
 
 /** The payer withdrew the dispute and the order is paid again, or the owner refused it (`rejected`): undo takeBack. */
@@ -217,16 +223,19 @@ export async function giveBack(sql: Sql, id: string, rejected = false): Promise<
   }) as Promise<boolean>;
 }
 
-/** Whatever has come in since pays off what is owed. */
+/** Whatever has come in since pays off what is owed, except 💧 that is frozen here for somebody else. */
 export async function collectOwed(sql: Sql) {
-  await sql`
-    with d as (
-      select user_id, least(balance, owed) as take from wallets where owed > 0 and balance > 0 for update
-    ), w as (
-      update wallets set balance = balance - d.take, owed = owed - d.take from d where wallets.user_id = d.user_id
-      returning wallets.user_id, wallets.balance, d.take
-    )
-    insert into ledger (user_id, delta, balance_after, kind, ref) select user_id, -take, balance, 'dispute', null from w`;
+  const debtors = await sql`select user_id from wallets where owed > 0 and balance > 0 order by user_id`;
+  if (!debtors.length) return;
+  const cases = await traceDisputes(sql);
+  for (const { user_id } of debtors) await again(() => sql.begin(async (tx) => {
+    const t = tx as unknown as Sql;
+    const [w] = await t`select balance, owed from wallets where user_id = ${user_id} for update`;
+    const take = Math.min(Number(w.owed), Number(w.balance) - await heldFor(t, Number(user_id), {}, cases));
+    if (take <= 0) return;
+    await t`update wallets set balance = balance - ${take}, owed = owed - ${take} where user_id = ${user_id}`;
+    await t`insert into ledger (user_id, delta, balance_after, kind, ref) values (${user_id}, ${-take}, ${Number(w.balance) - take}, 'dispute', null)`;
+  }));
 }
 
 /** Look at paid 转入 again. Credit reports 1 only while an order is paid, so 0 means disputed or refunded. */

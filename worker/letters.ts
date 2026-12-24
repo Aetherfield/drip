@@ -29,7 +29,8 @@ export async function writeLetters(sql: Sql, origin: string) {
     on conflict (key) do nothing`;
 
   // Frozen 💧, largest first, and sales that were paid with it.
-  for (const c of await traceDisputes(sql)) {
+  const cases = await traceDisputes(sql);
+  for (const c of cases) {
     const [o] = await sql`
       select max(id) as id, extract(epoch from max(disputed_at))::bigint as at from credit_orders
       where user_id = ${c.userId} and dir = 'in' and status = 'disputed'`;
@@ -39,7 +40,7 @@ export async function writeLetters(sql: Sql, origin: string) {
     const who = new Set([...sellers.map((s) => Number(s.owner_id)), ...c.holders.filter((h) => h.held >= MIN_HELD).slice(0, 15).map((h) => h.userId)]);
     const payer = (await namesOf(sql, [c.userId])).get(c.userId);
     for (const u of who) {
-      const n = (await noticesFor(sql, u)).find((x) => x.payer === payer);
+      const n = (await noticesFor(sql, u, cases)).find((x) => x.payer === payer);
       if (!n) continue;
       const sale = n.orders[0];
       await put(u, `held:${o.id}:${o.at}:${u}`, n.held ? `Drip：有 ${formatAmount(n.held)} 雨额被冻结了` : 'Drip：有人付给你的钱有争议',

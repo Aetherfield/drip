@@ -18,7 +18,7 @@ async function settled<T>(sql: Sql, f: (t: Sql) => Promise<T>): Promise<T> {
   }
 }
 
-type Move = { from: number; to: number; amount: number; via: 'points' | 'pay' | 'refund'; remark: string; keyId?: string; outTradeNo?: string };
+type Move = { from: number; to: number; amount: number; via: 'points' | 'pay' | 'refund'; remark: string; keyId?: string; outTradeNo?: string; /** The transfer this one gives back. */ undoes?: string };
 /** Move 💧 inside a transaction: wallets in id order, two ledger rows, one transfer. To oneself: the record alone. */
 async function move(t: Sql, m: Move): Promise<{ ok: true; id: string } | { ok: false; reason: 'balance' | 'held' | 'frozen' | 'no_recipient' }> {
   const ws = await t`select user_id, balance, owed from wallets where user_id = ${m.from} or user_id = ${m.to} order by user_id for update`;
@@ -27,10 +27,10 @@ async function move(t: Sql, m: Move): Promise<{ ok: true; id: string } | { ok: f
   if (!from || Number(from.owed) > 0) return { ok: false, reason: 'frozen' };
   if (BigInt(from.balance) < BigInt(m.amount)) return { ok: false, reason: 'balance' };
   // Frozen 💧 stays, unless it goes back to the very person whose dispute froze it.
-  if (m.from !== m.to && BigInt(from.balance) < BigInt(m.amount + (await heldFor(t, m.from, m.to)))) return { ok: false, reason: 'held' };
+  if (m.from !== m.to && BigInt(from.balance) < BigInt(m.amount + (await heldFor(t, m.from, { to: m.to, undoes: m.undoes })))) return { ok: false, reason: 'held' };
   const id = `drip_t_${hex()}`;
-  await t`insert into transfers (id, from_id, to_id, amount, via, key_id, out_trade_no, remark)
-    values (${id}, ${m.from}, ${m.to}, ${m.amount}, ${m.via}, ${m.keyId ?? null}, ${m.outTradeNo ?? null}, ${m.remark})`;
+  await t`insert into transfers (id, from_id, to_id, amount, via, key_id, out_trade_no, remark, undoes)
+    values (${id}, ${m.from}, ${m.to}, ${m.amount}, ${m.via}, ${m.keyId ?? null}, ${m.outTradeNo ?? null}, ${m.remark}, ${m.undoes ?? null})`;
   if (m.from !== m.to) await t`
     with a as (update wallets set balance = balance - ${m.amount} where user_id = ${m.from} returning user_id, balance),
          b as (update wallets set balance = balance + ${m.amount} where user_id = ${m.to} returning user_id, balance)
@@ -110,7 +110,7 @@ export async function pointsTransfer(sql: Sql, key: string, b: any): Promise<Rec
     const [r] = await t`select 1 from wallets where user_id = ${to}`;
     if (!r) return { result: 'no_recipient' };
     if (k.available < BigInt(amount)) return { result: 'insufficient' };
-    const remark = typeof b.remark === 'string' ? [...b.remark.replace(/\s+/g, ' ').trim()].slice(0, 60).join('') : '';
+    const remark = typeof b.remark === 'string' ? [...b.remark.replace(/[\s\0]+/g, ' ').trim()].slice(0, 60).join('') : '';
     const m = await move(t, { from: k.userId, to, amount, via: 'points', remark, keyId: k.id, outTradeNo: no });
     if (!m.ok) return { result: m.reason === 'no_recipient' ? 'no_recipient' : 'insufficient' };
     await t`update api_keys set used_at = now() where id = ${k.id}`;
@@ -129,7 +129,9 @@ export function readUrl(v: unknown, self: string): string | null {
   if (typeof v !== 'string' || !v.trim() || v.length > 300) return null;
   try {
     const u = new URL(v.trim());
-    return /^https?:$/.test(u.protocol) && !u.username && !u.password && u.hostname !== new URL(self).hostname ? u.toString() : null;
+    // A real domain name: no bare IP, no localhost, no trailing dot.
+    const named = /^(?:[a-z0-9_-]+\.)+(?!local(?:host)?$|internal$)[a-z][a-z0-9-]*$/.test(u.hostname);
+    return /^https?:$/.test(u.protocol) && !u.username && !u.password && named && u.hostname !== new URL(self).hostname ? u.toString() : null;
   } catch { return null; }
 }
 
@@ -145,6 +147,8 @@ export async function submitOrder(sql: Sql, open: Open, q: Record<string, string
   const [app] = await sql`select pid, notify_url, return_url, secret_enc from pay_apps where pid = ${q.pid ?? ''} and closed_at is null`;
   if (!app) return no('应用不存在');
   if (!epayVerify(q, await open(app.secret_enc))) return no('签名不对');
+  // The signature joins values without escaping them, so one that holds "&money=" could be read two ways.
+  if (Object.entries(q).some(([k, v]) => k !== 'notify_url' && k !== 'return_url' && /&\w+=/.test(v))) return no('参数里不能带 &名字= 这样的内容');
   const amount = parseAmount(q.money ?? '');
   const name = (q.name ?? '').trim();
   if (!amount) return no('money 要大于 0，最多两位小数');
@@ -179,16 +183,16 @@ export async function payOrder(sql: Sql, id: string, payer: number): Promise<Pay
   });
 }
 
-/** Whole refunds only, from the owner back to the payer. */
-export async function refundOrder(sql: Sql, pid: string, tradeNo: string, amount: number | null): Promise<'ok' | 'missing' | 'amount' | 'balance'> {
+/** Whole refunds only, from the owner back to the payer. `silent`: only if the buyer's dispute is still open and overdue by now. */
+export async function refundOrder(sql: Sql, pid: string, tradeNo: string, amount: number | null, silent = false): Promise<'ok' | 'missing' | 'amount' | 'balance'> {
   return settled(sql, async (t) => {
     const [o] = await t`
-      select o.status, o.name, o.amount, o.payer_id, a.owner_id, a.name as app from pay_orders o join pay_apps a on a.pid = o.pid
+      select o.status, o.name, o.amount, o.payer_id, o.transfer_id, a.owner_id, o.dispute_end is null and o.dispute_at <= now() - make_interval(days => ${DISPUTE_DAYS}) as due, a.name as app from pay_orders o join pay_apps a on a.pid = o.pid
       where o.id = ${tradeNo} and o.pid = ${pid} for update of o`;
-    if (!o || o.status === 'unpaid') return 'missing';
+    if (!o || o.status === 'unpaid' || (silent && !o.due)) return 'missing';
     if (amount !== Number(o.amount)) return 'amount';
     if (o.status === 'refunded') return 'ok';
-    const m = await move(t, { from: Number(o.owner_id), to: Number(o.payer_id), amount, via: 'refund', remark: `${o.app} 退款 · ${o.name}` });
+    const m = await move(t, { from: Number(o.owner_id), to: Number(o.payer_id), amount, via: 'refund', remark: `${o.app} 退款 · ${o.name}`, undoes: o.transfer_id });
     if (!m.ok) return 'balance';
     await t`update pay_orders set status = 'refunded', refunded_at = now(), notify_next = null,
       dispute_end = case when dispute_at is not null then 'refunded' end where id = ${tradeNo}`;
@@ -219,10 +223,12 @@ export async function refuseDispute(sql: Sql, id: string, owner: number, reply: 
 /** Cron: the seller said nothing for 7 days. One who has too little 💧 stays frozen and is tried again. */
 export async function refundSilent(sql: Sql, limit: number): Promise<number> {
   const rows = await sql`
-    select id, pid, amount from pay_orders
-    where dispute_at is not null and dispute_end is null and dispute_at <= now() - make_interval(days => ${DISPUTE_DAYS}) order by random() limit ${limit}`;
+    select o.id, o.pid, o.amount from pay_orders o join pay_apps a on a.pid = o.pid join wallets w on w.user_id = a.owner_id
+    where o.dispute_at is not null and o.dispute_end is null and o.dispute_at <= now() - make_interval(days => ${DISPUTE_DAYS})
+      and w.owed = 0 and w.balance >= o.amount -- the others would only take up the places
+    order by row_number() over (partition by a.owner_id order by random()), random() limit ${limit}`;
   let n = 0;
-  for (const o of rows) if ((await refundOrder(sql, o.pid, o.id, Number(o.amount))) === 'ok') n++;
+  for (const o of rows) if ((await refundOrder(sql, o.pid, o.id, Number(o.amount), true)) === 'ok') n++;
   return n;
 }
 
@@ -269,7 +275,7 @@ export async function sendNotifies(sql: Sql, open: Open, opt: { id?: string; lim
       while (rd && raw.length < 500) { const x = await rd.read(); if (x.done) break; raw += dec.decode(x.value, { stream: true }); }
       rd?.cancel().catch(() => {});
       const text = raw.trim();
-      if (r.status !== 200 || text.toLowerCase() !== 'success') note = `对方回了 ${r.status} ${text.slice(0, 60)}`;
+      if (r.status !== 200 || text.toLowerCase() !== 'success') note = r.status === 200 ? '对方没回 success' : `对方回了 ${r.status}`;
     } catch (e: any) { note = e?.name === 'TimeoutError' ? '10 秒没回复' : '连不上'; }
     if (note === null) {
       await sql`update pay_orders set notified_at = now(), notify_next = null, notify_note = null where id = ${o.id}`;

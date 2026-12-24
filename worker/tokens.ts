@@ -52,10 +52,16 @@ type Make = (sql: Sql, p: NewPacket) => Promise<{ code: string } | null>;
  * Send a 红包 once per requestId: the same one again answers with the 红包 it made the first time.
  * With a token the day's limit is checked while its row is held, so two at once cannot both fit under it.
  */
-export async function sendPacket(sql: Sql, p: NewPacket, opt: { request?: { id: string; body: unknown } | null; token?: Token | null; held?: number; make?: Make }): Promise<Sent> {
+export async function sendPacket(sql: Sql, p: NewPacket, opt: { request?: { id: string; body: unknown } | null; token?: Token | null; /** Frozen 💧, asked once the wallet is locked. */ held?: (t: Sql) => Promise<number>; make?: Make }): Promise<Sent> {
   const { request, token } = opt;
   const hash = request ? sha256(JSON.stringify(request.body)) : null;
-  const make: Make = opt.make ?? ((s, x) => createPacket(s, x, opt.held ?? 0));
+  const make: Make = opt.make ?? (async (t, x) => {
+    if (!opt.held) return createPacket(t, x);
+    // Lock, then look, then take: otherwise frozen 💧 could arrive between the look and the debit and go out with it.
+    await t`select 1 from wallets where user_id = ${p.senderId} for update`;
+    return createPacket(t, x, await opt.held(t));
+  });
+  const inTx: Make = async (s, x) => (await s.begin((t) => make(t as unknown as Sql, x))) as { code: string } | null
   const before = async (): Promise<Sent | null> => {
     if (!request) return null;
     const [r] = await sql`select code, request_hash from packets where sender_id = ${p.senderId} and request_id = ${request.id}`;
@@ -66,7 +72,7 @@ export async function sendPacket(sql: Sql, p: NewPacket, opt: { request?: { id: 
   if (old) return old;
   let no: Sent = { ok: false, reason: 'balance' };
   try {
-    const made = !token ? await make(sql, full) : ((await sql.begin(async (tx) => {
+    const made = !token ? await inTx(sql, full) : ((await sql.begin(async (tx) => {
       const t = tx as unknown as Sql;
       const [k] = await t`select daily_limit from tokens where id = ${token.id} and revoked_at is null for update`;
       if (!k || k.daily_limit === null) { no = { ok: false, reason: 'no_token' }; return null; }

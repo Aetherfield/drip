@@ -67,7 +67,7 @@ DATABASE_URL=postgres://localhost/drip_test npm test
 ## 部署
 
 1. 建 Postgres，跑 `db/migrations/*.sql`
-2. `npx wrangler hyperdrive create drip-db --connection-string="postgres://..."`，把 id 填进 `wrangler.jsonc`
+2. `npx wrangler hyperdrive create drip-db --caching-disabled --connection-string="postgres://..."`（缓存一定要关，不然冻结和余额会读到旧的），把 id 填进 `wrangler.jsonc`
 3. 在 LINUX DO Connect 建应用，回调地址 `https://<域名>/api/auth/callback`
 4. `npx wrangler secret put LD_CLIENT_ID` / `LD_CLIENT_SECRET` / `SESSION_SECRET`
 5. `npm run deploy`

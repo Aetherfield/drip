@@ -21,6 +21,11 @@ export async function upsertUser(sql: Sql, u: User) {
     insert into wallets (user_id) select id from u on conflict do nothing`;
 }
 
+/** Run a transaction again when it was the one given up in a deadlock: nothing of it happened. */
+export async function again<T>(f: () => Promise<T>): Promise<T> {
+  for (let i = 0; ; i++) try { return await f(); } catch (e: any) { if (e?.code !== '40P01' || i >= 3) throw e; }
+}
+
 export async function balanceOf(sql: Sql, userId: number): Promise<number> {
   const [r] = await sql`select balance from wallets where user_id = ${userId}`;
   return r ? Number(r.balance) : 0;
@@ -94,7 +99,7 @@ export const letIn = (sql: Sql, userId: number, tokenId: string | null) =>
  * Take one free share: lock it with SKIP LOCKED, give it to the user, credit the wallet,
  * write the ledger row. One statement.
  */
-export async function grab(sql: Sql, code: string, userId: number, passwordHash: string | null = null, tokenId: string | null = null): Promise<GrabResult> {
+export async function grab(sql: Sql, code: string, userId: number, passwordHash: string | null = null, tokenId: string | null = null, tries = 3): Promise<GrabResult> {
   try {
     const rows = await sql`
       with p as (
@@ -105,6 +110,8 @@ export async function grab(sql: Sql, code: string, userId: number, passwordHash:
       ), s as (
         select sh.packet_id, sh.idx from shares sh, p
         where sh.packet_id = p.id and sh.taker_id is null
+          -- someone who has one already must not hold another free share while failing
+          and not exists (select 1 from shares x where x.packet_id = p.id and x.taker_id = ${userId}) and exists (select 1 from wallets where user_id = ${userId})
         order by sh.idx limit 1
         for update of sh skip locked
       ), t as (
@@ -137,7 +144,8 @@ export async function grab(sql: Sql, code: string, userId: number, passwordHash:
       passwords is not null and not coalesce(${passwordHash}::text = any(passwords), false) as badpw,
       ${isBanned(sql, userId)} as banned, exists (select 1 from blocks b where b.owner_id = packets.sender_id and b.user_id = ${userId}) as blocked,
       min_level > (select trust_level from users where id = ${userId}) as low, not tokens_ok and ${tokenId}::uuid is not null as notoken,
-      exists (select 1 from shares where packet_id = packets.id and taker_id = ${userId}) as mine
+      exists (select 1 from shares where packet_id = packets.id and taker_id = ${userId}) as mine,
+      exists (select 1 from shares where packet_id = packets.id and taker_id is null) as some_left
     from packets where code = ${code}`;
   if (!p) return { ok: false, reason: 'missing' };
   if (p.mine) return { ok: false, reason: 'already' };
@@ -148,6 +156,8 @@ export async function grab(sql: Sql, code: string, userId: number, passwordHash:
   if (p.notoken) return { ok: false, reason: 'token' };
   if (p.badpw) return { ok: false, reason: 'password' };
   if (p.early) return { ok: false, reason: 'not_open' };
+  // A share is free after all: it was in the hands of a grab that then failed.
+  if (p.some_left && tries > 1) { await new Promise((ok) => setTimeout(ok, 20)); return grab(sql, code, userId, passwordHash, tokenId, tries - 1); }
   return { ok: false, reason: 'gone' };
 }
 
@@ -172,7 +182,7 @@ export async function refundExpired(sql: Sql): Promise<number> {
 
 /** The sender ends a 红包 early: nobody can grab any more and what is left comes back at once. */
 export async function closePacket(sql: Sql, code: string, senderId: number): Promise<'ok' | 'missing' | 'over'> {
-  return sql.begin(async (tx) => {
+  return again(() => sql.begin(async (tx) => {
     const t = tx as unknown as Sql;
     const [p] = await t`select id, refunded_at is not null as over from packets where code = ${code} and sender_id = ${senderId} for update`;
     if (!p) return 'missing';
@@ -180,7 +190,7 @@ export async function closePacket(sql: Sql, code: string, senderId: number): Pro
     await t`update packets set expires_at = least(expires_at, now()) where id = ${p.id}`;
     await closeLocked(t, [p.id]);
     return 'ok';
-  }) as Promise<'ok' | 'missing' | 'over'>;
+  }) as Promise<'ok' | 'missing' | 'over'>);
 }
 
 /** The packets are locked by the statement before this one, so what is left cannot change any more. */
@@ -238,16 +248,13 @@ export const MAX_PASSWORDS = 32;
 
 /** The sender adds more 口令 to a live 口令红包. Returns how many it has now, or null if not allowed. */
 export async function addPasswords(sql: Sql, code: string, senderId: number, hashes: string[]): Promise<number | null> {
+  // Everything is read from the row being updated, so two at once both count.
+  const all = sql`array(select distinct x from unnest(passwords || ${pgArray(hashes)}::text[]) x)`;
   const rows = await sql`
-    with n as (
-      select p.id, array(select distinct x from unnest(p.passwords || ${pgArray(hashes)}::text[]) x) as all_
-      from packets p
-      where p.code = ${code} and p.sender_id = ${senderId} and p.passwords is not null
-        and p.refunded_at is null and p.expires_at > now()
-    )
-    update packets p set passwords = n.all_ from n
-    where p.id = n.id and cardinality(n.all_) <= ${MAX_PASSWORDS}
-    returning cardinality(n.all_) as n`;
+    update packets set passwords = ${all}
+    where code = ${code} and sender_id = ${senderId} and passwords is not null and refunded_at is null and expires_at > now()
+      and cardinality(${all}) <= ${MAX_PASSWORDS}
+    returning cardinality(passwords) as n`;
   return rows.length ? rows[0].n : null;
 }
 

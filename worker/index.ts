@@ -116,6 +116,7 @@ app.use('/api/*', async (c, next) => {
   if (bearer === undefined && c.req.method !== 'GET' && c.req.header('Origin') !== c.env.APP_ORIGIN) {
     return c.json({ error: 'bad_origin' }, 403);
   }
+  if (/%00/.test(c.req.url)) return c.json({ error: 'bad_input' }, 400);
   if (bearer !== undefined && !allowed(c.req.method, c.req.path)) return c.json({ error: 'token_scope' }, 403);
   const s = bearer === undefined ? await verify<Session>(c.env.SESSION_SECRET, getCookie(c, SESSION_COOKIE)) : null;
   c.set('uid', s?.uid ?? null);
@@ -139,6 +140,12 @@ const needUser = (c: C) => {
   if (!uid) throw new HttpError(401, 'login');
   return uid;
 };
+/** The JSON object sent, {} for anything else. Postgres cannot store a NUL, so one anywhere is refused here. */
+async function body(c: C): Promise<object> {
+  const raw = await c.req.text();
+  if (/\\u0000|\0/i.test(raw)) throw new HttpError(400, 'bad_input');
+  try { const b = JSON.parse(raw); return b && typeof b === 'object' && !Array.isArray(b) ? b : {}; } catch { return {}; }
+}
 class HttpError extends Error {
   constructor(public status: 400 | 401 | 403 | 404 | 409 | 502, public code: string) { super(code); }
 }
@@ -237,12 +244,13 @@ app.get('/api/me', async (c) => {
       token: { name: token.name, send: token.dailyLimit !== null, limit: token.dailyLimit === null ? null : formatAmount(token.dailyLimit), sentToday: formatAmount(await sentToday(sql, token.id)) },
     });
   }
-  const notices = await noticesFor(sql, uid);
+  const cases = await traceDisputes(sql);
+  const notices = await noticesFor(sql, uid, cases);
   const claims = await sql`
     select o.id, o.pid, o.name, o.amount, o.out_trade_no, o.dispute_at, o.dispute_reason, a.name as app, b.username as buyer
     from pay_orders o join pay_apps a on a.pid = o.pid join users b on b.id = o.payer_id
     where a.owner_id = ${uid} and o.dispute_at is not null and o.dispute_end is null order by o.dispute_at limit 20`;
-  const held = Math.min(Number(u.balance), notices.length || claims.length ? await heldFor(sql, uid) : 0);
+  const held = Math.min(Number(u.balance), notices.length || claims.length ? await heldFor(sql, uid, {}, cases) : 0);
   const admin = isAdmin(c.env, uid);
   const [d] = admin ? await sql`select count(*)::int as n from credit_orders where dir = 'in' and status = 'disputed' and disputed_at > now() - interval '7 days'` : [{ n: 0 }];
   return c.json({
@@ -308,7 +316,7 @@ app.post('/api/dev/mint', async (c) => {
 
 app.post('/api/letters', async (c) => {
   const uid = needUser(c);
-  const on = ((await c.req.json().catch(() => ({}))) as { on?: unknown }).on;
+  const on = ((await body(c)) as { on?: unknown }).on;
   if (typeof on !== 'boolean') throw new HttpError(400, 'bad_input');
   await c.get('sql')`update users set letters = ${on} where id = ${uid}`;
   return c.json({ ok: true });
@@ -333,7 +341,7 @@ app.get('/api/credit', async (c) => {
 
 app.post('/api/credit/deposit', async (c) => {
   const uid = needUser(c);
-  const b = (await c.req.json().catch(() => ({}))) as { amount?: unknown };
+  const b = (await body(c)) as { amount?: unknown };
   const gross = typeof b.amount === 'string' ? parseAmount(b.amount) : null;
   const m = await getMerchant(c.get('sql'));
   if (!m.depositOn) throw new HttpError(409, 'off');
@@ -377,7 +385,7 @@ app.get('/api/credit/notify', async (c) => {
 app.post('/api/credit/withdraw', async (c) => {
   const uid = needUser(c);
   const sql = c.get('sql');
-  const b = (await c.req.json().catch(() => ({}))) as { amount?: unknown };
+  const b = (await body(c)) as { amount?: unknown };
   const gross = typeof b.amount === 'string' ? parseAmount(b.amount) : null;
   if (!gross) throw new HttpError(400, 'min');
   const m = await getMerchant(sql);
@@ -386,7 +394,7 @@ app.post('/api/credit/withdraw', async (c) => {
   const [u] = await sql`select username from users where id = ${uid}`;
   // Their own 转入 must still stand before anything leaves.
   await watchDeposits(sql, opener(c.env), { userId: uid, limit: 10 });
-  const s = await startWithdraw(sql, uid, gross, await heldFor(sql, uid), m.pid!);
+  const s = await startWithdraw(sql, uid, gross, m.pid!);
   if (!s.ok) throw new HttpError(s.reason === 'min' ? 400 : 409, s.reason);
   const r = await payOut(sql, m.pid!, secret, { id: s.id, userId: uid, username: u.username, gross });
   return c.json({ status: r.status, note: r.note ?? null, net: formatAmount(s.net), balance: formatAmount(await balanceOf(sql, uid)) });
@@ -399,7 +407,7 @@ app.get('/api/blocks', async (c) => {
 });
 app.post('/api/blocks', async (c) => {
   const uid = needUser(c);
-  const b = (await c.req.json().catch(() => ({}))) as { username?: unknown };
+  const b = (await body(c)) as { username?: unknown };
   const name = typeof b.username === 'string' ? b.username.trim().replace(/^@/, '') : '';
   if (!name || name.length > 60) throw new HttpError(400, 'bad_input');
   const r = await block(c.get('sql'), uid, name);
@@ -443,7 +451,7 @@ app.get('/api/connect', async (c) => {
 
 app.post('/api/keys', async (c) => {
   const uid = needUser(c);
-  const b = (await c.req.json().catch(() => ({}))) as { name?: unknown; limit?: unknown };
+  const b = (await body(c)) as { name?: unknown; limit?: unknown };
   const name = typeof b.name === 'string' ? b.name.trim() : '';
   const limit = b.limit === null || b.limit === '' ? null : typeof b.limit === 'string' ? parseAmount(b.limit) || undefined : undefined;
   if (!name || [...name].length > 30 || limit === undefined) throw new HttpError(400, 'bad_input');
@@ -455,7 +463,7 @@ app.post('/api/keys', async (c) => {
 for (const [path, table] of [['keys', 'api_keys'], ['tokens', 'tokens']] as const) {
   app.post(`/api/${path}/:id`, async (c) => {
     const uid = needUser(c);
-    const b = (await c.req.json().catch(() => ({}))) as { limit?: unknown };
+    const b = (await body(c)) as { limit?: unknown };
     const limit = b.limit === null ? null : typeof b.limit === 'string' ? parseAmount(b.limit) || undefined : undefined;
     if (limit === undefined) throw new HttpError(400, 'bad_input');
     const sql = c.get('sql');
@@ -473,7 +481,7 @@ app.delete('/api/keys/:id', async (c) => {
 
 app.post('/api/tokens', async (c) => {
   const uid = needUser(c);
-  const b = (await c.req.json().catch(() => ({}))) as { name?: unknown; limit?: unknown };
+  const b = (await body(c)) as { name?: unknown; limit?: unknown };
   const name = typeof b.name === 'string' ? b.name.trim() : '';
   // No limit given = it may not send. Sending always has one.
   const limit = b.limit == null ? null : typeof b.limit === 'string' ? parseAmount(b.limit) || undefined : undefined;
@@ -553,7 +561,7 @@ app.post('/api/apps/:pid/refund/:id', async (c) => {
 /** The seller answers a dispute with no; paying back is the refund above. */
 app.post('/api/claims/:id/refuse', async (c) => {
   const uid = needUser(c);
-  const b = (await c.req.json().catch(() => ({}))) as { reply?: unknown };
+  const b = (await body(c)) as { reply?: unknown };
   const reply = typeof b.reply === 'string' ? b.reply.trim() : '';
   if (!reply || [...reply].length > 200) throw new HttpError(400, 'bad_input');
   if (!(await refuseDispute(c.get('sql'), c.req.param('id'), uid, reply))) throw new HttpError(404, 'missing');
@@ -592,7 +600,7 @@ app.get('/api/pay/:id', async (c) => {
 });
 app.post('/api/pay/:id/dispute', async (c) => {
   const uid = needUser(c);
-  const b = (await c.req.json().catch(() => ({}))) as { reason?: unknown };
+  const b = (await body(c)) as { reason?: unknown };
   const reason = typeof b.reason === 'string' ? b.reason.trim() : '';
   if (!reason || [...reason].length > 200) throw new HttpError(400, 'bad_input');
   if (!(await openDispute(c.get('sql'), c.req.param('id'), uid, reason))) throw new HttpError(409, 'closed');
@@ -662,7 +670,7 @@ app.get('/api/admin/users', async (c) => {
 
 app.post('/api/admin/adjust', async (c) => {
   needAdmin(c);
-  const b = (await c.req.json().catch(() => ({}))) as { userId?: unknown; amount?: unknown; reason?: unknown };
+  const b = (await body(c)) as { userId?: unknown; amount?: unknown; reason?: unknown };
   const raw = typeof b.amount === 'string' ? b.amount.trim() : '';
   const abs = parseAmount(raw.replace(/^[-+]/, ''));
   const reason = typeof b.reason === 'string' ? b.reason.trim().slice(0, 100) : '';
@@ -676,7 +684,7 @@ app.post('/api/admin/adjust', async (c) => {
 /** 封禁, or lift it with reason: null. */
 app.post('/api/admin/ban', async (c) => {
   const me = needAdmin(c);
-  const b = (await c.req.json().catch(() => ({}))) as { userId?: unknown; reason?: unknown };
+  const b = (await body(c)) as { userId?: unknown; reason?: unknown };
   const userId = Number(b.userId);
   const reason = b.reason === null ? null : typeof b.reason === 'string' ? b.reason.trim().slice(0, 100) || undefined : undefined;
   if (reason === undefined || !Number.isSafeInteger(userId) || (reason !== null && (userId === me || isAdmin(c.env, userId)))) throw new HttpError(400, 'bad_input');
@@ -720,7 +728,7 @@ app.get('/api/admin/disputes', async (c) => {
 /** Let the holders 转出 again, or hold them again. The payer's own debt stays either way. */
 app.post('/api/admin/disputes/release', async (c) => {
   needAdmin(c);
-  const b = (await c.req.json().catch(() => ({}))) as { userId?: unknown; release?: unknown };
+  const b = (await body(c)) as { userId?: unknown; release?: unknown };
   const id = Number(b.userId);
   if (!Number.isSafeInteger(id) || typeof b.release !== 'boolean') throw new HttpError(400, 'bad_input');
   await c.get('sql')`update credit_orders set released_at = ${b.release ? new Date().toISOString() : null}::timestamptz where user_id = ${id} and dir = 'in' and status = 'disputed'`;
@@ -730,7 +738,7 @@ app.post('/api/admin/disputes/release', async (c) => {
 /** The owner refused this person's disputes at Credit. The LDC stays with us, so everything taken back is returned and unfrozen. */
 app.post('/api/admin/disputes/rejected', async (c) => {
   needAdmin(c);
-  const id = Number(((await c.req.json().catch(() => ({}))) as { userId?: unknown }).userId);
+  const id = Number(((await body(c)) as { userId?: unknown }).userId);
   if (!Number.isSafeInteger(id)) throw new HttpError(400, 'bad_input');
   const sql = c.get('sql');
   for (const o of await sql`select id from credit_orders where user_id = ${id} and dir = 'in' and status = 'disputed'`) await giveBack(sql, o.id, true);
@@ -772,7 +780,7 @@ app.get('/api/admin/merchant', async (c) => {
 app.post('/api/admin/merchant', async (c) => {
   needAdmin(c);
   const sql = c.get('sql');
-  const b = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+  const b = (await body(c)) as Record<string, unknown>;
   const now = await merchantView(sql, c.env);
   const pid = typeof b.pid === 'string' ? b.pid.trim() : '';
   const secret = typeof b.secret === 'string' ? b.secret.trim() : '';
@@ -798,7 +806,7 @@ app.post('/api/admin/merchant', async (c) => {
 /** Are the pid and secret right? Looks up an order that cannot exist: 404 means Credit knew the app. */
 app.post('/api/admin/withdraw/:id', async (c) => {
   needAdmin(c);
-  const b = (await c.req.json().catch(() => ({}))) as { paid?: unknown };
+  const b = (await body(c)) as { paid?: unknown };
   const sql = c.get('sql'), id = c.req.param('id');
   if (typeof b.paid !== 'boolean') throw new HttpError(400, 'bad_input');
   const [o] = await sql`select 1 from credit_orders where id = ${id} and dir = 'out' and status = 'pending' and created_at <= now() - interval '1 day'`;
@@ -837,7 +845,7 @@ function readRule(name: unknown, spread: unknown): Rule | undefined {
 const TTL_HOURS = [1, 6, 24, 72, 168];
 app.post('/api/packets', async (c) => {
   const uid = needUser(c);
-  const b = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+  const b = (await body(c)) as Record<string, unknown>;
   const kind = b.kind === 'equal' ? 'equal' : b.kind === 'lucky' ? 'lucky' : null;
   const rule = readRule(b.rule, b.spread);
   const total = typeof b.total === 'string' ? parseAmount(b.total) : null;
@@ -872,7 +880,7 @@ app.post('/api/packets', async (c) => {
   } as const;
   const made = await sendPacket(c.get('sql'), { ...packet, openAt: openAt && +openAt > Date.now() ? openAt : null }, {
     request: requestId ? { id: requestId, body: { ...packet, passwords: [...passwords].sort(), currency: ldc ? 'ldc' : 'drip' } } : null,
-    token, held: ldc ? 0 : await heldFor(c.get('sql'), uid), make: ldc ? createLdcPacket : undefined,
+    token, held: (t) => heldFor(t, uid), make: ldc ? createLdcPacket : undefined,
   });
   if (!made.ok) {
     if (made.reason === 'no_token') throw new HttpError(401, 'token_invalid');
@@ -896,7 +904,7 @@ app.post('/api/packets/:code/close', async (c) => {
 
 app.post('/api/packets/:code/passwords', async (c) => {
   const uid = needUser(c);
-  const b = (await c.req.json().catch(() => ({}))) as { passwords?: unknown };
+  const b = (await body(c)) as { passwords?: unknown };
   const hashes = await readPasswords(b.passwords);
   if (!hashes?.length) throw new HttpError(400, 'bad_input');
   const n = await addPasswords(c.get('sql'), c.req.param('code'), uid, hashes);
@@ -981,7 +989,7 @@ app.get('/api/merchant', async (c) => {
 app.post('/api/merchant', async (c) => {
   const uid = needUser(c);
   const sql = c.get('sql');
-  const b = (await c.req.json().catch(() => ({}))) as { pid?: unknown; secret?: unknown };
+  const b = (await body(c)) as { pid?: unknown; secret?: unknown };
   const pid = typeof b.pid === 'string' ? b.pid.trim() : '', secret = typeof b.secret === 'string' ? b.secret.trim() : '';
   if (!pid || !secret || pid.length > 100 || secret.length > 200) throw new HttpError(400, 'bad_input');
   // Credit answers "no such order" only to an app it knows.
@@ -1013,7 +1021,7 @@ app.delete('/api/merchant', async (c) => {
 app.post('/api/packets/:code/grab', async (c) => {
   const uid = needUser(c);
   const code = c.req.param('code');
-  const b = (await c.req.json().catch(() => ({}))) as { password?: unknown };
+  const b = (await body(c)) as { password?: unknown };
   const pw = typeof b.password === 'string' && b.password.trim() ? await hashPassword(b.password) : null;
   const [kind] = await c.get('sql')`select currency from packets where code = ${code}`;
   if (kind?.currency === 'ldc') return grabWithLdc(c, code, uid, pw);
@@ -1050,7 +1058,7 @@ app.get('/api/topic/:id', async (c) => {
 });
 
 app.post('/api/lookup', async (c) => {
-  const b = (await c.req.json().catch(() => ({}))) as { password?: unknown };
+  const b = (await body(c)) as { password?: unknown };
   if (typeof b.password !== 'string' || !b.password.trim() || [...b.password].length > 64) throw new HttpError(400, 'bad_input');
   const sql = c.get('sql');
   const rows = await sql`

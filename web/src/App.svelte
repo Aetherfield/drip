@@ -82,7 +82,7 @@
   <Oops oops={{ kind: 'page' }} />
 {/if}
 
-{#if pointer.on && pointer.possible}<Pointer />{/if}
+{#if pointer.on && pointer.possible && !pointer.away}<Pointer />{/if}
 
 <style>
   /* Capsule nav. Inner items are circles/capsules with radius = 26 - 6 = 20, so corners stay concentric. */

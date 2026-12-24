@@ -4,7 +4,7 @@ import { reduced } from './motion';
 
 const KEY = 'drip.pointer';
 const mouse = () => matchMedia('(hover: hover) and (pointer: fine)').matches && !matchMedia('(forced-colors: active)').matches;
-export const pointer = $state({ on: (() => { try { return localStorage.getItem(KEY) !== 'off'; } catch { return true; } })(), possible: mouse() && !reduced() });
+export const pointer = $state({ on: (() => { try { return localStorage.getItem(KEY) !== 'off'; } catch { return true; } })(), possible: mouse() && !reduced(), /** The system's arrow for now. */ away: false });
 addEventListener('storage', (e) => { if (e.key === KEY) pointer.on = e.newValue !== 'off'; });
 export function setPointer(on: boolean) {
   pointer.on = on;
@@ -137,7 +137,7 @@ export function startPointer(dot: HTMLElement): () => void {
     if (!vx && !vy) return false;
     for (const f of document.querySelectorAll('iframe, [data-frames] > *')) {
       const r = f.getBoundingClientRect();
-      if (r.width && r.height) for (let k = 0.5; k <= 4; k += 0.5) { const x = mx + vx * k, y = my + vy * k; if (x > r.left && x < r.right && y > r.top && y < r.bottom) return true; }
+      if (r.width && r.height && getComputedStyle(f).visibility !== 'hidden') for (let k = 0.5; k <= 4; k += 0.5) { const x = mx + vx * k, y = my + vy * k; if (x > r.left && x < r.right && y > r.top && y < r.bottom) return true; }
     }
     return false;
   };

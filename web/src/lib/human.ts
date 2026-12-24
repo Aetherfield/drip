@@ -6,18 +6,19 @@ import { lang } from './i18n.svelte';
 
 export const NAMES = { cap: 'Cap', turnstile: 'Turnstile', hcaptcha: 'hCaptcha' } as const;
 export type Human = { kind: 'cap' | 'turnstile' | 'hcaptcha'; key: string | null };
-/** How far one is. `tap`: it wants something from the person. `p`: 0–1, where the service tells. */
-export type State = { at: 'run' | 'tap' | 'ok' | 'bad'; p?: number };
+/** How far one is. `tap`: it wants something from the person; `open` lays it before them, where it is not on the page already. `p`: 0–1, where the service tells. */
+export type State = { at: 'run' | 'tap' | 'ok' | 'bad'; p?: number; open?: () => void };
 type Tell = (s: State) => void;
 type Pass = { pass: string; expires: number };
 
 const loaded = new Map<string, Promise<void>>();
-function script(src: string): Promise<void> {
+/** `ready`: a function of this name is what the script calls once it can be used. */
+function script(src: string, ready?: string): Promise<void> {
   let p = loaded.get(src);
   if (!p) {
     p = new Promise<void>((ok, no) => {
       const s = document.createElement('script');
-      s.src = src; s.async = true; s.onload = () => ok(); s.onerror = () => { loaded.delete(src); s.remove(); no(new Error('script')); };
+      s.src = src; s.async = true; if (ready) Object.assign(window, { [ready]: ok }); else s.onload = () => ok(); s.onerror = () => { loaded.delete(src); s.remove(); no(new Error('script')); };
       document.head.append(s);
     });
     loaded.set(src, p);
@@ -25,7 +26,7 @@ function script(src: string): Promise<void> {
   return p;
 }
 const dark = () => { const t = document.documentElement.dataset.theme; return t ? t === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches; };
-type Outside = { render: (el: HTMLElement, o: object) => string; remove: (id: string) => void; execute: (id: string, o: { async: true }) => Promise<{ response: string }>; ready?: (f: () => void) => void };
+type Outside = { render: (el: HTMLElement, o: object) => string; remove: (id: string) => void; close?: (id: string) => void; execute: (id: string, o: { async: true }) => Promise<{ response: string }>; ready?: (f: () => void) => void };
 const outside = (name: 'turnstile' | 'hcaptcha') => (window as unknown as Record<string, Outside>)[name];
 
 async function cap(code: string, tell: Tell): Promise<string> {
@@ -47,12 +48,35 @@ async function turnstile(key: string, box: HTMLElement, tell: Tell): Promise<str
     });
   } finally { try { ts.remove(id); } catch {} el.remove(); }
 }
+/** Its frame in our colours. That takes a Pro account; without one it keeps its own. */
+function look() {
+  const css = getComputedStyle(document.documentElement), hex = (v: string) => {
+    const c = document.createElement('canvas').getContext('2d')!; c.fillStyle = css.getPropertyValue(v).trim() || '#000'; return c.fillStyle;
+  };
+  const d = dark(), card = d ? '#2c2c2e' : '#ffffff', soft = d ? '#3a3a3c' : '#f2f2f7', ink = d ? '#ffffff' : '#000000', red = hex('--red');
+  const big = { main: { fill: red, border: red, text: '#ffffff' }, hover: { fill: red, border: red, text: '#ffffff' } };
+  const mild = { main: { fill: soft, border: soft, text: ink }, hover: { fill: soft, border: soft, text: ink } };
+  return {
+    palette: { mode: d ? 'dark' : 'light', primary: { main: red }, warn: { main: red }, text: { heading: ink, body: ink } },
+    component: {
+      challenge: { main: { fill: card, border: card }, hover: { fill: card } }, modal: { main: { fill: card }, hover: { fill: soft } },
+      prompt: { main: { fill: soft, border: soft, text: ink }, report: { fill: soft, border: soft, text: ink } },
+      task: { main: { fill: soft }, selected: { badge: red, outline: red } }, button: { main: { fill: card, icon: ink, text: ink }, hover: { fill: soft } },
+      breadcrumb: { main: { fill: soft }, active: { fill: red } }, slider: { main: { bar: soft, handle: red }, focus: { handle: red } }, verifyButton: big, skipButton: mild,
+    },
+  };
+}
 async function hcaptcha(key: string, box: HTMLElement, tell: Tell): Promise<string> {
-  await script(`https://js.hcaptcha.com/1/api.js?render=explicit&recaptchacompat=off&hl=${lang.now === 'zh' ? 'zh-CN' : 'en'}`);
+  const [{ flushSync, mount, unmount }, { default: Challenge }] = await Promise.all([import('svelte'), import('./Challenge.svelte'), script(`https://js.hcaptcha.com/1/api.js?render=explicit&recaptchacompat=off&onload=hcaptchaReady&custom=true&theme=${dark() ? 'dark' : 'light'}&hl=${lang.now === 'zh' ? 'zh-CN' : 'en'}`, 'hcaptchaReady')]);
   const hc = outside('hcaptcha'), el = box.appendChild(document.createElement('div'));
-  const id = hc.render(el, { sitekey: key, size: 'invisible', theme: dark() ? 'dark' : 'light', 'open-callback': () => tell({ at: 'tap' }), 'close-callback': () => tell({ at: 'run' }) });
-  try { return (await hc.execute(id, { async: true })).response; }
-  finally { try { hc.remove(id); } catch {} el.remove(); }
+  let id = '';
+  const sheet = mount(Challenge, { target: document.body, props: { onclose: () => { sheet.show(false); try { hc.close!(id); } catch {} } } });
+  flushSync(); // or the sheet has no place to offer yet
+  try {
+    id = hc.render(el, { sitekey: key, size: 'invisible', theme: look(), 'challenge-container': sheet.place(),
+      'open-callback': () => tell({ at: 'tap', open: () => sheet.show(true) }), 'close-callback': () => { sheet.show(false); tell({ at: 'run' }); } });
+    return (await hc.execute(id, { async: true })).response;
+  } finally { sheet.show(false); setTimeout(() => { try { hc.remove(id); } catch {} unmount(sheet); el.remove(); }, 350); }
 }
 
 /** What the service hands out. For Cap that is the pass itself. */
@@ -65,7 +89,11 @@ async function pretend(h: Human, tell: Tell) {
 
 /** Gets the pass once and keeps it while it is good. `ahead`: before anybody asks. If that fails nobody hears of it, and
     it is not tried again by itself: somebody may have closed the pictures on purpose. The tap tries again. */
-function one(h: Human, code: string, box: () => HTMLElement, tell: Tell) {
+function one(h: Human, code: string, box: () => HTMLElement, say: Tell) {
+  // Pictures only come up once the person has asked: by the coin, or by the row.
+  let wanted = false, show: (() => void) | undefined;
+  const tell: Tell = (s) => { show = s.open; if (s.at === 'ok' || s.at === 'bad') wanted = false; say(s); if (wanted) show?.(); };
+  const want = () => { wanted = true; show?.(); };
   let now: Promise<Pass> | null = null, until = 0, gaveUp = false;
   let good = false; // renewing one that still counts is nobody's business
   const make = async (): Promise<Pass> => {
@@ -77,11 +105,12 @@ function one(h: Human, code: string, box: () => HTMLElement, tell: Tell) {
   return {
     ahead() { if (!gaveUp && (!now || until < Date.now() + 90_000)) start().catch(() => (gaveUp = true)); },
     async pass(): Promise<string> {
+      if (now && until !== Infinity) wanted = false; else want();
       let p = await (now ?? start());
       if (p.expires < Date.now() + 5000) p = await start();
       return p.pass;
     },
-    again() { gaveUp = false; if (!now) start().catch(() => (gaveUp = true)); },
+    again() { gaveUp = false; want(); if (!now) start().catch(() => (gaveUp = true)); },
     drop() { now = null; good = false; },
   };
 }

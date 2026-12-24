@@ -17,6 +17,7 @@
   <span class="say" role="status">
     {#if s?.at === 'ok'}<span class="ok" in:scale={{ start: 0.4, duration: dur(420), easing: backOut }}><Icon icon="check" size={13} /> {t('通过了')}</span>
     {:else if s?.at === 'bad'}<button type="button" class="again" onclick={again}>{t('没过，再试')}</button>
+    {:else if s?.at === 'tap' && s.open}<button type="button" class="again call" onclick={again}>{t('去验证')}</button>
     {:else if s?.at === 'tap'}<span class="tap">{t('要你点一下')}</span>
     {:else if s}{t('在验证')}{#if known}<span class="num" aria-hidden="true">{Math.round(s.p! * 100)}%</span>{/if}
     {:else}{t('等一下')}{/if}
@@ -32,6 +33,7 @@
   .ok { display: inline-flex; align-items: center; gap: 6px; color: var(--green); }
   .tap { color: var(--red); }
   .again { min-height: 34px; padding: 0 13px; border-radius: 17px; background: var(--fill); color: var(--label); font-size: 14px; font-weight: 600; }
+  .call { background: var(--red); color: #fff; }
   .line { position: absolute; left: 62px; right: 16px; bottom: 5px; height: 3px; border-radius: 2px; background: var(--fill); overflow: hidden; }
   .line span { display: block; height: 100%; border-radius: 2px; background: linear-gradient(90deg, #ff7a5c, var(--red)); transform-origin: left; }
   .known span { transition: transform 0.25s linear; }

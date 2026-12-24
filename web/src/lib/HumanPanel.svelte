@@ -37,7 +37,7 @@
     if (!off && k !== 'cap' && !(v[k].key && v[k].hasSecret)) { if (open !== k) show(k); say(t('先填好 Site Key 和密钥')); v = { ...v }; return; }
     busy = k; say(off ? '' : t('先拿你试一次…')); how = null;
     try {
-      const token = off ? null : await answer({ kind: k, key: k === 'cap' ? null : v[k].key }, 'test', box!, (s) => (how = s));
+      const token = off ? null : await answer({ kind: k, key: k === 'cap' ? null : v[k].key }, 'test', box!, (s) => { how = s; s.open?.(); });
       v = await api<View>('/admin/human', { body: { kind: k, on: !off, token } });
       say(off ? t('{0} 关了，选了它的红包也不再要它', NAMES[k]) : t('你通过了，发红包时能选 {0} 了', NAMES[k]));
     } catch (e) {

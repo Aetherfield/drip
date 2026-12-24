@@ -33,8 +33,13 @@ export function startPointer(dot: HTMLElement): () => void {
 
   function control(x: number, y: number): HTMLElement | null {
     const at = (px: number, py: number) => {
-      const el = document.elementFromPoint(px, py)?.closest<HTMLElement>(CONTROL) ?? null;
-      if (!el || el.matches(':disabled') || el.closest('[inert]')) return null;
+      const hit = document.elementFromPoint(px, py)?.closest<HTMLElement>(CONTROL) ?? null;
+      if (!hit || hit.closest('[inert]')) return null;
+      // A switch and the row it sits in do the same thing, so they are one target: the row.
+      return fit(hit.matches('input') ? hit.closest('label') : null) ?? fit(hit);
+    };
+    const fit = (el: HTMLElement | null) => {
+      if (!el || el.matches(':disabled, :has(> .switch:disabled)')) return null;
       // An icon with its name under it: the icon is what the pointer takes the shape of.
       const t = el.querySelector<HTMLElement>('[data-snap]') ?? el, r = t.getBoundingClientRect();
       return r.width <= MAX_W && r.height <= MAX_H ? t : null;

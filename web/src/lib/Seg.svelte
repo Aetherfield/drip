@@ -12,9 +12,9 @@
 </div>
 
 <style>
-  .seg { position: relative; display: grid; grid-template-columns: repeat(var(--n), 1fr); padding: 2px; border-radius: 12px; background: var(--fill); }
-  .thumb { position: absolute; top: 2px; bottom: 2px; left: 2px; width: calc((100% - 4px) / var(--n)); border-radius: 10px; background: var(--thumb); box-shadow: 0 2px 6px rgba(0, 0, 0, 0.14); transform: translateX(calc(var(--at) * 100%)); transition: transform 0.38s cubic-bezier(0.3, 1.25, 0.4, 1); }
-  button { position: relative; min-height: 36px; padding: 0 14px; border-radius: 10px; font-size: 15px; font-weight: 500; white-space: nowrap; transition: transform 0.2s ease; }
+  .seg { position: relative; display: grid; grid-template-columns: repeat(var(--n), 1fr); padding: 2px; border-radius: 99px; background: var(--fill); }
+  .thumb { position: absolute; top: 2px; bottom: 2px; left: 2px; width: calc((100% - 4px) / var(--n)); border-radius: 99px; background: var(--thumb); box-shadow: 0 1px 4px rgba(0, 0, 0, 0.12); transform: translateX(calc(var(--at) * 100%)); transition: transform 0.38s cubic-bezier(0.3, 1.25, 0.4, 1); }
+  button { position: relative; min-height: 36px; padding: 0 14px; border-radius: 99px; font-size: 15px; font-weight: 500; white-space: nowrap; transition: transform 0.2s ease; }
   button:active { transform: scale(0.95); }
   button[aria-checked='true'] { font-weight: 600; }
   .small button { min-height: 28px; padding: 0 9px; font-size: 13px; }

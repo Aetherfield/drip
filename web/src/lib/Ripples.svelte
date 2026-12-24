@@ -2,6 +2,7 @@
   // Rain on the lake: a drop falls now and then, and wherever you tap.
   import { onMount } from 'svelte';
   import { reduced } from './motion';
+  import { page } from './visible.svelte';
   type R = { id: number; x: number; y: number; s: number; fall: boolean };
   let list = $state<R[]>([]);
   let id = 0;
@@ -14,7 +15,7 @@
     if (reduced()) return;
     let t: ReturnType<typeof setTimeout>;
     const next = () => {
-      if (!document.hidden) add(6 + Math.random() * 88, 62 + Math.random() * 34, true);
+      if (page.visible) add(6 + Math.random() * 88, 62 + Math.random() * 34, true);
       t = setTimeout(next, 900 + Math.random() * 1500);
     };
     t = setTimeout(next, 700);

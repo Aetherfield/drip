@@ -21,6 +21,16 @@
   // On a touch screen a live frame would swallow the scrolling, so there a tap opens it instead.
   const touch = matchMedia('(pointer: coarse)').matches;
 
+  // A frame is a whole page, so only those on screen or about to be are there. Scrolling past loads nothing.
+  let near = $state<Record<string, boolean>>({});
+  const lazily = (id: string) => (el: HTMLElement) => {
+    let wait: ReturnType<typeof setTimeout>;
+    const soon = new IntersectionObserver(([e]) => { clearTimeout(wait); if (e.isIntersecting) wait = setTimeout(() => (near[id] = true), 140); }, { rootMargin: '160px' });
+    const gone = new IntersectionObserver(([e]) => { if (!e.isIntersecting) near[id] = false; }, { rootMargin: '900px' });
+    soon.observe(el); gone.observe(el);
+    return () => { clearTimeout(wait); soon.disconnect(); gone.disconnect(); };
+  };
+
   let seg = $state('a');
   let on = $state(true);
   let sum = $state('12.30');
@@ -58,8 +68,8 @@
       {#each g.scenes as s (s.id)}
         <figure style="--w:{size.w}px; --h:{size.h}px; --k:{size.k}">
           <figcaption><span class="headline">{s.name}</span><a class="footnote" href="/ui/{s.id}" target="_blank">{t('单独打开')}</a></figcaption>
-          <div class="frame">
-            <iframe src="/ui/{s.id}" title={s.name} loading="lazy" class={{ touch }}></iframe>
+          <div class="frame" {@attach lazily(s.id)}>
+            {#if near[s.id]}<iframe src="/ui/{s.id}" title={s.name} class={{ touch }} onload={(e) => e.currentTarget.classList.add('in')}></iframe>{/if}
             {#if touch}<a class="cover" href="/ui/{s.id}" target="_blank" aria-label={s.name}></a>{/if}
           </div>
         </figure>
@@ -118,7 +128,8 @@
   figcaption { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; margin: 0 4px 8px; }
   figcaption a { color: var(--blue); white-space: nowrap; }
   .frame { position: relative; width: 100%; height: calc(var(--h) * var(--k)); overflow: hidden; border-radius: 28px; background: var(--card); box-shadow: 0 0 0 1px var(--sep), 0 12px 34px rgba(0, 0, 0, 0.1); }
-  iframe { width: var(--w); height: var(--h); border: 0; transform: scale(var(--k)); transform-origin: 0 0; }
+  iframe { width: var(--w); height: var(--h); border: 0; transform: scale(var(--k)); transform-origin: 0 0; opacity: 0; transition: opacity 0.25s ease; }
+  iframe:global(.in) { opacity: 1; }
   iframe.touch { pointer-events: none; }
   .cover { position: absolute; inset: 0; }
   .parts { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(320px, 100%), 1fr)); gap: 0 24px; align-items: start; }

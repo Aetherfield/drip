@@ -35,9 +35,10 @@
   .tap { color: var(--red); }
   .again { min-height: 34px; padding: 0 13px; border-radius: 17px; background: var(--fill); color: var(--label); font-size: 14px; font-weight: 600; }
   .call { background: var(--red); color: #fff; }
-  .line { position: absolute; left: 62px; right: 16px; bottom: 5px; height: 3px; border-radius: 2px; background: var(--fill); overflow: hidden; }
-  .line span { display: block; height: 100%; border-radius: 2px; background: linear-gradient(90deg, #ff7a5c, var(--red)); transform-origin: left; }
+  .line { position: absolute; left: 62px; right: 16px; bottom: 5px; height: 3px; border-radius: 2px; background: var(--fill); }
+  /* It never leaves its track, so nothing clips it: moving under a rounded clip, Chrome left bits of it behind. */
+  .line span { display: block; height: 100%; will-change: transform; border-radius: 2px; background: linear-gradient(90deg, #ff7a5c, var(--red)); transform-origin: left; }
   .known span { transition: transform 0.25s linear; }
   .line:not(.known) span { width: 34%; animation: run 1.15s cubic-bezier(0.45, 0, 0.55, 1) infinite alternate; }
-  @keyframes run { from { transform: translateX(0); } to { transform: translateX(194%); } }
+  @keyframes run { from { transform: translateX(0); } to { transform: translateX(194.1%); } }
 </style>

@@ -7,6 +7,7 @@
   unicode-range: U+0020-007E, U+00A0-00B6, U+00B8-00FF;
 }
 :root {
+  color-scheme: light;
   --font: -apple-system, BlinkMacSystemFont, 'Inter Drip', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei UI', 'Microsoft YaHei', 'Noto Sans SC', system-ui, sans-serif;
   --code: ui-monospace, 'SF Mono', Menlo, 'Cascadia Mono', Consolas, monospace;
   --bg: #f2f2f7;
@@ -26,7 +27,7 @@
   --thumb: #ffffff;
   --ink: #000000;
   --on-ink: #ffffff;
-  --r-card: 22px;
+  --r-card: 26px;
   --pad: 16px;
   --over: multiply;
 }
@@ -102,9 +103,21 @@ input.num { font-weight: 400; }
 
 /* Grouped lists, like Settings. */
 .group { background: var(--card); border-radius: var(--r-card); overflow: hidden; }
-.group > .row + .row { box-shadow: inset 0 0.5px 0 var(--sep); }
-.row { display: flex; align-items: center; gap: 12px; min-height: 52px; padding: 10px var(--pad); }
-.section-head { margin: 28px var(--pad) 8px; font-size: 13px; color: var(--label2); text-transform: none; }
+.row { position: relative; display: flex; align-items: center; gap: 12px; min-height: 52px; padding: 10px var(--pad); }
+/* The line above a row starts where its words do. The first row's is pushed out of the card. */
+.row::before { content: ''; position: absolute; top: 0; left: var(--pad); right: var(--pad); height: 0.5px; background: var(--sep); pointer-events: none; }
+.row:has(> .av)::before { left: calc(var(--pad) + 44px); }
+.group > :first-child, .inner > :first-child { margin-top: -1px; }
+/* A row that does something greys at once under the finger and lets go slowly. */
+:is(a, button).row { transition: background-color 0.45s ease; }
+:is(a, button).row:active { background-color: var(--fill); transition-duration: 0s; }
+.row > input + .drop { margin-left: -5px; }
+/* It leads to another page. */
+a.row::after { content: ''; flex: none; width: 8px; height: 14px; margin-left: -2px; background: var(--label3); -webkit-mask: var(--chevron) center / contain no-repeat; mask: var(--chevron) center / contain no-repeat; }
+/* Next to rows that do, the others keep the same place free, so amounts line up. */
+.group:has(> a.row) > div.row::after { content: ''; flex: none; width: 8px; margin-left: -2px; }
+:root { --chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 14' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M1 1l6 6-6 6'/%3E%3C/svg%3E"); }
+.section-head { margin: 28px var(--pad) 8px; font-size: 17px; line-height: 22px; font-weight: 600; color: var(--label2); }
 
 .btn {
   display: inline-flex; align-items: center; justify-content: center; gap: 8px;
@@ -114,6 +127,8 @@ input.num { font-weight: 400; }
 .btn:active { transform: scale(0.95); transition-duration: 0.08s; }
 .btn[disabled] { opacity: 0.35; cursor: default; transform: none; }
 .btn-dark { background: var(--ink); color: var(--on-ink); }
+.btn-dark[disabled] { opacity: 1; background: var(--fill); color: var(--label3); }
+.btn-dark[disabled] .drop { filter: grayscale(1); opacity: 0.45; }
 .btn-red { background: var(--red); color: #fff; }
 .btn-plain { background: var(--fill); }
 

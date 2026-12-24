@@ -1,9 +1,10 @@
 <script lang="ts">
-  import { t } from '../lib/i18n.svelte';
+  import { t, locale } from '../lib/i18n.svelte';
   import Icon from '../lib/Icon.svelte';
   import Amount from '../lib/Amount.svelte';
   import Passwords from '../lib/Passwords.svelte';
   import SplitRule from '../lib/SplitRule.svelte';
+  import Stepper from '../lib/Stepper.svelte';
   import Seg from '../lib/Seg.svelte';
   import { onMount } from 'svelte';
   import { slide } from 'svelte/transition';
@@ -45,6 +46,8 @@
   });
   const bal = $derived(Math.round(Number(session.me?.balance ?? 0) * 100));
   const f = (c: number) => (c / 100).toFixed(2);
+  const nextHour = () => { const d = new Date(Date.now() + 3600_000); d.setMinutes(0, 0, 0); return new Date(+d - d.getTimezoneOffset() * 60_000).toISOString().slice(0, 16); };
+  const when = (o: Intl.DateTimeFormatOptions) => (openAt ? new Date(openAt).toLocaleString(locale(), o) : '--');
   const problem = $derived(
     !(cents > 0) ? t('先填个总额')
     : cents > 1e8 ? t('一个红包最多 1000000')
@@ -99,11 +102,8 @@
     <div class="group">
       <label class="row"><span class="k">{t('总额')}</span><input class="num big" inputmode="decimal" bind:value={total} />{#if ldc}<span class="footnote">LDC</span>{:else}<span class="drop" aria-hidden="true"></span>{/if}</label>
       <div class="row"><span class="k">{t('份数')}</span>
-        <span class="stepper">
-          <button type="button" aria-label={t('少一份')} onclick={() => step(-1)}><Icon icon="minus" size={14} /></button>
-          <input class="num" inputmode="numeric" aria-label={t('份数')} value={count} oninput={(e) => step(Number((e.target as HTMLInputElement).value || 1) - count)} />
-          <button type="button" aria-label={t('多一份')} onclick={() => step(1)}><Icon icon="plus" size={14} /></button>
-        </span>
+        <input class="num" inputmode="numeric" aria-label={t('份数')} value={count} oninput={(e) => step(Number((e.target as HTMLInputElement).value || 1) - count)} />
+        <Stepper less={t('少一份')} more={t('多一份')} onstep={step} atMin={count <= 1} />
       </div>
       <label class="row"><span class="k">{t('祝福')}</span><input bind:value={title} maxlength="40" placeholder={t('冬至快乐，见者有份')} /></label>
     </div>
@@ -117,18 +117,21 @@
       <label class="row"><span class="k grow">{t('口令')}<span class="footnote sub">{pwOn ? t('几个口令开同一个红包，每人只能抢一次。粘贴多行会拆开') : t('知道口令的人才能抢')}</span></span><input type="checkbox" class="switch" bind:checked={pwOn} /></label>
       {#if pwOn}<div transition:slide={unfold()}>
         <Passwords bind:values={pws} bind:problem={pwBad} />
-        <label class="row line"><span class="k">{t('提示')}</span><input bind:value={hint} maxlength="100" placeholder={t('可选：口令藏在一楼最后一句')} /></label>
+        <label class="row"><span class="k">{t('提示')}</span><input bind:value={hint} maxlength="100" placeholder={t('可选：口令藏在一楼最后一句')} /></label>
       </div>{/if}
       <div class="row wrap"><span class="k grow">{t('谁能抢')}<span class="footnote sub">{level === '0' ? t('不限信任等级') : t('LINUX DO 信任等级 {0} 级以上', level)}</span></span><Seg small label={t('谁能抢')} bind:value={level} options={[['0', t('都行')], ['1', '1+'], ['2', '2+'], ['3', '3+']]} /></div>
       <label class="row"><span class="k grow">{t('允许令牌领')}<span class="footnote sub">{tokensOk ? t('hb 这类程序也能领，名单上会标出来') : t('只能在网页上手动领')}</span></span><input type="checkbox" class="switch" bind:checked={tokensOk} /></label>
-      <label class="row"><span class="k grow">{t('定时开抢')}</span><input type="checkbox" class="switch" bind:checked={timeOn} /></label>
-      {#if timeOn}<label class="row line" transition:slide={unfold()}><input type="datetime-local" bind:value={openAt} /></label>{/if}
+      <label class="row"><span class="k grow">{t('定时开抢')}</span><input type="checkbox" class="switch" bind:checked={timeOn} onchange={() => { if (timeOn && !openAt) openAt = nextHour(); }} /></label>
+      {#if timeOn}<div class="row" transition:slide={unfold()}><span class="k grow">{t('开抢时间')}</span>
+        <!-- Two pills as in iOS; the browser's own field lies over them, unseen, and opens its picker. -->
+        <span class="when"><b>{when({ month: 'short', day: 'numeric' })}</b><b class="num">{when({ hour: '2-digit', minute: '2-digit' })}</b>
+          <input type="datetime-local" aria-label={t('开抢时间')} bind:value={openAt} onclick={(e) => { try { e.currentTarget.showPicker(); } catch {} }} /></span></div>{/if}
     </div>
 
     <Seg label={t('多久后退回')} bind:value={ttl} options={TTL} small />
     <p class="footnote hint">{t('{0}开抢 {1}后{2}', ldc ? t('没抢完的部分不会扣你的 LDC，') : t('没抢完的部分，'), TTL.find(([v]) => v === ttl)?.[1], ldc ? t('红包结束') : t('自动退回'))}</p>
 
-    <p class={["status footnote", { bad: !!problem }]} role="status">
+    <p class={["status footnote", { bad: !ldc && cents > bal }]} role="status">
       {#if problem}{problem}{:else if ldc}{t('有人抢到才从你的 Credit 扣，先确认余额够 {0}', f(cents))}{:else}{t('发完雨额还剩')} <Amount value={f(bal - cents)} />{/if}
     </p>
     {#if err}<p class="status bad">{err}</p>{/if}
@@ -143,18 +146,16 @@
   .ban { margin: 12px 0 0; color: var(--red); }
   .go { color: var(--blue); }
   .k { flex: none; min-width: 64px; }
-  .line { box-shadow: inset 0 0.5px 0 var(--sep); }
-  .stepper button { transition: transform 0.35s cubic-bezier(0.3, 1.8, 0.4, 1); }
-  .stepper button:active { transform: scale(0.8); }
   .grow { flex: 1; display: flex; flex-direction: column; }
   .sub { margin-top: 2px; }
   .wrap { flex-wrap: wrap; }
   .row input:not([type=checkbox]) { flex: 1; min-width: 0; border: 0; outline: none; background: transparent; font-size: 17px; text-align: right; padding: 6px 0; }
   .row input.big { font-size: 22px; }
-  .row input[type=datetime-local] { text-align: left; }
-  .stepper { margin-left: auto; display: inline-flex; align-items: center; gap: 4px; }
-  .stepper button { width: 36px; height: 36px; border-radius: 18px; background: var(--fill); display: inline-flex; align-items: center; justify-content: center; }
-  .stepper input { width: 64px !important; flex: none !important; text-align: center !important; }
+  .when { border-radius: 17px; position: relative; display: inline-flex; gap: 6px; }
+  .when b { padding: 6px 12px; border-radius: 17px; background: var(--fill); font-size: 17px; line-height: 22px; font-weight: 400; }
+  .row .when input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+  .when input::-webkit-calendar-picker-indicator { position: absolute; inset: 0; width: 100%; height: 100%; }
+  .when:focus-within b { color: var(--blue); }
   .hint { margin: -4px 16px 8px; min-height: 18px; }
   .status { text-align: center; margin: 8px 0 0; }
   .bad { color: var(--red); }

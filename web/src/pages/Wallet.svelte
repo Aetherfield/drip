@@ -138,6 +138,6 @@
   .grow { flex: 1; display: flex; flex-direction: column; min-width: 0; }
   .frozen { margin: 16px 0 0; padding: 14px 16px; border-radius: var(--r-card); background: color-mix(in srgb, var(--red) 12%, var(--card)); font-size: 15px; }
   .under { margin: 0 16px; }
-  .plus { color: #1f8a3b; }
+  .plus { color: light-dark(#1f8a3b, #30d158); }
   .logout { margin-top: 32px; width: 100%; color: var(--red); }
 </style>

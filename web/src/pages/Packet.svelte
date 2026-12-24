@@ -375,7 +375,7 @@
   .val { font-size: 15px; }
   .nm { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
   .tag { padding: 1px 7px; border-radius: 8px; font-size: 12px; font-weight: 600; color: #0062cc; background: color-mix(in srgb, #0a84ff 16%, transparent); }
-  .end { margin-top: 14px; }
+  .end { margin-top: 14px; max-width: none; }
   .tag.bot { color: var(--label2) !important; background: var(--fill); }
   .nm .tag { margin-left: 6px; }
   .tag.luck { color: #9a5b00; background: color-mix(in srgb, #f5a300 22%, transparent); }

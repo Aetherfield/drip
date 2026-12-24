@@ -180,5 +180,5 @@
   .acts { display: flex; gap: 10px; margin-top: 12px; }
   .acts .btn { flex: 1; }
   .danger { color: var(--red); }
-  .plus { color: #1f8a3b; }
+  .plus { color: light-dark(#1f8a3b, #30d158); }
 </style>

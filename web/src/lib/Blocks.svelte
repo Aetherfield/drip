@@ -50,12 +50,12 @@
         <button class="small" disabled={busy} onclick={() => off(b)}>{t('移出')}</button>
       </div>
     {/each}
-    <form class="row line" onsubmit={add}>
+    <form class="row" onsubmit={add}>
       <input bind:value={name} maxlength="60" placeholder={t('搜用户名')} aria-label={t('LINUX DO 用户名')} autocomplete="off" autocapitalize="off" spellcheck="false" />
       <button class="small" disabled={busy || !name.trim()}>{t('拉黑')}</button>
     </form>
     {#each hits as h (h.id)}
-      <button class="row line hit" disabled={busy} onclick={() => { name = h.username; hits = []; add(); }}>
+      <button class="row hit" disabled={busy} onclick={() => { name = h.username; hits = []; add(); }}>
         {#if avatar(h.avatar, 64)}<img class="av" src={avatar(h.avatar, 64)} alt="" />{:else}<span class="av"></span>{/if}
         <span class="grow">{h.username}</span><span class="do">{t('拉黑')}</span>
       </button>
@@ -72,6 +72,5 @@
   .hit { width: 100%; text-align: left; }
   .do { color: var(--red); font-size: 15px; font-weight: 600; }
   .small:disabled { opacity: 0.4; }
-  .line:not(:first-child) { box-shadow: inset 0 0.5px 0 var(--sep); }
   .under { margin: 8px 16px 0; }
 </style>

@@ -17,12 +17,13 @@ const REACH = 7;
 /** Bigger things are content, not controls: the disc stays a disc over them. */
 const MAX_W = 700, MAX_H = 84;
 const IDLE_MS = 2600;
-const CONTROL = 'button, a[href], input[type="checkbox"], [role="menuitem"], [role="radio"], summary, label:has(input[type="checkbox"])';
+const CONTROL = 'button, a[href], input[type="checkbox"], [role="menuitem"], [role="radio"], summary, label:has(input[type="checkbox"]), .when';
 /** Things a finger can hold and slide: once one moves with the mouse, it stands in for the pointer. */
 const SLIDES = '.seg, .switch, .range';
-const TEXT = 'input:not([type="checkbox"]):not([type="range"]):not([type="radio"]), textarea, .copy, label:has(input:not([type="checkbox"]):not([type="range"]))';
+const TEXT = 'input:not([type="datetime-local"]):not([type="checkbox"]):not([type="range"]):not([type="radio"]), textarea, .copy, label:has(input:not([type="checkbox"]):not([type="range"]))';
 
-type Box = { x: number; y: number; w: number; h: number; r: number };
+/** r: the upper corners, b: the lower ones. */
+type Box = { x: number; y: number; w: number; h: number; r: number; b: number };
 
 export function startPointer(dot: HTMLElement): () => void {
   const root = document.documentElement;
@@ -30,8 +31,8 @@ export function startPointer(dot: HTMLElement): () => void {
   let snap: HTMLElement | null = null, text: Element | null = null;
   let pull = { x: 0, y: 0 };                       // what the snapped control has been moved by
   let off = { x: 0, y: 0 };                        // how far the drawn pointer still is from where it belongs
-  const cur: Box = { x: 0, y: 0, w: DISC, h: DISC, r: DISC / 2 };
-  const vel = { w: 0, h: 0, r: 0 };
+  const cur: Box = { x: 0, y: 0, w: DISC, h: DISC, r: DISC / 2, b: DISC / 2 };
+  const vel = { w: 0, h: 0, r: 0, b: 0 };
 
   function control(x: number, y: number): HTMLElement | null {
     const at = (px: number, py: number) => {
@@ -71,18 +72,24 @@ export function startPointer(dot: HTMLElement): () => void {
       const b = snap.getBoundingClientRect(), w = b.width, h = b.height;
       const cx = b.left - pull.x + w / 2, cy = b.top - pull.y + h / 2;
       const nx = Math.max(-1, Math.min(1, (mx - cx) / (w / 2 || 1))), ny = Math.max(-1, Math.min(1, (my - cy) / (h / 2 || 1)));
-      // A row in a list keeps its place; a free-standing control leans towards the hand.
-      const row = snap.matches('.row');
-      if (!row) { const k = Math.min(4, h * 0.08); pull = { x: nx * k, y: ny * k }; snap.style.translate = `${pull.x.toFixed(2)}px ${pull.y.toFixed(2)}px`; }
+      // A row in a list keeps its place and lights up from edge to edge, round only where its card is.
+      const card = snap.closest('.group, .inner'), g = card?.getBoundingClientRect();
+      if (card && g && w > g.width - 4) {
+        const R = parseFloat(getComputedStyle(card).borderTopLeftRadius) || 0;
+        const top = Math.max(b.top, g.top), bottom = Math.min(b.bottom, g.bottom);
+        return { x: cx, y: (top + bottom) / 2, w, h: bottom - top, r: top - g.top < 2 ? R : 0, b: g.bottom - bottom < 2 ? R : 0 };
+      }
+      // A free-standing control leans towards the hand.
+      const k = Math.min(4, h * 0.08); pull = { x: nx * k, y: ny * k }; snap.style.translate = `${pull.x.toFixed(2)}px ${pull.y.toFixed(2)}px`;
       const css = getComputedStyle(snap).borderTopLeftRadius, raw = parseFloat(css) || 0;
       const own = css.includes('%') ? (raw / 100) * Math.min(w, h) : raw;
-      const pad = row ? -5 : own > 0 ? 0 : 6;      // bare text and icons get some air around them
-      const H = h + pad * 2;
-      return { x: cx + pull.x * 1.5, y: cy + pull.y * 1.5, w: w + pad * 2, h: H, r: Math.min(H / 2, own > 0 ? own : row ? 16 : 12) };
+      const pad = own > 0 ? 0 : 6;      // bare text and icons get some air around them
+      const H = h + pad * 2, round = Math.min(H / 2, own > 0 ? own : 12);
+      return { x: cx + pull.x * 1.5, y: cy + pull.y * 1.5, w: w + pad * 2, h: H, r: round, b: round };
     }
-    if (text) { const s = parseFloat(getComputedStyle(text).fontSize) || 17; return { x: mx, y: my, w: 3, h: Math.round(s * 1.35), r: 1.5 }; }
+    if (text) { const s = parseFloat(getComputedStyle(text).fontSize) || 17; return { x: mx, y: my, w: 3, h: Math.round(s * 1.35), r: 1.5, b: 1.5 }; }
     const d = down ? DISC * 0.78 : DISC;
-    return { x: mx, y: my, w: d, h: d, r: d / 2 };
+    return { x: mx, y: my, w: d, h: d, r: d / 2, b: d / 2 };
   }
 
   function frame(now: number) {
@@ -93,7 +100,7 @@ export function startPointer(dot: HTMLElement): () => void {
     off.x *= fade; off.y *= fade;
     cur.x = t.x + off.x; cur.y = t.y + off.y;
     let busy = Math.abs(off.x) + Math.abs(off.y) > 0.1;
-    for (const k of ['w', 'h', 'r'] as const) {
+    for (const k of ['w', 'h', 'r', 'b'] as const) {
       vel[k] += ((t[k] - cur[k]) * 520 - vel[k] * 36) * dt; // a little springy
       cur[k] += vel[k] * dt;
       if (Math.abs(t[k] - cur[k]) + Math.abs(vel[k]) > 0.2) busy = true; else { cur[k] = t[k]; vel[k] = 0; }
@@ -101,7 +108,8 @@ export function startPointer(dot: HTMLElement): () => void {
     const idle = now - moved > IDLE_MS && !down;
     dot.style.transform = `translate3d(${(cur.x - cur.w / 2).toFixed(2)}px, ${(cur.y - cur.h / 2).toFixed(2)}px, 0)`;
     dot.style.width = `${Math.max(0, cur.w).toFixed(2)}px`; dot.style.height = `${Math.max(0, cur.h).toFixed(2)}px`;
-    dot.style.borderRadius = `${Math.max(0, cur.r).toFixed(2)}px`;
+    const r = `${Math.max(0, cur.r).toFixed(2)}px`, b = `${Math.max(0, cur.b).toFixed(2)}px`;
+    dot.style.borderRadius = `${r} ${r} ${b} ${b}`;
     dot.dataset.on = snap ? 'control' : text ? 'text' : 'disc';
     dot.classList.toggle('down', down);
     dot.style.opacity = shown && !idle && !grip ? '1' : '0';

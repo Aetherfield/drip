@@ -88,7 +88,7 @@
       <button class="small del" disabled={busy} onclick={() => twice(k.id, async () => { await api(`/${kind}/${k.id}`, { method: 'DELETE', body: {} }); })}>{sure === k.id ? t('确认删除') : t('删除')}</button>
     </div>
     {#if changing === k.id}
-      <form class="row line change" onsubmit={(e) => { e.preventDefault(); saveLimit(kind, k.id); }} transition:slide={unfold()}>
+      <form class="row change" onsubmit={(e) => { e.preventDefault(); saveLimit(kind, k.id); }} transition:slide={unfold()}>
         <span class="k">{t('每天最多')}</span><input class="num" inputmode="decimal" bind:value={newLimit} placeholder={kind === 'keys' ? t('不限') : t('不能发')} /><span class="drop" aria-hidden="true"></span>
         <button class="small" disabled={busy}>{t('保存')}</button>
       </form>
@@ -124,7 +124,7 @@
           <div class="group">
             <label class="row"><span class="k">{t('名字')}</span><input bind:value={tokenName} maxlength="30" /></label>
             <label class="row"><span class="grow"><span>{t('也能发红包')}</span><span class="footnote">{t('只能发雨额，不能发 LDC')}</span></span><input type="checkbox" class="switch" bind:checked={maySend} /></label>
-            {#if maySend}<label class="row line" transition:slide={unfold()}><span class="k">{t('每天最多发')}</span><input class="num" inputmode="decimal" bind:value={tokenLimit} /><span class="drop" aria-hidden="true"></span></label>{/if}
+            {#if maySend}<label class="row" transition:slide={unfold()}><span class="k">{t('每天最多发')}</span><input class="num" inputmode="decimal" bind:value={tokenLimit} /><span class="drop" aria-hidden="true"></span></label>{/if}
           </div>
           <p class="footnote warn">{t('令牌等于你本人，别贴到别人的站。漏了就在这里删，马上失效。')}</p>
           <button class="btn btn-dark" bind:this={button} disabled={busy || !tokenName.trim() || (maySend && !tokenLimit.trim())}>{t('建一个令牌')}</button>
@@ -161,9 +161,9 @@
             {#if shown === a.pid}<div transition:slide={unfold()}>
               {#if !orders}<div class="row footnote">{t('在读…')}</div>
               {:else}{#each orders as o (o.id)}
-                <div class="row line"><span class="grow"><span class="copy">{o.name}</span><span class="footnote">{o.payer} · {when(o.at)} · {o.status === 'refunded' ? t('已退款') : o.disputed ? t('买家发起了争议，去雨额页处理') : o.notified ? t('已通知') : t('没通知到（{0}）{1}', o.note ?? t('在发'), o.retrying ? t('，会重试') : '')}</span></span>
+                <div class="row"><span class="grow"><span class="copy">{o.name}</span><span class="footnote">{o.payer} · {when(o.at)} · {o.status === 'refunded' ? t('已退款') : o.disputed ? t('买家发起了争议，去雨额页处理') : o.notified ? t('已通知') : t('没通知到（{0}）{1}', o.note ?? t('在发'), o.retrying ? t('，会重试') : '')}</span></span>
                   {#if o.status === 'paid' && !o.notified}<button class="small" onclick={() => tell(a, o)}>{t('再通知')}</button>{/if}<Amount value={o.amount} /></div>
-              {:else}<div class="row line footnote">{t('还没有人付过。')}</div>{/each}{/if}
+              {:else}<div class="row footnote">{t('还没有人付过。')}</div>{/each}{/if}
               {#if told}<p class="footnote under" role="status">{told}</p>{/if}
             </div>{/if}
           </section>
@@ -189,14 +189,12 @@
   .lead, .warn, .under { margin: 0 16px; }
   .lead { color: var(--label2); }
   .k { flex: none; min-width: 72px; }
-  .group > div + div > .row:first-child { box-shadow: inset 0 0.5px 0 var(--sep); }
   .row input:not(.switch) { flex: 1; min-width: 0; min-height: 40px; border: 0; outline: none; background: transparent; text-align: right; font-size: 17px; }
   .grow { flex: 1; min-width: 0; display: flex; flex-direction: column; }
   .end { display: flex; flex-direction: column; align-items: flex-end; }
   .v { font-size: 13px; overflow-wrap: anywhere; }
   .small { min-height: 34px; padding: 0 13px; border-radius: 17px; background: var(--fill); font-size: 14px; font-weight: 600; flex: none; }
   .acts { flex-wrap: wrap; gap: 8px; }
-  .line { box-shadow: inset 0 0.5px 0 var(--sep); }
   .small-text { font-size: 15px; }
   .change { flex-direction: row; align-items: center; gap: 10px; }
   .go { color: var(--blue); }

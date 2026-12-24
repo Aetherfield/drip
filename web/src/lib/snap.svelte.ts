@@ -27,6 +27,7 @@ type Box = { x: number; y: number; w: number; h: number; r: number; b: number };
 
 export function startPointer(dot: HTMLElement): () => void {
   const root = document.documentElement;
+  dot.showPopover?.(); // Safari before 17 has none, and shows it anyway
   let mx = 0, my = 0, shown = false, down = false, grip = false, last = 0, moved = 0, raf = 0;
   let snap: HTMLElement | null = null, text: Element | null = null;
   let pull = { x: 0, y: 0 };                       // what the snapped control has been moved by
@@ -126,9 +127,25 @@ export function startPointer(dot: HTMLElement): () => void {
     wake();
   }
 
+  // A framed page draws its own pointer. Turnstile hides its frame in a closed shadow root: all one sees is an element
+  // of our box for such things.
+  const framed = (t: EventTarget | null) => t instanceof HTMLIFrameElement || (t instanceof Element && !!t.closest('[data-frames] *'));
+  // Once the mouse is in a frame of another site this page hears nothing more of it, not even that it left. So when the
+  // last thing seen was a step towards one, and then silence, it is in there.
+  let gone = 0;
+  const headedIn = (vx: number, vy: number) => {
+    if (!vx && !vy) return false;
+    for (const f of document.querySelectorAll('iframe, [data-frames] > *')) {
+      const r = f.getBoundingClientRect();
+      if (r.width && r.height) for (let k = 0.5; k <= 4; k += 0.5) { const x = mx + vx * k, y = my + vy * k; if (x > r.left && x < r.right && y > r.top && y < r.bottom) return true; }
+    }
+    return false;
+  };
   const move = (e: PointerEvent) => {
-    if (e.pointerType !== 'mouse') return hide();
+    if (e.pointerType !== 'mouse' || framed(e.target)) return hide();
+    const vx = shown ? e.clientX - mx : 0, vy = shown ? e.clientY - my : 0;
     mx = e.clientX; my = e.clientY; moved = performance.now();
+    clearTimeout(gone); if (headedIn(vx, vy)) gone = window.setTimeout(hide, 60);
     if (!shown) { shown = true; cur.x = mx; cur.y = my; off = { x: 0, y: 0 }; root.classList.add('ipad-pointer'); }
     change(look);
   };
@@ -139,8 +156,9 @@ export function startPointer(dot: HTMLElement): () => void {
   const scroll = () => { if (shown) change(look); };
   /** `quiet`: keep the system arrow away too. */
   function hide(quiet: unknown = false) { shown = down = grip = false; letGo(); text = null; if (quiet !== true) root.classList.remove('ipad-pointer'); wake(); }
-  // A framed page draws its own pointer.
-  const over = (e: PointerEvent) => { if (e.target instanceof HTMLIFrameElement) hide(); };
+  const over = (e: PointerEvent) => { if (framed(e.target)) hide(); };
+  // Not when a frame on this very page takes the focus: the mouse is still here.
+  const blur = () => setTimeout(() => { if (!document.hasFocus()) hide(); });
   const out = (e: PointerEvent) => { if (!e.relatedTarget) hide(); };
 
   // Pulled in from just outside: the click lands beside the control, but it was meant for it.
@@ -154,11 +172,12 @@ export function startPointer(dot: HTMLElement): () => void {
   addEventListener('click', click, true); addEventListener('keydown', typed, true);
   addEventListener('pointermove', move, o); addEventListener('pointerdown', press, o);
   addEventListener('pointerup', release, o); addEventListener('pointercancel', release, o);
-  addEventListener('scroll', scroll, o); addEventListener('blur', hide); document.addEventListener('pointerout', out); document.addEventListener('pointerover', over);
+  addEventListener('scroll', scroll, o); addEventListener('blur', blur); document.addEventListener('pointerout', out); document.addEventListener('pointerover', over);
   return () => {
+    clearTimeout(gone);
     removeEventListener('click', click, true); removeEventListener('keydown', typed, true); cancelAnimationFrame(raf); letGo(); root.classList.remove('ipad-pointer');
     removeEventListener('pointermove', move, o); removeEventListener('pointerdown', press, o);
     removeEventListener('pointerup', release, o); removeEventListener('pointercancel', release, o);
-    removeEventListener('scroll', scroll, o); removeEventListener('blur', hide); document.removeEventListener('pointerout', out); document.removeEventListener('pointerover', over);
+    removeEventListener('scroll', scroll, o); removeEventListener('blur', blur); document.removeEventListener('pointerout', out); document.removeEventListener('pointerover', over);
   };
 }

@@ -2,7 +2,7 @@
   import { t, locale } from '../lib/i18n.svelte';
   import { onMount } from 'svelte';
   import { flip } from 'svelte/animate';
-  import { fly, scale, slide } from 'svelte/transition';
+  import { fade, fly, scale, slide } from 'svelte/transition';
   import { backOut } from 'svelte/easing';
   import Icon from '../lib/Icon.svelte';
   import Amount from '../lib/Amount.svelte';
@@ -12,7 +12,8 @@
   import Oops_ from '../lib/Oops.svelte';
   import { oopsOf, type Oops } from '../lib/oops';
   import { session } from '../lib/state.svelte';
-  import { guard, NAMES } from '../lib/human';
+  import { guard, NAMES, type Human, type State } from '../lib/human';
+  import Check from '../lib/Check.svelte';
   import Tile from '../lib/Tile.svelte';
 
   let { code }: { code: string } = $props();
@@ -91,14 +92,21 @@
   // 人机验证 starts with the page, so that the tap only has to hand over the pass. It is good for ten minutes: renewed
   // while somebody is looking, and not begun long before a 红包 opens.
   let box = $state<HTMLElement>();
+  let how = $state<Partial<Record<Human['kind'], State>>>({});
   let guarded: { of: string; g: ReturnType<typeof guard> } | null = null;
   const pass = () => {
     const h = p?.human;
-    if (!h || demo.on) return null;
+    if (!h) return null;
     const of = JSON.stringify(h);
-    if (guarded?.of !== of) guarded = { of, g: guard(h, code, () => box!) };
+    if (guarded?.of !== of) { how = {}; guarded = { of, g: guard(h, code, () => box!, (k, s) => (how[k] = s)) }; }
     return guarded.g;
   };
+  /** The ring round the coin: all of them together. null = nothing left to wait for. */
+  const ring = $derived.by(() => {
+    const all = p?.human;
+    if (!ready || !all || all.every((h) => how[h.kind]?.at === 'ok')) return null;
+    return { p: all.reduce((n, h) => { const s = how[h.kind]; return n + (s?.at === 'ok' ? 1 : s?.p ?? 0); }, 0) / all.length, known: all.some((h) => how[h.kind]?.at === 'ok' || how[h.kind]?.p !== undefined) || !all.some((h) => how[h.kind]?.at === 'run') };
+  });
   const ready = $derived(!!session.me?.user && (canGrab || (openIn > 0 && openIn < 540_000 && !p?.tooLow && !p?.blocked)));
   $effect(() => {
     if (!box || !ready) return;
@@ -229,7 +237,7 @@
       </div>
       {#if !mine}
         {#if canGrab && session.me?.user}
-          <button class="coin" onclick={take} disabled={busy || (p.hasPassword && !pw.trim())} aria-label={t('拆红包')}><span class={['face', { small: t('拆').length > 1 }]}>{t('拆')}</span></button>
+          <button class="coin" onclick={take} disabled={busy || (p.hasPassword && !pw.trim())} aria-label={t('拆红包')}>{#if ring}<svg class={['ring', { known: ring.known }]} viewBox="0 0 116 116" aria-hidden="true" out:fade={{ duration: dur(500) }}><circle cx="58" cy="58" r="55" /><circle class="arc" cx="58" cy="58" r="55" pathLength="100" style:stroke-dashoffset={ring.known ? 100 - ring.p * 100 : 72} /></svg>{/if}<span class={['face', { small: t('拆').length > 1 }]}>{t('拆')}</span></button>
         {:else}
           <span class="coin still"><span class="face small">{p.over ? t('结束') : p.left === 0 ? t('抢完') : p.paused ? t('暂停') : ldc && p.isSender ? t('已发') : openIn > 0 ? t('等等') : t('拆')}</span></span>
         {/if}
@@ -254,8 +262,8 @@
       {#if ldc && p.isSender}<p class="footnote why">{t('LDC 从你的 Credit 直接付给抢到的人。')}</p>{/if}
       {#if (p.blocked || session.me?.banned) && !mine && !p.over && p.left > 0}<p class="footnote why">{session.me?.banned ? t('你的号被站长封了：{0}', session.me.banned.reason) : t('这个红包你抢不了')}</p>{/if}
       {#if p.tooLow && !p.blocked && !mine && !p.over && p.left > 0}<p class="footnote why">{t('这个红包要 LINUX DO 信任等级 {0} 级以上。刚升级的话，重新登录一次就行。', p.minLevel)}</p>{/if}
-      <div class="human" bind:this={box}></div>
-      {#if ready && p.human?.some((h) => h.kind === 'hcaptcha')}<p class="footnote why">{t('这个页面用 hCaptcha 确认你是真人：')}<a href="https://www.hcaptcha.com/privacy" target="_blank" rel="noopener">{t('隐私政策')}</a> · <a href="https://www.hcaptcha.com/terms" target="_blank" rel="noopener">{t('条款')}</a></p>{/if}
+      <div class={['human', { shut: !p.human?.some((h) => how[h.kind]?.at === 'tap') }]} data-frames bind:this={box}></div>
+      {#if ready && p.human?.some((h) => h.kind === 'hcaptcha')}<p class="footnote why broad">{t('这个页面用 hCaptcha 确认你是真人：')}<a href="https://www.hcaptcha.com/privacy" target="_blank" rel="noopener">{t('隐私政策')}</a> · <a href="https://www.hcaptcha.com/terms" target="_blank" rel="noopener">{t('条款')}</a></p>{/if}
       {#if note}{#key note}<p class="note" role="status" in:fly={{ y: 8, duration: dur(260) }}>{note}</p>{/key}{/if}
     </section>
 
@@ -265,7 +273,8 @@
         <div class="bar"><span style:transform="scaleX({pct / 100})"></span></div>
       </section>
       {#if !final}<div class="row"><Tile icon="clock" tint="#ff9500" /><span class="grow">{t('什么时候结束')}</span><span class="val2">{new Date(p.expiresAt).toLocaleString(locale(), { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</span></div>{/if}
-      {#if !final && p.checks.length}<div class="row"><Tile icon="gauge" tint="#30b0c7" /><span class="grow">{t('人机验证')}</span><span class="val2">{p.checks.map((k) => NAMES[k]).join(t('、'))}</span></div>{/if}
+      {#if ready && p.human}{#each p.human as h (h.kind)}<Check kind={h.kind} state={how[h.kind]} again={() => pass()?.again(h.kind)} />{/each}
+      {:else if !final && p.checks.length}<div class="row"><Tile icon="gauge" tint="#30b0c7" /><span class="grow">{t('人机验证')}</span><span class="val2">{p.checks.map((k) => NAMES[k]).join(t('、'))}</span></div>{/if}
       <button class="row" onclick={share}><Tile icon={copied ? 'check' : 'share'} tint={copied ? '#34c759' : '#007aff'} /><span class="grow">{copied ? t('链接已复制') : t('分享链接')}</span></button>
     </div>
     </div><div class="col">
@@ -364,6 +373,10 @@
   .env h1 { display: -webkit-box; -webkit-line-clamp: 3; line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
   .kind { font-size: 13px; color: rgba(255, 255, 255, 0.85); }
   .coin { position: absolute; left: 50%; top: 66%; width: 96px; height: 96px; margin: -48px 0 0 -48px; border-radius: 50%; perspective: 500px; transition: transform 0.35s cubic-bezier(0.3, 1.8, 0.4, 1); }
+  .ring { position: absolute; inset: -10px; width: 116px; height: 116px; pointer-events: none; rotate: -90deg; fill: none; stroke: rgba(255, 255, 255, 0.22); stroke-width: 4; }
+  .ring .arc { stroke: #ffe3a3; stroke-linecap: round; stroke-dasharray: 100; transition: stroke-dashoffset 0.3s linear; transform-origin: center; }
+  .ring:not(.known) .arc { animation: round 1.1s linear infinite; }
+  @keyframes round { to { transform: rotate(360deg); } }
   .face { display: flex; align-items: center; justify-content: center; width: 100%; height: 100%; border-radius: 50%; font-size: 38px; font-weight: 700; color: #7a4310; background: radial-gradient(circle at 35% 28%, #ffeec4, #f3cf86 55%, #e2b25c); box-shadow: 0 8px 20px rgba(90, 10, 5, 0.4), inset 0 0 0 4px rgba(255, 255, 255, 0.35); }
   .face.small { font-size: 22px; }
   button.coin:not([disabled]) .face { animation: beat 2.4s ease-in-out infinite; }
@@ -389,7 +402,9 @@
   .grow { flex: 1; min-width: 0; }
   .val2 { color: var(--label2); font-size: 17px; }
   .red { color: var(--red); }
-  .human:empty { display: none; }
+  .human { width: 100%; max-width: 360px; }
+  .human.shut { margin-bottom: -12px; }
+  .broad { max-width: none; }
   .why a { text-decoration: underline; }
   .pw { width: 100%; max-width: 360px; }
   .pw label { display: flex; align-items: center; gap: 10px; padding: 0 16px; height: 50px; }

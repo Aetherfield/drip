@@ -26,7 +26,7 @@ export const groups = (): Group[] => [
   { name: t('红包'), scenes: [
     { id: 'packet', name: t('能抢，有人在抢'), path: R, set: (w) => { w.live = true; } },
     { id: 'packet-password', name: t('要口令：{0}', PASSWORD), path: R, set: (w) => { w.packet = packet({ hasPassword: true, hint: '一楼最后一句' }); } },
-    { id: 'packet-checks', name: t('人机验证'), path: R, set: (w) => { w.packet = packet({ checks: ['cap', 'hcaptcha'] }); } },
+    { id: 'packet-checks', name: t('人机验证'), path: R, set: (w) => { w.packet = packet({ checks: ['cap', 'turnstile', 'hcaptcha'], human: [{ kind: 'cap', key: null }, { kind: 'turnstile', key: null }, { kind: 'hcaptcha', key: null }] }); } },
     { id: 'packet-wait', name: t('还没开抢'), path: R, set: (w) => { w.packet = packet({ openAt: later(3), left: 8, takers: [], fastest: null, luckiest: null }); } },
     { id: 'packet-mine', name: t('抢到了'), path: R, set: (w) => { w.packet = packet({ mine: '3.18', left: 4 }); } },
     { id: 'packet-gone', name: t('抢完了'), path: R, set: (w) => { w.packet = packet({ left: 0 }); } },

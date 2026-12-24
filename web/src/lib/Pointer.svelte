@@ -2,11 +2,12 @@
   import { startPointer } from './snap.svelte';
 </script>
 
-<div class="dot" aria-hidden="true" {@attach startPointer}></div>
+<!-- A popover, so that it lies over the hCaptcha pictures too: they take the highest z-index there is. -->
+<div class="dot" popover="manual" aria-hidden="true" {@attach startPointer}></div>
 
 <style>
   .dot {
-    position: fixed; z-index: 2147483647; left: 0; top: 0; pointer-events: none; opacity: 0;
+    position: fixed; inset: 0 auto auto 0; margin: 0; padding: 0; border: 0; overflow: hidden; pointer-events: none; opacity: 0;
     background: rgba(120, 120, 128, 0.5); transition: opacity 0.3s ease, background 0.2s ease; will-change: transform, width, height;
     view-transition-name: pointer;
   }

@@ -5,7 +5,7 @@
   import { slide } from 'svelte/transition';
   import Tile from './Tile.svelte';
   import { api, ApiError } from './api';
-  import { answer, NAMES, type Human } from './human';
+  import { answer, NAMES, type Human, type State } from './human';
   import { unfold } from './motion';
 
   type Kind = Human['kind'];
@@ -17,6 +17,7 @@
   let busy = $state<string | null>(null);
   let msg = $state(''), bad = $state(false);
   let box = $state<HTMLElement>();
+  let how = $state<State | null>(null);
   const say = (m: string, b = false) => { msg = m; bad = b; };
   api<View>('/admin/human').then((r) => (v = r), () => say(t('没连上，刷新再试'), true));
 
@@ -34,15 +35,15 @@
     if (!v || busy) return;
     const off = v.kinds.includes(k);
     if (!off && k !== 'cap' && !(v[k].key && v[k].hasSecret)) { if (open !== k) show(k); say(t('先填好 Site Key 和密钥')); v = { ...v }; return; }
-    busy = k; say(off ? '' : t('先拿你试一次…'));
+    busy = k; say(off ? '' : t('先拿你试一次…')); how = null;
     try {
-      const token = off ? null : await answer({ kind: k, key: k === 'cap' ? null : v[k].key }, 'test', box!);
+      const token = off ? null : await answer({ kind: k, key: k === 'cap' ? null : v[k].key }, 'test', box!, (s) => (how = s));
       v = await api<View>('/admin/human', { body: { kind: k, on: !off, token } });
       say(off ? t('{0} 关了，选了它的红包也不再要它', NAMES[k]) : t('你通过了，发红包时能选 {0} 了', NAMES[k]));
     } catch (e) {
       const why = e instanceof ApiError ? (e.data as { why?: string } | undefined)?.why ?? e.code : e instanceof Error ? e.message : String(e);
       say(t('没通过，所以没打开：{0}', why), true); v = { ...v };
-    } finally { busy = null; }
+    } finally { busy = null; how = null; }
   }
 </script>
 
@@ -64,8 +65,8 @@
       {/if}
     {/each}
   </div>
-  <div class="try" bind:this={box}></div>
-  {#if msg}<p class={['footnote under', { bad }]} role="status">{msg}</p>{/if}
+  <div class="try" data-frames bind:this={box}></div>
+  {#if msg}<p class={['footnote under', { bad }]} role="status">{msg}{#if how?.at === 'run' && how.p !== undefined}<span class="num"> {Math.round(how.p * 100)}%</span>{:else if how?.at === 'tap'} {t('要你点一下')}{/if}</p>{/if}
   <p class="footnote under">{t('发红包的人自己选，可以不选，也可以选几个，选了的都要过。一进红包页就在后台验，点「拆」时不用等。用令牌的程序不验证，不想要就关掉「允许令牌领」。')}</p>
 {/if}
 
@@ -79,6 +80,7 @@
   .go { color: var(--blue); }
   .under { margin: 8px 16px 0; }
   .bad { color: var(--red); }
-  .try { margin: 12px 0 0; }
+  .try { margin: 12px 0 0; max-width: 360px; }
+  .num { font-variant-numeric: tabular-nums; }
   .try:empty { display: none; }
 </style>

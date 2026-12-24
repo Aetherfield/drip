@@ -12,12 +12,12 @@ export async function createLdcPacket(sql: Sql, p: NewPacket): Promise<{ id: str
   const code = newCode();
   const rows = await sql`
     with pk as (
-      insert into packets (code, sender_id, kind, title, total, count, passwords, hint, public, open_at, expires_at, topic_id, rule, spread, request_id, request_hash, min_level, tokens_ok, currency, pid, secret_enc)
+      insert into packets (code, sender_id, kind, title, total, count, passwords, hint, public, open_at, expires_at, topic_id, rule, spread, request_id, request_hash, min_level, tokens_ok, checks, currency, pid, secret_enc)
       select ${code}, m.user_id, ${p.kind}, ${p.title}, ${p.total}, ${p.count},
              ${p.passwords.length ? pgArray(p.passwords) : null}::text[], ${p.hint ?? null}, ${p.public},
              coalesce(${p.openAt}::timestamptz, now()),
              coalesce(${p.openAt}::timestamptz, now()) + make_interval(hours => ${p.ttlHours}),
-             ${p.topicId ?? null}::bigint, ${p.rule?.name ?? null}, ${p.rule?.name === 'band' ? p.rule.spread : null}::int, ${p.requestId ?? null}, ${p.requestHash ?? null}, ${p.minLevel ?? 0}::int, ${p.tokensOk ?? true}::boolean, 'ldc', m.pid, m.secret_enc
+             ${p.topicId ?? null}::bigint, ${p.rule?.name ?? null}, ${p.rule?.name === 'band' ? p.rule.spread : null}::int, ${p.requestId ?? null}, ${p.requestHash ?? null}, ${p.minLevel ?? 0}::int, ${p.tokensOk ?? true}::boolean, ${pgArray([...(p.checks ?? [])])}::text[], 'ldc', m.pid, m.secret_enc
       from user_merchants m where m.user_id = ${p.senderId} and not ${isBanned(sql, p.senderId)}
       returning id
     ), sh as (

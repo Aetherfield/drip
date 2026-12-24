@@ -1043,6 +1043,10 @@ test('人机验证: a pass is good for one person, one 红包, one kind, and is 
   assert.equal(await goodPass(S, pass, 7, 'abcd1234', 'cap'), true);
   for (const [p, uid, code, kind] of [[pass, 8, 'abcd1234', 'cap'], [pass, 7, 'abcd1235', 'cap'], [pass, 7, 'abcd1234', 'hcaptcha'], [pass + 'x', 7, 'abcd1234', 'cap'], [undefined, 7, 'abcd1234', 'cap'], ['', 7, 'abcd1234', 'cap']] as const)
     assert.equal(await goodPass(S, p, uid, code, kind), false);
+  const { allPassed, readChecks } = await import('../worker/human.ts');
+  const hc = (await makePass(S, { uid: 7, code: 'abcd1234', kind: 'hcaptcha' })).pass, all = (p: unknown, k: ('cap' | 'turnstile' | 'hcaptcha')[]) => allPassed(S, p, 7, 'abcd1234', k);
+  assert.deepEqual([await all(undefined, []), await all([hc, pass], ['cap', 'hcaptcha']), await all([pass], ['cap', 'hcaptcha']), await all([pass, pass], ['cap', 'hcaptcha']), await all(pass, ['cap']), await all([pass, hc, pass, hc], ['cap'])], [true, true, false, false, false, false]);
+  assert.deepEqual([readChecks(null), readChecks(['hcaptcha', 'cap', 'cap']), readChecks(['x']), readChecks('cap'), readChecks([])], [[], ['cap', 'hcaptcha'], null, null, []]);
   assert.equal(await verify(S, pass), null); // as a session cookie
   for (const junk of [{}, { token: 'x', solutions: [] }, { token: 1 }, { token: pass, solutions: [1] }]) assert.equal(await capSolved(S, 7, 'abcd1234', junk), false);
 

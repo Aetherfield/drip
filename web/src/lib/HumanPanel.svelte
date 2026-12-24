@@ -1,16 +1,16 @@
 <script lang="ts">
-  // The 站长 picks who checks for programs. One that needs keys is tried here first, on the spot: with a wrong key
-  // nobody could open anything any more, so it only goes on after it has let the 站长 through.
+  // Which checks senders may pick from. Each is tried here first, on the spot: with a wrong key nobody could open such a
+  // 红包, so it only goes on after it has let the 站长 through.
   import { t } from './i18n.svelte';
   import { slide } from 'svelte/transition';
   import Tile from './Tile.svelte';
   import { api, ApiError } from './api';
-  import { answer, type Human } from './human';
+  import { answer, NAMES, type Human } from './human';
   import { unfold } from './motion';
 
   type Kind = Human['kind'];
   type One = { key: string | null; hasSecret: boolean };
-  type View = { kind: Kind | null; turnstile: One; hcaptcha: One };
+  type View = { kinds: Kind[]; turnstile: One; hcaptcha: One };
   let v = $state<View | null>(null);
   let open = $state<'turnstile' | 'hcaptcha' | null>(null);
   let key = $state(''), secret = $state('');
@@ -20,7 +20,6 @@
   const say = (m: string, b = false) => { msg = m; bad = b; };
   api<View>('/admin/human').then((r) => (v = r), () => say(t('没连上，刷新再试'), true));
 
-  const NAMES = { cap: 'Cap', turnstile: 'Turnstile', hcaptcha: 'hCaptcha' };
   const ALL = [['cap', 'gauge', '#30b0c7', t('让浏览器算一道题，没有图，不用密钥，也不找别人')], ['turnstile', 'globe', '#f6821f', t('Cloudflare 的，免费，偶尔要点一下')], ['hcaptcha', 'grid', '#0074bf', t('免费版会出选图题，Pro 的静默模式基本不出')]] as const;
 
   function show(k: 'turnstile' | 'hcaptcha') { open = open === k ? null : k; key = v?.[k].key ?? ''; secret = ''; msg = ''; }
@@ -33,13 +32,13 @@
   }
   async function use(k: Kind) {
     if (!v || busy) return;
-    if (v.kind !== k && k !== 'cap' && !(v[k].key && v[k].hasSecret)) { if (open !== k) show(k); say(t('先填好 Site Key 和密钥')); v = { ...v }; return; }
-    busy = k; say(v.kind === k ? '' : t('先拿你试一次…'));
+    const off = v.kinds.includes(k);
+    if (!off && k !== 'cap' && !(v[k].key && v[k].hasSecret)) { if (open !== k) show(k); say(t('先填好 Site Key 和密钥')); v = { ...v }; return; }
+    busy = k; say(off ? '' : t('先拿你试一次…'));
     try {
-      const off = v.kind === k;
       const token = off ? null : await answer({ kind: k, key: k === 'cap' ? null : v[k].key }, 'test', box!);
-      v = await api<View>('/admin/human', { body: { kind: off ? null : k, token } });
-      say(off ? t('关了，抢红包不再验证') : t('你通过了，{0} 已经开着', NAMES[k]));
+      v = await api<View>('/admin/human', { body: { kind: k, on: !off, token } });
+      say(off ? t('{0} 关了，选了它的红包也不再要它', NAMES[k]) : t('你通过了，发红包时能选 {0} 了', NAMES[k]));
     } catch (e) {
       const why = e instanceof ApiError ? (e.data as { why?: string } | undefined)?.why ?? e.code : e instanceof Error ? e.message : String(e);
       say(t('没通过，所以没打开：{0}', why), true); v = { ...v };
@@ -50,12 +49,12 @@
 {#if !v}
   {#if !msg}<div class="bone" style="height: 220px" aria-busy="true"></div>{/if}
 {:else}
-  <h2 class="section-head">{t('抢红包前验证')}</h2>
+  <h2 class="section-head">{t('发红包时能选的验证')}</h2>
   <div class="group">
     {#each ALL as [k, icon, tint, about] (k)}
       <div class="row"><Tile {icon} {tint} /><span class="grow"><span>{NAMES[k]}</span><span class="footnote">{about}</span></span>
         {#if k !== 'cap'}<button type="button" class="small" aria-expanded={open === k} onclick={() => show(k)}>{v[k].hasSecret ? t('密钥') : t('填密钥')}</button>{/if}
-        <input type="checkbox" class="switch" aria-label={NAMES[k]} checked={v.kind === k} disabled={!!busy} onclick={(e) => { e.preventDefault(); use(k); }} /></div>
+        <input type="checkbox" class="switch" aria-label={NAMES[k]} checked={v.kinds.includes(k)} disabled={!!busy} onclick={(e) => { e.preventDefault(); use(k); }} /></div>
       {#if open === k}
         <form transition:slide={unfold()} onsubmit={(e) => { e.preventDefault(); save(); }}>
           <label class="row"><span class="k">Site Key</span><input bind:value={key} autocomplete="off" spellcheck="false" autocapitalize="off" /></label>
@@ -67,7 +66,7 @@
   </div>
   <div class="try" bind:this={box}></div>
   {#if msg}<p class={['footnote under', { bad }]} role="status">{msg}</p>{/if}
-  <p class="footnote under">{t('同时只能开一个。一进红包页就在后台验，点「拆」时不用等。用令牌的程序不验证，发红包的人可以自己关掉「允许令牌领」。')}</p>
+  <p class="footnote under">{t('发红包的人自己选，可以不选，也可以选几个，选了的都要过。一进红包页就在后台验，点「拆」时不用等。用令牌的程序不验证，不想要就关掉「允许令牌领」。')}</p>
 {/if}
 
 <style>

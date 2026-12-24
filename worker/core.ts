@@ -48,6 +48,8 @@ export type NewPacket = {
   minLevel?: number;
   /** false = not with a 个人令牌. */
   tokensOk?: boolean;
+  /** 人机验证 to pass, all of them (human.ts). */
+  checks?: readonly string[];
   /** Set by sendPacket (tokens.ts). */
   requestId?: string | null;
   requestHash?: string | null;
@@ -65,13 +67,13 @@ export async function createPacket(sql: Sql, p: NewPacket, held = 0): Promise<{ 
       where user_id = ${p.senderId} and balance >= ${p.total + held} and owed = 0 and not ${isBanned(sql, p.senderId)}
       returning balance
     ), pk as (
-      insert into packets (code, sender_id, kind, title, total, count, passwords, hint, public, open_at, expires_at, topic_id, rule, spread, request_id, request_hash, token_id, min_level, tokens_ok)
+      insert into packets (code, sender_id, kind, title, total, count, passwords, hint, public, open_at, expires_at, topic_id, rule, spread, request_id, request_hash, token_id, min_level, tokens_ok, checks)
       select ${code}, ${p.senderId}, ${p.kind}, ${p.title}, ${p.total}, ${p.count},
              ${p.passwords.length ? pgArray(p.passwords) : null}::text[], ${p.hint ?? null}, ${p.public},
              coalesce(${p.openAt}::timestamptz, now()),
              coalesce(${p.openAt}::timestamptz, now()) + make_interval(hours => ${p.ttlHours}),
              ${p.topicId ?? null}::bigint, ${p.rule?.name ?? null}, ${p.rule?.name === 'band' ? p.rule.spread : null}::int,
-             ${p.requestId ?? null}, ${p.requestHash ?? null}, ${p.tokenId ?? null}::uuid, ${p.minLevel ?? 0}::int, ${p.tokensOk ?? true}::boolean
+             ${p.requestId ?? null}, ${p.requestHash ?? null}, ${p.tokenId ?? null}::uuid, ${p.minLevel ?? 0}::int, ${p.tokensOk ?? true}::boolean, ${pgArray([...(p.checks ?? [])])}::text[]
       from debit
       returning id
     ), sh as (

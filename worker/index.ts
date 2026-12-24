@@ -11,7 +11,7 @@ import { heldFor, namesOf, noticesFor, traceDisputes } from './trace.ts';
 import { DAILY, RELAY, sendLetters, writeLetters } from './letters.ts';
 import { MAX_TOTAL, type Rule, formatAmount, hashPassword, parseAmount } from './money.ts';
 import { allowed, createToken, readToken, sendPacket, sentToday, type Token } from './tokens.ts';
-import { askService, capChallenge, capSolved, goodPass, humanOf, KINDS, makePass, type Kind } from './human.ts';
+import { allPassed, askService, capChallenge, capSolved, checksOn, goodPass, KINDS, makePass, readChecks, type Kind } from './human.ts';
 import { sign, verify } from './session.ts';
 export { PacketRoom } from './room.ts';
 
@@ -795,29 +795,29 @@ async function merchantView(sql: postgres.Sql, env: Env) {
   };
 }
 async function humanView(sql: postgres.Sql) {
-  const [h] = await sql`select kind, turnstile_key, turnstile_secret is not null as turnstile_set, hcaptcha_key, hcaptcha_secret is not null as hcaptcha_set from human`;
-  return { kind: h.kind as Kind | null, turnstile: { key: h.turnstile_key as string | null, hasSecret: h.turnstile_set as boolean }, hcaptcha: { key: h.hcaptcha_key as string | null, hasSecret: h.hcaptcha_set as boolean } };
+  const [h] = await sql`select to_json(kinds) as kinds, turnstile_key, turnstile_secret is not null as turnstile_set, hcaptcha_key, hcaptcha_secret is not null as hcaptcha_set from human`;
+  return { kinds: h.kinds as Kind[], turnstile: { key: h.turnstile_key as string | null, hasSecret: h.turnstile_set as boolean }, hcaptcha: { key: h.hcaptcha_key as string | null, hasSecret: h.hcaptcha_set as boolean } };
 }
 app.get('/api/admin/human', async (c) => {
   needAdmin(c);
   return c.json(await humanView(c.get('sql')));
 });
-/** Turn one on, or all off with null. An outside one has to be passed once first, with the keys as stored: a wrong key would shut everybody out. */
+/** Turn one on or off for senders to pick. Before it goes on the 站长 passes it once, with the keys as stored: with a wrong one nobody could open such a 红包. */
 app.post('/api/admin/human', async (c) => {
   needAdmin(c);
   const sql = c.get('sql');
-  const b = (await body(c)) as { kind?: unknown; token?: unknown };
-  const kind = b.kind === null ? null : KINDS.find((k) => k === b.kind);
-  if (kind === undefined) throw new HttpError(400, 'bad_input');
-  if (kind === 'cap' && !(await goodPass(c.env.SESSION_SECRET, b.token, needUser(c), 'test', 'cap'))) return c.json({ error: 'human', why: 'cap' }, 403);
-  if (kind === 'turnstile' || kind === 'hcaptcha') {
+  const b = (await body(c)) as { kind?: unknown; on?: unknown; token?: unknown };
+  const kind = KINDS.find((k) => k === b.kind), on = b.on === true;
+  if (!kind) throw new HttpError(400, 'bad_input');
+  if (on && kind === 'cap' && !(await goodPass(c.env.SESSION_SECRET, b.token, needUser(c), 'test', 'cap'))) return c.json({ error: 'human', why: 'cap' }, 403);
+  if (on && kind !== 'cap') {
     const r = await solvedOutside(c, kind, b.token);
     if (!r.ok) return c.json({ error: 'human', why: r.why }, 403);
   }
-  await sql`update human set kind = ${kind}, updated_at = now()`;
+  await sql`update human set kinds = case when ${on} then array_append(array_remove(kinds, ${kind}), ${kind}) else array_remove(kinds, ${kind}) end, updated_at = now()`;
   return c.json(await humanView(sql));
 });
-/** Store the keys of one. If it was the one in use it goes off, until it has been passed again. */
+/** Store the keys of one. It goes off until it has been passed again. */
 app.post('/api/admin/human/keys', async (c) => {
   needAdmin(c);
   const sql = c.get('sql');
@@ -827,8 +827,8 @@ app.post('/api/admin/human/keys', async (c) => {
   const now = await humanView(sql);
   if (!secret && (!now[b.kind].hasSecret || now[b.kind].key !== key)) throw new HttpError(400, 'need_secret');
   const enc = secret ? await sealSecret(c.env.SESSION_SECRET, secret) : null;
-  if (b.kind === 'turnstile') await sql`update human set turnstile_key = ${key}, turnstile_secret = coalesce(${enc}::text, turnstile_secret), kind = nullif(kind, 'turnstile'), updated_at = now()`;
-  else await sql`update human set hcaptcha_key = ${key}, hcaptcha_secret = coalesce(${enc}::text, hcaptcha_secret), kind = nullif(kind, 'hcaptcha'), updated_at = now()`;
+  if (b.kind === 'turnstile') await sql`update human set turnstile_key = ${key}, turnstile_secret = coalesce(${enc}::text, turnstile_secret), kinds = array_remove(kinds, 'turnstile'), updated_at = now()`;
+  else await sql`update human set hcaptcha_key = ${key}, hcaptcha_secret = coalesce(${enc}::text, hcaptcha_secret), kinds = array_remove(kinds, 'hcaptcha'), updated_at = now()`;
   return c.json(await humanView(sql));
 });
 
@@ -917,8 +917,9 @@ app.post('/api/packets', async (c) => {
   const openAt = typeof b.openAt === 'string' ? new Date(b.openAt) : null;
   const topicId = b.topicId == null ? null : Number(b.topicId);
   const minLevel = b.minLevel == null ? 0 : Number(b.minLevel);
+  const checks = readChecks(b.checks);
   if (!kind || !rule || !total || total > MAX_TOTAL || !Number.isInteger(count) || count < 1 || count > 1000 || total < count
-      || !title || [...title].length > 40 || !passwords || [...hint].length > 100 || !TTL_HOURS.includes(ttlHours) || ![0, 1, 2, 3, 4].includes(minLevel)
+      || !title || [...title].length > 40 || !passwords || [...hint].length > 100 || !TTL_HOURS.includes(ttlHours) || ![0, 1, 2, 3, 4].includes(minLevel) || !checks
       || (openAt && (isNaN(+openAt) || +openAt > Date.now() + 7 * 86400_000))
       || (topicId !== null && (!Number.isSafeInteger(topicId) || topicId <= 0))) {
     throw new HttpError(400, 'bad_input');
@@ -938,8 +939,13 @@ app.post('/api/packets', async (c) => {
     public: b.public === true,
     openAt, ttlHours, topicId, minLevel, tokensOk: b.tokensOk !== false,
   } as const;
-  const made = await sendPacket(c.get('sql'), { ...packet, openAt: openAt && +openAt > Date.now() ? openAt : null }, {
-    request: requestId ? { id: requestId, body: { ...packet, passwords: [...passwords].sort(), currency: ldc ? 'ldc' : 'drip' } } : null,
+  if (checks.length) {
+    const on = (await checksOn(c.get('sql'))).map((x) => x.kind);
+    // A retry of one that went through still gets its answer.
+    if (checks.some((k) => !on.includes(k)) && !(requestId && (await c.get('sql')`select 1 from packets where sender_id = ${uid} and request_id = ${requestId}`).length)) throw new HttpError(409, 'check_off');
+  }
+  const made = await sendPacket(c.get('sql'), { ...packet, checks, openAt: openAt && +openAt > Date.now() ? openAt : null }, {
+    request: requestId ? { id: requestId, body: { ...packet, ...(checks.length ? { checks } : {}), passwords: [...passwords].sort(), currency: ldc ? 'ldc' : 'drip' } } : null,
     token, held: (t) => heldFor(t, uid), make: ldc ? createLdcPacket : undefined,
   });
   if (!made.ok) {
@@ -977,7 +983,7 @@ app.get('/api/packets/:code', async (c) => {
   const uid = c.get('uid');
   const sql = c.get('sql');
   const [p] = await sql`
-    select p.id, p.code, p.kind, p.title, p.total, p.count, p.public, p.open_at, p.expires_at, p.refunded_at, p.currency, p.paused, p.rule, p.spread, p.min_level, p.tokens_ok,
+    select p.id, p.code, p.kind, p.title, p.total, p.count, p.public, p.open_at, p.expires_at, p.refunded_at, p.currency, p.paused, p.rule, p.spread, p.min_level, p.tokens_ok, to_json(p.checks) as checks,
       coalesce(p.min_level > (select trust_level from users where id = ${uid ?? 0}), false) as too_low,
       exists (select 1 from blocks b where b.owner_id = p.sender_id and b.user_id = ${uid ?? 0}) as blocked,
       (select status from payouts where packet_id = p.id and user_id = ${uid ?? 0} and status <> 'void') as pay,
@@ -989,10 +995,12 @@ app.get('/api/packets/:code', async (c) => {
     from packets p join users u on u.id = p.sender_id where p.code = ${code}`;
   if (!p) throw new HttpError(404, 'missing');
   const over = p.refunded_at !== null || new Date(p.expires_at) <= new Date();
-  const [takers, k, human] = await Promise.all([sql`
+  const [takers, k, on] = await Promise.all([sql`
     select u.username, u.avatar, s.amount, s.taken_at, s.token_id is not null as token from shares s join users u on u.id = s.taker_id
     where s.packet_id = ${p.id} and s.taker_id is not null order by s.taken_at desc limit 30`,
-    kings(sql, p.id, p.kind === 'lucky'), uid && !c.get('token') && !over && p.mine === null ? humanOf(sql) : null]);
+    kings(sql, p.id, p.kind === 'lucky'), p.checks.length ? checksOn(sql) : []]);
+  // One the 站长 has turned off since then is not asked for: it could not be passed.
+  const checks = on.filter((x) => p.checks.includes(x.kind));
   const king = (x: King | null) => x && { ...x, amount: formatAmount(x.amount) };
   return c.json({
     code: p.code, currency: p.currency, paused: p.paused !== null, pay: p.pay,
@@ -1000,8 +1008,9 @@ app.get('/api/packets/:code', async (c) => {
     pausedWhy: Number(p.sender_id) === uid ? p.paused : null, unpaid: Number(p.sender_id) === uid ? p.unpaid : 0,
     kind: p.kind, rule: p.rule, spread: p.spread, title: p.title, total: formatAmount(p.total), count: p.count, left: p.left,
     openAt: p.open_at, expiresAt: p.expires_at, over, minLevel: p.min_level, tooLow: p.too_low, blocked: p.blocked, tokensOk: p.tokens_ok, hasPassword: p.has_password, hint: p.hint,
-    /** What the page must have solved before it may open this. */
-    human: human?.kind ? human : null,
+    checks: checks.map((x) => x.kind),
+    /** What this page still has to get passes for. */
+    human: checks.length && uid && !c.get('token') && !over && p.mine === null ? checks : null,
     isSender: uid !== null && Number(p.sender_id) === uid,
     passwordCount: Number(p.sender_id) === uid ? p.pw_count : null,
     sender: { username: p.sender, name: p.sender_name, avatar: p.sender_avatar },
@@ -1083,11 +1092,11 @@ app.delete('/api/merchant', async (c) => {
 app.post('/api/packets/:code/grab', async (c) => {
   const uid = needUser(c);
   const code = c.req.param('code');
-  const b = (await body(c)) as { password?: unknown; pass?: unknown };
+  const b = (await body(c)) as { password?: unknown; passes?: unknown };
   const pw = typeof b.password === 'string' && b.password.trim() ? await hashPassword(b.password) : null;
-  const [kind] = await c.get('sql')`select currency, (select kind from human) as human from packets where code = ${code}`;
+  const [kind] = await c.get('sql')`select currency, to_json(array(select unnest(checks) intersect select unnest(kinds) from human)) as checks from packets where code = ${code}`;
   // A program with a 令牌 says so openly, and the sender may refuse those.
-  if (kind?.human && !c.get('token') && !(await goodPass(c.env.SESSION_SECRET, b.pass, uid, code, kind.human))) return c.json({ error: 'human' }, 403);
+  if (kind && !c.get('token') && !(await allPassed(c.env.SESSION_SECRET, b.passes, uid, code, kind.checks))) return c.json({ error: 'human' }, 403);
   if (kind?.currency === 'ldc') return grabWithLdc(c, code, uid, pw);
   const r = await grab(c.get('sql'), code, uid, pw, c.get('token')?.id);
   if (!r.ok) return c.json({ error: r.reason }, r.reason === 'missing' ? 404 : 409);
@@ -1101,6 +1110,7 @@ app.post('/api/packets/:code/grab', async (c) => {
 
 // ---------- 人机验证: an answer in, a pass for this 红包 out ----------
 const readCode = (c: C) => { const code = c.req.param('code') ?? ''; if (!/^[a-z0-9]{4,16}$/.test(code)) throw new HttpError(400, 'bad_input'); return code; };
+app.get('/api/checks', async (c) => c.json({ on: (await checksOn(c.get('sql'))).map((x) => x.kind) }));
 // The two addresses Cap's own widget calls. The 站长 may try it before it is on.
 app.post('/api/human/:code/challenge', async (c) => c.json(await capChallenge(c.env.SESSION_SECRET, needUser(c), readCode(c))));
 app.post('/api/human/:code/redeem', async (c) => {
@@ -1119,9 +1129,10 @@ async function solvedOutside(c: C, kind: Outside, token: unknown) {
 }
 app.post('/api/human/:code', async (c) => {
   const uid = needUser(c), code = readCode(c);
-  const { kind } = await humanOf(c.get('sql'));
+  const b = (await body(c)) as { kind?: unknown; token?: unknown };
+  const kind = (await checksOn(c.get('sql'))).find((x) => x.kind === b.kind)?.kind;
   if (!kind || kind === 'cap') throw new HttpError(409, 'human');
-  const r = await solvedOutside(c, kind, ((await body(c)) as { token?: unknown }).token);
+  const r = await solvedOutside(c, kind, b.token);
   if (!r.ok) {
     if (r.down || /secret|sitekey/.test(r.why)) console.error('human', kind, r.why);
     return c.json({ error: r.down ? 'human_down' : 'human' }, r.down ? 502 : 403);

@@ -3,6 +3,7 @@
   import Amount from '../lib/Amount.svelte';
   import Passwords from '../lib/Passwords.svelte';
   import SplitDemo from '../lib/SplitDemo.svelte';
+  import { NAMES } from '../lib/human';
   import Menu from '../lib/Menu.svelte';
   import Tile from '../lib/Tile.svelte';
   import Stepper from '../lib/Stepper.svelte';
@@ -44,6 +45,11 @@
   const topicId = $derived(Number(/\/t\/(?:[^/\s]+\/)?(\d+)/.exec(topic)?.[1] ?? 0) || null);
   let level = $state<'0' | '1' | '2' | '3'>('0');
   let tokensOk = $state(true);
+  type Check = keyof typeof NAMES;
+  const CHECKS: Record<Check, string> = { cap: t('浏览器算道题，没有图'), turnstile: t('Cloudflare，偶尔点一下'), hcaptcha: t('更严，可能要选图') };
+  let on = $state<Check[]>([]); // those the 站长 offers
+  let checks = $state<Check[]>([]);
+  onMount(async () => { try { on = (await api<{ on: Check[] }>('/checks')).on; } catch {} });
   let busy = $state(false);
   let err = $state('');
 
@@ -78,7 +84,7 @@
       const body = {
           currency, kind, rule, spread, total: f(cents), count, title: title.trim() || WISH, public: pub,
           passwords: pwOn ? pws : [], hint: pwOn ? hint.trim() : '', ttlHours: Number(ttl), topicId, openAt: timeOn && openAt ? new Date(openAt).toISOString() : null,
-          minLevel: Number(level), tokensOk,
+          minLevel: Number(level), tokensOk, checks,
       };
       const form = JSON.stringify(body);
       if (form !== last.form) last = { form, id: crypto.randomUUID() };
@@ -86,7 +92,7 @@
       refreshMe();
       go(`/r/${r.code}`); // the envelope on this page becomes the one on the next
     } catch (e) {
-      err = e instanceof ApiError && e.code === 'balance' ? t('雨额不够') : e instanceof ApiError && e.code === 'no_merchant' ? t('先配置你的 LDC 商户') : e instanceof ApiError && e.code === 'held' ? t('有一部分雨额因为争议冻结了，去雨额页看看') : e instanceof ApiError && e.code === 'banned' ? t('你的号被站长封了') : e instanceof ApiError && e.code === 'frozen' ? t('有争议没还清，先不能发红包') : t('没发出去，再试一次');
+      err = e instanceof ApiError && e.code === 'balance' ? t('雨额不够') : e instanceof ApiError && e.code === 'no_merchant' ? t('先配置你的 LDC 商户') : e instanceof ApiError && e.code === 'held' ? t('有一部分雨额因为争议冻结了，去雨额页看看') : e instanceof ApiError && e.code === 'check_off' ? t('选的验证刚被站长关了，重新选一下') : e instanceof ApiError && e.code === 'banned' ? t('你的号被站长封了') : e instanceof ApiError && e.code === 'frozen' ? t('有争议没还清，先不能发红包') : t('没发出去，再试一次');
       shake(button);
     } finally { busy = false; }
   }
@@ -139,7 +145,9 @@
         </div>{/if}
         <div class="row"><Tile icon="lock" tint="#30b0c7" /><span class="k">{t('谁能抢')}</span>
           <Menu label={t('谁能抢')} bind:value={level} options={[['0', t('所有人')], ['1', t('{0} 级以上', 1)], ['2', t('{0} 级以上', 2)], ['3', t('{0} 级以上', 3)]]} /></div>
-        <label class="row"><Tile icon="terminal" tint="#8e8e93" /><span class="k grow">{t('允许令牌领')}</span><input type="checkbox" class="switch" bind:checked={tokensOk} /></label>
+        {#if on.length}<div class="row"><Tile icon="gauge" tint="#ff9500" /><span class="k">{t('人机验证')}</span>
+          <Menu label={t('人机验证')} bind:values={checks} none={t('不用')} options={on.map((k) => [k, NAMES[k], CHECKS[k]] as const)} /></div>{/if}
+        <label class="row"><Tile icon="terminal" tint="#8e8e93" /><span class="k grow">{t('允许令牌领')}{#if checks.length && tokensOk}<span class="footnote sub">{t('程序用令牌领不用过验证')}</span>{/if}</span><input type="checkbox" class="switch" bind:checked={tokensOk} /></label>
       </div>
 
       <div class="group">

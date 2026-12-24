@@ -1,13 +1,16 @@
 <script lang="ts" generics="T extends string">
-  // iOS pop-up button: the value stands in the row, and the choices open over it on glass.
+  // iOS pop-up button: the value stands in the row, and the choices open over it on glass. With `values` in place of
+  // `value` any number can be ticked, and it stays open until one taps elsewhere; `none` is what stands there for nothing.
   import { tick } from 'svelte';
   import Icon from './Icon.svelte';
+  import { t } from './i18n.svelte';
   import { dur } from './motion';
-  let { value = $bindable(), options, label }: { value: T; options: readonly (readonly [T, string, string?])[]; label: string } = $props();
+  let { value = $bindable(), values = $bindable(), none = '', options, label }: { value?: T; values?: T[]; none?: string; options: readonly (readonly [T, string, string?])[]; label: string } = $props();
   let open = $state(false);
   let up = $state(false);
   let box = $state<HTMLElement>(), list = $state<HTMLElement>();
-  const now = $derived(options.find(([v]) => v === value)?.[1] ?? '');
+  const now = $derived(values ? options.filter(([v]) => values!.includes(v)).map(([, name]) => name).join(t('、')) || none : options.find(([v]) => v === value)?.[1] ?? '');
+  const ticked = (v: T) => (values ? values.includes(v) : v === value);
 
   async function show() {
     if (open) { open = false; return; }
@@ -15,16 +18,19 @@
     up = innerHeight - r.top < options.length * 48 + 40 && r.bottom > innerHeight - r.top;
     open = true;
     await tick();
-    list?.querySelector<HTMLElement>('[aria-checked=true]')?.focus({ preventScroll: true });
+    (list?.querySelector<HTMLElement>('[aria-checked=true]') ?? list?.querySelector<HTMLElement>('[role^=menuitem]'))?.focus({ preventScroll: true });
   }
-  const pick = (v: T) => { value = v; open = false; box?.querySelector('button')?.focus({ preventScroll: true }); };
+  const pick = (v: T) => {
+    if (values) { values = options.map(([o]) => o).filter((o) => (o === v ? !values!.includes(o) : values!.includes(o))); return; }
+    value = v; open = false; box?.querySelector('button')?.focus({ preventScroll: true });
+  };
   function key(e: KeyboardEvent) {
     if (!open) return;
     if (e.key === 'Escape') { e.preventDefault(); open = false; box?.querySelector('button')?.focus(); }
     const by = { ArrowDown: 1, ArrowUp: -1 }[e.key];
     if (!by) return;
     e.preventDefault();
-    const all = [...list!.querySelectorAll<HTMLElement>('[role=menuitemradio]')];
+    const all = [...list!.querySelectorAll<HTMLElement>('[role^=menuitem]')];
     all[(all.indexOf(document.activeElement as HTMLElement) + by + all.length) % all.length].focus();
   }
   // It grows out of the value itself: starts as big as that, and in its place. The words come once there is room for them.
@@ -44,8 +50,8 @@
   {#if open}
     <span class={['list', { up }]} role="menu" aria-label={label} bind:this={list} in:pop|local out:pop|local={{ out: true }}>
       {#each options as [v, text, sub] (v)}
-        <button type="button" role="menuitemradio" aria-checked={v === value} onclick={() => pick(v)}>
-          <span class="tick">{#if v === value}<Icon icon="check" size={14} />{/if}</span>
+        <button type="button" role={values ? 'menuitemcheckbox' : 'menuitemradio'} aria-checked={ticked(v)} onclick={() => pick(v)}>
+          <span class="tick">{#if ticked(v)}<Icon icon="check" size={14} />{/if}</span>
           <span class="txt"><span>{text}</span>{#if sub}<span class="footnote">{sub}</span>{/if}</span>
         </button>
       {/each}

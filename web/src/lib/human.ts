@@ -4,6 +4,7 @@ import hashwx from '@cap.js/wasm/browser/hashwx.wasm?url';
 import { api, demo } from './api';
 import { lang } from './i18n.svelte';
 
+export const NAMES = { cap: 'Cap', turnstile: 'Turnstile', hcaptcha: 'hCaptcha' } as const;
 export type Human = { kind: 'cap' | 'turnstile' | 'hcaptcha'; key: string | null };
 type Pass = { pass: string; expires: number };
 
@@ -54,15 +55,14 @@ export const answer = (h: Human, code: string, box: HTMLElement): Promise<string
 
 /** Gets the pass once and keeps it while it is good. `ahead`: before anybody asks. If that fails nobody hears of it, and
     it is not tried again by itself: somebody may have closed the pictures on purpose. The tap tries again. */
-export function guard(h: Human, code: string, box: () => HTMLElement) {
+function one(h: Human, code: string, box: () => HTMLElement) {
   let now: Promise<Pass> | null = null, until = 0, gaveUp = false;
   const make = async (): Promise<Pass> => {
     const a = await answer(h, code, box());
-    return h.kind === 'cap' ? { pass: a, expires: Date.now() + 9 * 60_000 } : api<Pass>(`/human/${code}`, { body: { token: a } });
+    return h.kind === 'cap' ? { pass: a, expires: Date.now() + 9 * 60_000 } : api<Pass>(`/human/${code}`, { body: { kind: h.kind, token: a } });
   };
   const start = () => { const p = make(); now = p; until = Infinity; p.then((r) => (until = r.expires), () => { if (now === p) now = null; }); return p; };
   return {
-    kind: h.kind,
     ahead() { if (!gaveUp && (!now || until < Date.now() + 90_000)) start().catch(() => (gaveUp = true)); },
     async pass(): Promise<string> {
       let p = await (now ?? start());
@@ -70,5 +70,15 @@ export function guard(h: Human, code: string, box: () => HTMLElement) {
       return p.pass;
     },
     drop() { now = null; },
+  };
+}
+
+/** All that a 红包 asks for, side by side. */
+export function guard(all: Human[], code: string, box: () => HTMLElement) {
+  const each = all.map((h) => one(h, code, box));
+  return {
+    ahead() { each.forEach((g) => g.ahead()); },
+    passes: () => Promise.all(each.map((g) => g.pass())),
+    drop() { each.forEach((g) => g.drop()); },
   };
 }

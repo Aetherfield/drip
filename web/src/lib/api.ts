@@ -36,8 +36,8 @@ export type Packet = {
   pay: 'done' | 'pending' | 'failed' | null; paused: boolean; pausedWhy: string | null; unpaid: number;
   kind: 'lucky' | 'equal'; rule: 'double' | 'band' | 'cut' | null; spread: number | null; title: string; total: string; count: number; left: number;
   openAt: string; expiresAt: string; over: boolean; minLevel: number; tooLow: boolean; /** The sender keeps me out. */ blocked: boolean; tokensOk: boolean; hasPassword: boolean; hint: string | null;
-  /** Which 人机验证 to pass before opening it. */
-  human?: import('./human').Human | null;
+  /** The 人机验证 it asks for, and those I still have to pass before opening it. */
+  checks: import('./human').Human['kind'][]; human?: import('./human').Human[] | null;
   isSender: boolean; passwordCount: number | null;
   sender: { username: string; name: string | null; avatar: string | null };
   mine: string | null;

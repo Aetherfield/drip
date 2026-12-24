@@ -12,7 +12,7 @@
   import Oops_ from '../lib/Oops.svelte';
   import { oopsOf, type Oops } from '../lib/oops';
   import { session } from '../lib/state.svelte';
-  import { guard } from '../lib/human';
+  import { guard, NAMES } from '../lib/human';
   import Tile from '../lib/Tile.svelte';
 
   let { code }: { code: string } = $props();
@@ -95,7 +95,7 @@
   const pass = () => {
     const h = p?.human;
     if (!h || demo.on) return null;
-    const of = `${h.kind} ${h.key}`;
+    const of = JSON.stringify(h);
     if (guarded?.of !== of) guarded = { of, g: guard(h, code, () => box!) };
     return guarded.g;
   };
@@ -112,11 +112,11 @@
   async function grab() {
     for (let again = false; ; again = true) {
       const g = pass();
-      let ticket: string | undefined;
-      try { ticket = await g?.pass(); } catch (e) { throw e instanceof ApiError ? e : new ApiError(403, e instanceof Error && e.message === 'script' ? 'human_down' : 'human'); }
-      try { return await api<{ amount: string; balance?: string; left: number; pay?: 'done' | 'pending' | 'failed' }>(`/packets/${code}/grab`, { body: { password: pw, pass: ticket } }); }
+      let passes: string[] | undefined;
+      try { passes = await g?.passes(); } catch (e) { throw e instanceof ApiError ? e : new ApiError(403, e instanceof Error && e.message === 'script' ? 'human_down' : 'human'); }
+      try { return await api<{ amount: string; balance?: string; left: number; pay?: 'done' | 'pending' | 'failed' }>(`/packets/${code}/grab`, { body: { password: pw, passes } }); }
       catch (e) {
-        // Switched on, or to another one, since this page was opened.
+        // Another one was turned on again since this page was opened, or a pass ran out.
         if (again || !(e instanceof ApiError) || e.code !== 'human') throw e;
         g?.drop(); await load();
       }
@@ -255,7 +255,7 @@
       {#if (p.blocked || session.me?.banned) && !mine && !p.over && p.left > 0}<p class="footnote why">{session.me?.banned ? t('你的号被站长封了：{0}', session.me.banned.reason) : t('这个红包你抢不了')}</p>{/if}
       {#if p.tooLow && !p.blocked && !mine && !p.over && p.left > 0}<p class="footnote why">{t('这个红包要 LINUX DO 信任等级 {0} 级以上。刚升级的话，重新登录一次就行。', p.minLevel)}</p>{/if}
       <div class="human" bind:this={box}></div>
-      {#if ready && p.human?.kind === 'hcaptcha'}<p class="footnote why">{t('这个页面用 hCaptcha 确认你是真人：')}<a href="https://www.hcaptcha.com/privacy" target="_blank" rel="noopener">{t('隐私政策')}</a> · <a href="https://www.hcaptcha.com/terms" target="_blank" rel="noopener">{t('条款')}</a></p>{/if}
+      {#if ready && p.human?.some((h) => h.kind === 'hcaptcha')}<p class="footnote why">{t('这个页面用 hCaptcha 确认你是真人：')}<a href="https://www.hcaptcha.com/privacy" target="_blank" rel="noopener">{t('隐私政策')}</a> · <a href="https://www.hcaptcha.com/terms" target="_blank" rel="noopener">{t('条款')}</a></p>{/if}
       {#if note}{#key note}<p class="note" role="status" in:fly={{ y: 8, duration: dur(260) }}>{note}</p>{/key}{/if}
     </section>
 
@@ -265,6 +265,7 @@
         <div class="bar"><span style:transform="scaleX({pct / 100})"></span></div>
       </section>
       {#if !final}<div class="row"><Tile icon="clock" tint="#ff9500" /><span class="grow">{t('什么时候结束')}</span><span class="val2">{new Date(p.expiresAt).toLocaleString(locale(), { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</span></div>{/if}
+      {#if !final && p.checks.length}<div class="row"><Tile icon="gauge" tint="#30b0c7" /><span class="grow">{t('人机验证')}</span><span class="val2">{p.checks.map((k) => NAMES[k]).join(t('、'))}</span></div>{/if}
       <button class="row" onclick={share}><Tile icon={copied ? 'check' : 'share'} tint={copied ? '#34c759' : '#007aff'} /><span class="grow">{copied ? t('链接已复制') : t('分享链接')}</span></button>
     </div>
     </div><div class="col">

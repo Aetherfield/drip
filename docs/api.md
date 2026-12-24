@@ -66,7 +66,7 @@ Authorization: Bearer drip_pat_…
 { "amount": "3.21", "balance": "71.15", "left": 2 }
 ```
 
-站长开了人机验证时，网页上抢要先过验证，令牌不用。发的人不想让程序领，会把 `tokensOk` 关掉。
+有 `checks` 的红包，网页上抢要先过人机验证，令牌不用。发的人不想让程序领，会把 `tokensOk` 关掉。
 
 LDC 红包返回的是 `{"amount", "left", "pay"}`，`pay`：`done` 付到了，`pending` 在等 Credit 答复，`failed` 发的人暂时付不出来，会自动补发。
 
@@ -100,6 +100,7 @@ LDC 红包返回的是 `{"amount", "left", "pay"}`，`pay`：`done` 付到了，
 | `topicId` | | 关联的 LINUX DO 帖子 |
 | `minLevel` | `0` | 最低信任等级，0–4 |
 | `tokensOk` | `true` | 允许令牌领 |
+| `checks` | `[]` | 网页上抢之前要过的人机验证，可以几个一起：`cap` `turnstile` `hcaptcha`。现在能选哪些看 `GET /api/checks`（不用令牌） |
 
 `title` 最多 40 字，`count` 1–1000，每份至少 0.01。令牌只能发 💧。每日上限按北京时间算，后来退回的也占额度。
 
@@ -113,6 +114,7 @@ HTTP 状态不是 2xx 时，内容是 `{"error": "代号"}`：
 | `token_scope` 403 | 这个令牌不能做这件事 |
 | `missing` 404 | 没有这个红包 |
 | `bad_input` 400 | 有字段不对 |
+| `check_off` 409 | 选的人机验证现在没开 |
 | `need_request_id` 400 | 发红包没带 `requestId` |
 | `gone` `already` `expired` `not_open` 409 | 抢完了、领过了、结束了、还没开抢 |
 | `password` `level` `token` 409 | 口令不对、等级不够、不让令牌领 |

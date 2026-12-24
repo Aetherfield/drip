@@ -9,7 +9,7 @@
   import Secret from '../lib/Secret.svelte';
   import Seg from '../lib/Seg.svelte';
   import Settings from '../lib/Settings.svelte';
-  import SplitRule from '../lib/SplitRule.svelte';
+  import SplitDemo from '../lib/SplitDemo.svelte';
   import { icons, type IconName } from '../lib/icons';
   import { shake } from '../lib/motion';
   import { pointer } from '../lib/snap.svelte';
@@ -38,8 +38,6 @@
   let sum = $state('12.30');
   let word = $state(0);
   const WORDS = ['Drip', 'LINUX DO', 'LDC'];
-  let rule = $state<'double' | 'band' | 'cut'>('double');
-  let spread = $state(50);
   let codes = $state<string[]>([]);
   let shown = $state(true);
   let shaky = $state<HTMLButtonElement>();
@@ -104,7 +102,7 @@
     <section><h3 class="section-head">{t('颜色')}</h3>
       <div class="group pad swatches">{#each COLORS as c}<span><i style="background: var({c})"></i><span class="footnote code">{c}</span></span>{/each}</div></section>
     <section><h3 class="section-head">{t('滑块')}</h3><div class="group pad col"><input type="range" class="range" min="0" max="100" bind:value={level} style="--v:{level / 100}" aria-label={t('滑块')} /></div></section>
-    <section><h3 class="section-head">{t('拼手气算法')}</h3><SplitRule bind:rule bind:spread cents={2000} count={8} /></section>
+    <section><h3 class="section-head">{t('拼手气算法')}</h3><div class="group pad col"><SplitDemo kind="lucky" rule="double" spread={20} cents={2000} count={8} /></div></section>
     <section><h3 class="section-head">{t('口令')}</h3><div class="group"><Passwords bind:values={codes} /></div></section>
     <section><h3 class="section-head">{t('只显示一次的密钥')}</h3>
       {#if shown}<Secret items={[[t('密钥'), `drip_${'demo'.repeat(8)}`]]} ondone={() => (shown = false)} />{:else}<button class="btn btn-plain" onclick={() => (shown = true)}>{t('再显示')}</button>{/if}</section>

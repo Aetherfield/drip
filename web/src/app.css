@@ -103,9 +103,15 @@ input.num { font-weight: 400; }
 
 /* Grouped lists, like Settings. */
 .group { background: var(--card); border-radius: var(--r-card); overflow: hidden; }
+/* An open menu may stand out of its card. */
+.group:has([aria-expanded='true'][aria-haspopup='menu']) { overflow: visible; }
+.group:has([aria-expanded='true'][aria-haspopup='menu']) > .row:first-child::before { opacity: 0; }
 .row { position: relative; display: flex; align-items: center; gap: 12px; min-height: 52px; padding: 10px var(--pad); }
 /* The line above a row starts where its words do. The first row's is pushed out of the card. */
 .row::before { content: ''; position: absolute; top: 0; left: var(--pad); right: var(--pad); height: 0.5px; background: var(--sep); pointer-events: none; }
+.row:has(> .tile)::before { left: calc(var(--pad) + 44px); }
+.row:has(> .tile) { gap: 14px; }
+.row:has(> .tile.round)::before { left: calc(var(--pad) + 52px); }
 .row:has(> .av)::before { left: calc(var(--pad) + 44px); }
 .group > :first-child, .inner > :first-child { margin-top: -1px; }
 /* A row that does something greys at once under the finger and lets go slowly. */

@@ -1,15 +1,15 @@
 <script lang="ts">
   import { t, locale } from '../lib/i18n.svelte';
-  import Icon from '../lib/Icon.svelte';
   import Amount from '../lib/Amount.svelte';
   import Passwords from '../lib/Passwords.svelte';
-  import SplitRule from '../lib/SplitRule.svelte';
+  import SplitDemo from '../lib/SplitDemo.svelte';
+  import Menu from '../lib/Menu.svelte';
+  import Tile from '../lib/Tile.svelte';
   import Stepper from '../lib/Stepper.svelte';
-  import Seg from '../lib/Seg.svelte';
   import { onMount } from 'svelte';
   import { slide } from 'svelte/transition';
   import { shake, unfold } from '../lib/motion';
-  import { api, ApiError, loginUrl } from '../lib/api';
+  import { api, ApiError, avatar, loginUrl } from '../lib/api';
   import { session, refreshMe, go } from '../lib/state.svelte';
 
   let currency = $state<'drip' | 'ldc'>('drip');
@@ -17,9 +17,14 @@
   let hasMerchant = $state<boolean | null>(null);
   onMount(async () => { try { hasMerchant = !!(await api<{ pid: string | null }>('/merchant')).pid; } catch {} });
   let kind = $state<'lucky' | 'equal'>('lucky');
-  const lucky = $derived(kind === 'lucky');
   let rule = $state<'double' | 'band' | 'cut'>('double');
   let spread = $state(20);
+  type Way = 'double' | 'band' | 'cut' | 'equal';
+  const way = $derived<Way>(kind === 'equal' ? 'equal' : rule);
+  const setWay = (w: Way) => { if (w === 'equal') kind = 'equal'; else { kind = 'lucky'; rule = w; } };
+  const WAYS = [['double', t('拼手气'), t('每份在 0.01 到剩余均值的两倍之间随机，微信那种')], ['band', t('拼手气，差不多'), t('每份都在均值上下浮动')], ['cut', t('拼手气，拉大差距'), t('可能有人拿走一大半，也可能只有 0.01')], ['equal', t('均分'), t('每人一样多')]] as const;
+  /** Used when nothing else is written. */
+  const WISH = t('恭喜发财，大吉大利');
   let total = $state('10');
   let count = $state(5);
   let title = $state('');
@@ -54,7 +59,6 @@
     : cents < count ? t('每份至少 0.01，{0} 份至少要 {1}', count, f(count))
     : ldc && hasMerchant === false ? t('先配置你的 LDC 商户')
     : !ldc && cents > bal ? t('雨额不够，还差 {0}', f(cents - bal))
-    : !title.trim() ? t('写一句祝福')
     : pwOn && pwBad ? pwBad
     : timeOn && !openAt ? t('选个开抢时间')
     : topic.trim() && !topicId ? t('帖子链接认不出来')
@@ -69,7 +73,7 @@
     busy = true; err = '';
     try {
       const body = {
-          currency, kind, rule, spread, total: f(cents), count, title: title.trim(), public: pub,
+          currency, kind, rule, spread, total: f(cents), count, title: title.trim() || WISH, public: pub,
           passwords: pwOn ? pws : [], hint: pwOn ? hint.trim() : '', ttlHours: Number(ttl), topicId, openAt: timeOn && openAt ? new Date(openAt).toISOString() : null,
           minLevel: Number(level), tokensOk,
       };
@@ -92,72 +96,115 @@
     <a class="btn btn-dark" href={loginUrl()}>{t('用 LINUX DO 登录')}</a>
   {:else}
   {#if session.me?.banned}<p class="subhead ban">{t('你的号被站长封了，不能抢也不能发红包：{0}。雨额还是你的，可以转出。', session.me.banned.reason)}</p>{/if}
-  <form onsubmit={submit}><div class="cols"><div class="col">
-    <Seg label={t('发什么')} bind:value={currency} options={[['drip', t('雨额')], ['ldc', 'LDC']]} />
-    {#if ldc}<p class="footnote hint" transition:slide={unfold()}>
-      {#if hasMerchant === false}{t('要先')}<a href="/merchant" class="go">{t('填好自己的 Credit 应用')}</a>{t('。')}{:else}{t('从你的 Credit 直接付给抢到的人，本站不经手也不垫付。Credit 会从到账里扣手续费，还占你的每日限额。')}{/if}
-    </p>{/if}
-    <Seg label={t('类型')} bind:value={kind} options={[['lucky', t('拼手气')], ['equal', t('均分')]]} />
-
-    <div class="group">
-      <label class="row"><span class="k">{t('总额')}</span><input class="num big" inputmode="decimal" bind:value={total} />{#if ldc}<span class="footnote">LDC</span>{:else}<span class="drop" aria-hidden="true"></span>{/if}</label>
-      <div class="row"><span class="k">{t('份数')}</span>
-        <input class="num" inputmode="numeric" aria-label={t('份数')} value={count} oninput={(e) => step(Number((e.target as HTMLInputElement).value || 1) - count)} />
-        <Stepper less={t('少一份')} more={t('多一份')} onstep={step} atMin={count <= 1} />
+  <form onsubmit={submit}><div class="cols">
+    <div class="col hero">
+      <!-- What they will get. The wish is written right on it. -->
+      <div class="env" style="view-transition-name: packet">
+        <div class="front"></div>
+        <div class="flap">
+          {#if avatar(session.me?.user?.avatar ?? null, 96)}<img src={avatar(session.me!.user!.avatar, 96)} alt="" width="44" height="44" />{/if}
+          <span class="from">{t('{0} 的红包', session.me?.user?.username)}</span>
+          <textarea rows="2" bind:value={title} maxlength="40" placeholder={WISH} aria-label={t('祝福')} onkeydown={(e) => { if (e.key === 'Enter') e.preventDefault(); }}></textarea>
+        </div>
+        <span class="coin" aria-hidden="true">{t('拆')}</span>
       </div>
-      <label class="row"><span class="k">{t('祝福')}</span><input bind:value={title} maxlength="40" placeholder={t('冬至快乐，见者有份')} /></label>
-    </div>
-    {#if lucky}<div transition:slide={unfold()}><SplitRule bind:rule bind:spread {cents} {count} /></div>
-    {:else if cents > 0}<p class="footnote hint">{t('每人')} <span class="num">{f(Math.floor(cents / count))}</span></p>{/if}
-
-    </div><div class="col">
-    <div class="group">
-      <label class="row"><span class="k grow">{t('出现在广场')}<span class="footnote sub">{pub ? t('所有人都能在广场看到') : t('关着时，只有拿到链接的人能抢')}</span></span><input type="checkbox" class="switch" bind:checked={pub} /></label>
-      <label class="row"><span class="k">{t('帖子')}</span><input bind:value={topic} inputmode="url" placeholder={t('可选：linux.do/t/… 帖子链接')} /></label>
-      <label class="row"><span class="k grow">{t('口令')}<span class="footnote sub">{pwOn ? t('几个口令开同一个红包，每人只能抢一次。粘贴多行会拆开') : t('知道口令的人才能抢')}</span></span><input type="checkbox" class="switch" bind:checked={pwOn} /></label>
-      {#if pwOn}<div transition:slide={unfold()}>
-        <Passwords bind:values={pws} bind:problem={pwBad} />
-        <label class="row"><span class="k">{t('提示')}</span><input bind:value={hint} maxlength="100" placeholder={t('可选：口令藏在一楼最后一句')} /></label>
-      </div>{/if}
-      <div class="row wrap"><span class="k grow">{t('谁能抢')}<span class="footnote sub">{level === '0' ? t('不限信任等级') : t('LINUX DO 信任等级 {0} 级以上', level)}</span></span><Seg small label={t('谁能抢')} bind:value={level} options={[['0', t('都行')], ['1', '1+'], ['2', '2+'], ['3', '3+']]} /></div>
-      <label class="row"><span class="k grow">{t('允许令牌领')}<span class="footnote sub">{tokensOk ? t('hb 这类程序也能领，名单上会标出来') : t('只能在网页上手动领')}</span></span><input type="checkbox" class="switch" bind:checked={tokensOk} /></label>
-      <label class="row"><span class="k grow">{t('定时开抢')}</span><input type="checkbox" class="switch" bind:checked={timeOn} onchange={() => { if (timeOn && !openAt) openAt = nextHour(); }} /></label>
-      {#if timeOn}<div class="row" transition:slide={unfold()}><span class="k grow">{t('开抢时间')}</span>
-        <!-- Two pills as in iOS; the browser's own field lies over them, unseen, and opens its picker. -->
-        <span class="when"><b>{when({ month: 'short', day: 'numeric' })}</b><b class="num">{when({ hour: '2-digit', minute: '2-digit' })}</b>
-          <input type="datetime-local" aria-label={t('开抢时间')} bind:value={openAt} onclick={(e) => { try { e.currentTarget.showPicker(); } catch {} }} /></span></div>{/if}
+      <label class="sum">
+        <input inputmode="decimal" aria-label={t('总额')} bind:value={total} style="width:{Math.max(1, total.length) + 0.12}ch" autocomplete="off" />{#if ldc}<span class="ldc">LDC</span>{:else}<span class="drop" aria-hidden="true"></span>{/if}
+      </label>
+      <SplitDemo {kind} {rule} {spread} {cents} {count} />
     </div>
 
-    <Seg label={t('多久后退回')} bind:value={ttl} options={TTL} small />
-    <p class="footnote hint">{t('{0}开抢 {1}后{2}', ldc ? t('没抢完的部分不会扣你的 LDC，') : t('没抢完的部分，'), TTL.find(([v]) => v === ttl)?.[1], ldc ? t('红包结束') : t('自动退回'))}</p>
+    <div class="col main">
+      <div class="group">
+        <div class="row"><Tile icon="people" tint="#0a84ff" /><span class="k">{t('份数')}</span>
+          <input class="num" inputmode="numeric" aria-label={t('份数')} value={count} oninput={(e) => step(Number((e.target as HTMLInputElement).value || 1) - count)} />
+          <Stepper less={t('少一份')} more={t('多一份')} onstep={step} atMin={count <= 1} /></div>
+        <div class="row"><Tile icon="sliders" tint="#ff9500" /><span class="k">{t('怎么分')}</span>
+          <Menu label={t('怎么分')} bind:value={() => way, setWay} options={WAYS} /></div>
+        {#if way === 'band'}<label class="row" transition:slide={unfold()}><span class="k num">±{spread}%</span>
+          <input type="range" class="range" style="--v:{(spread - 1) / 99}" min="1" max="100" bind:value={spread} aria-label={t('上下浮动百分比')} /></label>{/if}
+        <div class="row"><Tile icon="card" tint="#34c759" /><span class="k grow">{t('用什么发')}{#if ldc}<span class="footnote sub">{#if hasMerchant === false}{t('要先')}<a href="/merchant" class="go">{t('填好自己的 Credit 应用')}</a>{:else}{t('从你的 Credit 直接付，对方到账要扣手续费')}{/if}</span>{/if}</span>
+          <Menu label={t('用什么发')} bind:value={currency} options={[['drip', t('雨额')], ['ldc', 'LDC']]} /></div>
+      </div>
 
-    <p class={["status footnote", { bad: !ldc && cents > bal }]} role="status">
-      {#if problem}{problem}{:else if ldc}{t('有人抢到才从你的 Credit 扣，先确认余额够 {0}', f(cents))}{:else}{t('发完雨额还剩')} <Amount value={f(bal - cents)} />{/if}
-    </p>
-    {#if err}<p class="status bad">{err}</p>{/if}
-    <button class="btn btn-dark send" bind:this={button} disabled={!!problem || busy}>{t('塞进红包 ·')} <Amount value={Number.isFinite(cents) ? f(cents) : '0.00'} unit={currency} /></button>
-  </div></div></form>
+      <div class="group">
+        <label class="row"><Tile icon="grid" tint="#5e5ce6" /><span class="k grow">{t('出现在广场')}</span><input type="checkbox" class="switch" bind:checked={pub} /></label>
+        <label class="row"><Tile icon="key" tint="#ff375f" /><span class="k grow">{t('口令')}{#if pwOn}<span class="footnote sub">{t('几个口令开同一个红包，每人只能抢一次。粘贴多行会拆开')}</span>{/if}</span><input type="checkbox" class="switch" bind:checked={pwOn} /></label>
+        {#if pwOn}<div transition:slide={unfold()}>
+          <Passwords bind:values={pws} bind:problem={pwBad} />
+          <label class="row"><span class="k">{t('提示')}</span><input bind:value={hint} maxlength="100" placeholder={t('可选：口令藏在一楼最后一句')} /></label>
+        </div>{/if}
+        <div class="row"><Tile icon="lock" tint="#30b0c7" /><span class="k">{t('谁能抢')}</span>
+          <Menu label={t('谁能抢')} bind:value={level} options={[['0', t('所有人')], ['1', t('{0} 级以上', 1)], ['2', t('{0} 级以上', 2)], ['3', t('{0} 级以上', 3)]]} /></div>
+        <label class="row"><Tile icon="terminal" tint="#8e8e93" /><span class="k grow">{t('允许令牌领')}</span><input type="checkbox" class="switch" bind:checked={tokensOk} /></label>
+      </div>
+
+      <div class="group">
+        <label class="row"><Tile icon="clock" tint="#ff3b30" /><span class="k grow">{t('定时开抢')}</span><input type="checkbox" class="switch" bind:checked={timeOn} onchange={() => { if (timeOn && !openAt) openAt = nextHour(); }} /></label>
+        {#if timeOn}<div class="row" transition:slide={unfold()}><span class="k grow">{t('开抢时间')}</span>
+          <!-- Two pills as in iOS; the browser's own field lies over them, unseen, and opens its picker. -->
+          <span class="when"><b>{when({ month: 'short', day: 'numeric' })}</b><b class="num">{when({ hour: '2-digit', minute: '2-digit' })}</b>
+            <input type="datetime-local" aria-label={t('开抢时间')} bind:value={openAt} onclick={(e) => { try { e.currentTarget.showPicker(); } catch {} }} /></span></div>{/if}
+        <div class="row"><Tile icon="back" tint="#af52de" /><span class="k">{ldc ? t('多久后结束') : t('没抢完就退回')}</span>
+          <Menu label={t('多久后退回')} bind:value={ttl} options={TTL} /></div>
+        <label class="row"><Tile icon="link" tint="#007aff" /><span class="k">{t('帖子')}</span><input bind:value={topic} inputmode="url" placeholder={t('可选：linux.do/t/… 帖子链接')} /></label>
+      </div>
+    </div>
+
+    <div class="col tail">
+      <div class="cta">
+        <button class="btn btn-send" bind:this={button} disabled={!!problem || busy}>{t('塞进红包')}</button>
+        <p class={["status footnote", { bad: err || (!ldc && cents > bal) }]} role="status">
+          {#if err}{err}{:else if problem}{problem}{:else if ldc}{t('有人抢到才从你的 Credit 扣，先确认余额够 {0}', f(cents))}{:else}{t('发完雨额还剩')} <Amount value={f(bal - cents)} />{/if}
+        </p>
+      </div>
+    </div>
+  </div></form>
   {/if}
 </main>
 
 <style>
-  form { display: flex; flex-direction: column; gap: 12px; margin-top: 20px; }
-  @media (min-width: 880px) { .col { display: flex !important; flex-direction: column; gap: 12px; } }
+  form { margin-top: 16px; }
+  .col { --gap: 20px; }
+  .group + .group { margin-top: 20px; }
+  .main { margin-top: 24px; }
   .ban { margin: 12px 0 0; color: var(--red); }
   .go { color: var(--blue); }
-  .k { flex: none; min-width: 64px; }
-  .grow { flex: 1; display: flex; flex-direction: column; }
+  .k { flex: none; }
+  .grow { flex: 1; min-width: 0; display: flex; flex-direction: column; }
   .sub { margin-top: 2px; }
-  .wrap { flex-wrap: wrap; }
-  .row input:not([type=checkbox]) { flex: 1; min-width: 0; border: 0; outline: none; background: transparent; font-size: 17px; text-align: right; padding: 6px 0; }
-  .row input.big { font-size: 22px; }
+  .row input:not([type=checkbox], [type=range]) { flex: 1; min-width: 0; border: 0; outline: none; background: transparent; font-size: 17px; text-align: right; padding: 6px 0; }
   .when { border-radius: 17px; position: relative; display: inline-flex; gap: 6px; }
   .when b { padding: 6px 12px; border-radius: 17px; background: var(--fill); font-size: 17px; line-height: 22px; font-weight: 400; }
   .row .when input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
   .when input::-webkit-calendar-picker-indicator { position: absolute; inset: 0; width: 100%; height: 100%; }
   .when:focus-within b { color: var(--blue); }
-  .hint { margin: -4px 16px 8px; min-height: 18px; }
-  .status { text-align: center; margin: 8px 0 0; }
+
+  .env { position: relative; width: 100%; max-width: 420px; height: 300px; margin: 0 auto; border-radius: 30px; overflow: hidden; color: #fff; background: linear-gradient(180deg, #b3241a 30%, #cf3024 60%, #c22a1f); box-shadow: 0 18px 44px light-dark(rgba(170, 30, 20, 0.26), rgba(0, 0, 0, 0.5)); }
+  .flap { position: absolute; inset: 0 0 auto; height: 72%; padding: 26px 24px 0; display: flex; flex-direction: column; align-items: center; gap: 6px; text-align: center; background: linear-gradient(180deg, #ee5145, #dc372b); clip-path: ellipse(98% 100% at 50% 0); }
+  .flap img { border-radius: 50%; }
+  .from { font-size: 15px; opacity: 0.9; }
+  textarea { width: 100%; margin: 4px 0 0; padding: 0; resize: none; border: 0; outline: none; background: transparent; color: #fff; font: inherit; font-size: 26px; line-height: 32px; font-weight: 700; text-align: center; caret-color: #ffe2a8; field-sizing: content; max-height: 64px; }
+  textarea::placeholder { color: rgba(255, 255, 255, 0.62); }
+  .coin { position: absolute; left: 50%; top: 72%; width: 72px; height: 72px; margin: -36px 0 0 -36px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 28px; font-weight: 700; color: #7a4310; background: radial-gradient(circle at 35% 28%, #ffeec4, #f3cf86 55%, #e2b25c); box-shadow: 0 8px 20px rgba(90, 10, 5, 0.4), inset 0 0 0 3px rgba(255, 255, 255, 0.35); }
+  .sum { display: flex; align-items: baseline; justify-content: center; margin: 22px 0 6px; font-size: 68px; line-height: 1.1; font-weight: 600; letter-spacing: -0.03em; font-variant-numeric: tabular-nums; cursor: text; }
+  .sum input { max-width: 78%; padding: 0; border: 0; outline: none; background: transparent; font: inherit; letter-spacing: inherit; text-align: center; caret-color: var(--blue); }
+  .sum .drop { width: 0.46em; height: 0.6em; margin-left: 0.14em; }
+  .ldc { margin-left: 0.3em; font-size: 24px; letter-spacing: 0; color: var(--label2); }
+
+  .cta { margin-top: 20px; }
+  .btn-send { width: 100%; color: #fff; background: linear-gradient(180deg, #ee5145, #d8352a); box-shadow: 0 6px 18px light-dark(rgba(200, 40, 30, 0.22), rgba(0, 0, 0, 0.4)), inset 0 0.75px 0 rgba(255, 255, 255, 0.35); }
+  .btn-send[disabled] { opacity: 1; color: var(--label3); background: var(--fill); box-shadow: none; }
+  .status { text-align: center; margin: 10px 0 0; }
   .bad { color: var(--red); }
-  .send { width: 100%; }
+  /* On a phone it stays in reach; the list fades out under it. */
+  @media (max-width: 879px) {
+    .cta { position: sticky; bottom: 0; z-index: 5; margin-inline: calc(var(--pad) * -1); padding: 26px var(--pad) max(12px, env(safe-area-inset-bottom)); background: linear-gradient(transparent, var(--bg) 46%); pointer-events: none; }
+    .cta > * { pointer-events: auto; }
+  }
+  @media (min-width: 880px) {
+    .main { margin-top: 0; }
+    .env { height: 340px; }
+    .cta { max-width: 420px; margin-inline: auto; }
+  }
 </style>

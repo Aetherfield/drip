@@ -5,6 +5,8 @@
   import { quintOut } from 'svelte/easing';
   import Icon from '../lib/Icon.svelte';
   import Blocks from '../lib/Blocks.svelte';
+  import Tile from '../lib/Tile.svelte';
+  import type { IconName } from '../lib/icons';
   import Splash from '../lib/Splash.svelte';
   import Amount from '../lib/Amount.svelte';
   import Notices from '../lib/Notices.svelte';
@@ -56,7 +58,20 @@
     try { await api('/letters', { body: { on } }); if (session.me) session.me.letters = on ? 'on' : 'off'; } catch { await refreshMe(); }
   }
   async function logout() { await api('/auth/logout', { method: 'POST', body: {} }); await refreshMe(); go('/'); }
-  const when = (s: string) => new Date(s).toLocaleString(locale(), { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+  const at = (s: string) => new Date(s).toLocaleTimeString(locale(), { hour: '2-digit', minute: '2-digit' });
+  const LOOK: Record<string, [IconName, string]> = { send: ['mail', '#ff3b30'], grab: ['gift', '#ff9500'], refund: ['back', '#8e8e93'], deposit: ['down', '#0a84ff'], withdraw: ['up', '#5e5ce6'], transfer_in: ['swap', '#30b0c7'], transfer_out: ['swap', '#30b0c7'], dispute: ['warn', '#ff453a'], adjust: ['wrench', '#8e8e93'], mint: ['plus', '#34c759'] };
+  /** 今天, 昨天, then the date. */
+  const days = $derived.by(() => {
+    const day = (d: Date) => d.toLocaleDateString(locale(), { month: 'long', day: 'numeric' });
+    const now = day(new Date()), before = day(new Date(Date.now() - 86400_000));
+    const out: { name: string; items: Item[] }[] = [];
+    for (const it of items ?? []) {
+      const d = day(new Date(it.at)), name = d === now ? t('今天') : d === before ? t('昨天') : d;
+      if (out.at(-1)?.name !== name) out.push({ name, items: [] });
+      out.at(-1)!.items.push(it);
+    }
+    return out;
+  });
 </script>
 
 <main class="page split">
@@ -68,13 +83,17 @@
     {/if}
   {:else}
     <div class="cols"><div class="col">
-    <p class="footnote">{t('雨额 · 1')}<span class="drop"></span> = 1 LDC</p>
-    <div class={['bal', { got: splash === 'in' }]}><Amount value={session.me.balance ?? '0.00'} size={48} tween />{#if splash}<Splash dir={splash} />{/if}</div>
+    <section class={['card', { got: splash === 'in' }]}>
+      <span class="top"><span>{t('雨额')}</span><img src="/icon.svg" alt="" width="30" height="30" /></span>
+      <span class="bal"><Amount value={session.me.balance ?? '0.00'} size={56} tween /></span>
+      <span class="low"><span>@{session.me.user.username}</span><span>{t('1 雨额 = 1 LDC')}</span></span>
+      {#if splash}<Splash dir={splash} />{/if}
+    </section>
     <div class="acts">
-      <a class="btn btn-dark" href="/send">{t('发红包')}</a>
-      {#if credit?.depositOn}<button class="btn btn-plain" aria-expanded={panel === 'in'} onclick={() => toggle('in')}><Icon icon="down" size={15} />{t('转入')}</button>{/if}
-      {#if credit?.withdrawOn}<button class="btn btn-plain" aria-expanded={panel === 'out'} onclick={() => toggle('out')}><Icon icon="up" size={15} />{t('转出')}</button>{/if}
-      {#if session.me.canMint}<button class="btn btn-plain" onclick={mint}>{t('领 100 测试雨额')}</button>{/if}
+      <a href="/send"><Icon icon="mail" size={22} />{t('发红包')}</a>
+      {#if credit?.depositOn}<button aria-expanded={panel === 'in'} onclick={() => toggle('in')}><Icon icon="down" size={22} />{t('转入')}</button>{/if}
+      {#if credit?.withdrawOn}<button aria-expanded={panel === 'out'} onclick={() => toggle('out')}><Icon icon="up" size={22} />{t('转出')}</button>{/if}
+      {#if session.me.canMint}<button onclick={mint}><Icon icon="plus" size={22} />{t('领 100 测试雨额')}</button>{/if}
     </div>
     {#if session.me.banned}<p class="frozen">{t('你的号被站长封了，不能抢也不能发红包：{0}。雨额还是你的，可以转出。', session.me.banned.reason)}</p>{/if}
     {#if session.me.owed}<p class="frozen">{t('你有转入在 Credit 发起了争议，还差 {0} 雨额没扣回。还清之前不能发红包和转出，之后收到的雨额会先拿来还；撤销争议会自动退回。', session.me.owed)}</p>{/if}
@@ -85,17 +104,20 @@
     </div>
     <div class="col main">
 
-    <h2 class="section-head">{t('记录')}</h2>
     {#if items && items.length}
-      <div class="group">
-        {#each items as it, i (it.id)}
-          {#snippet body()}
-            <span class="grow"><span>{KIND[it.kind] ?? it.kind}{it.title ? ` · ${it.title}` : it.note ? ` · ${it.note}` : ''}</span><span class="footnote">{when(it.at)}</span></span>
-            <span class={{ plus: !it.delta.startsWith('-') }}><Amount value={it.delta.startsWith('-') ? it.delta : `+${it.delta}`} /></span>
-          {/snippet}
-          {#if it.code || it.order}<a class="row rise" style="--i:{Math.min(i, 12)}" href={it.code ? `/r/${it.code}` : `/pay/${it.order}`}>{@render body()}</a>{:else}<div class="row rise" style="--i:{Math.min(i, 12)}">{@render body()}</div>{/if}
-        {/each}
-      </div>
+      {#each days as d (d.name)}
+        <h2 class="section-head">{d.name}</h2>
+        <div class="group">
+          {#each d.items as it (it.id)}
+            {#snippet body()}
+              <Tile round icon={LOOK[it.kind]?.[0] ?? 'drop'} tint={LOOK[it.kind]?.[1] ?? '#8e8e93'} />
+              <span class="grow"><span class="one">{it.title || KIND[it.kind] || it.kind}</span><span class="footnote one">{it.title ? `${KIND[it.kind]} · ` : it.note ? `${it.note} · ` : ''}{at(it.at)}</span></span>
+              <span class={{ plus: !it.delta.startsWith('-') }}><Amount value={it.delta.startsWith('-') ? it.delta : `+${it.delta}`} /></span>
+            {/snippet}
+            {#if it.code || it.order}<a class="row" href={it.code ? `/r/${it.code}` : `/pay/${it.order}`}>{@render body()}</a>{:else}<div class="row">{@render body()}</div>{/if}
+          {/each}
+        </div>
+      {/each}
       {#if more}<button class="btn btn-plain older" disabled={reading} onclick={older}>{t('再往前')}</button>{/if}
     {:else if items}
       <p class="footnote under">{t('还没有记录。')}</p>
@@ -122,19 +144,27 @@
 </main>
 
 <style>
-  .bal { position: relative; width: fit-content; margin: 4px 0 20px; }
-  .bal.got { animation: bump 0.5s cubic-bezier(0.3, 1.8, 0.4, 1) 0.7s; }
-  @keyframes bump { 35% { transform: scale(1.06); } }
+  .card { position: relative; display: flex; flex-direction: column; justify-content: space-between; height: 210px; padding: 20px 22px 18px; border-radius: 28px; color: #fff; overflow: hidden;
+    background: radial-gradient(120% 90% at 85% 110%, rgba(110, 92, 240, 0.95), transparent 60%), radial-gradient(90% 90% at 10% -10%, #8fe0ff, transparent 60%), linear-gradient(170deg, #3fb0ff, #0a6cf0); box-shadow: 0 16px 40px light-dark(rgba(10, 100, 230, 0.24), rgba(0, 0, 0, 0.5)), inset 0 1px 0 rgba(255, 255, 255, 0.45); }
+  /* Rings on the water. */
+  .card::before { content: ''; position: absolute; right: -90px; bottom: -120px; width: 380px; height: 260px; border-radius: 50%; background: repeating-radial-gradient(ellipse at center, rgba(255, 255, 255, 0.16) 0 1.5px, transparent 1.5px 26px); -webkit-mask: radial-gradient(ellipse at center, #000 20%, transparent 70%); mask: radial-gradient(ellipse at center, #000 20%, transparent 70%); }
+  .card > * { position: relative; }
+  .card.got { animation: bump 0.5s cubic-bezier(0.3, 1.8, 0.4, 1) 0.7s; }
+  .top, .low { display: flex; align-items: center; justify-content: space-between; font-size: 17px; font-weight: 600; }
+  .low { font-size: 13px; font-weight: 500; opacity: 0.85; }
+  .bal { letter-spacing: -0.02em; }
+  .bal :global(.drop) { filter: brightness(0) invert(1); opacity: 0.92; }
+  @keyframes bump { 35% { transform: scale(1.03); } }
+  .one { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   /* The old and the new panel lie on each other while they trade places. */
   .sheet { display: grid; overflow: hidden; margin: 0 -4px; padding: 0 4px; }
   .sheet > div { grid-area: 1 / 1; min-width: 0; }
-  .acts .btn { gap: 6px; transition: background 0.25s ease, color 0.25s ease, transform 0.35s cubic-bezier(0.3, 1.6, 0.4, 1); }
-  .acts [aria-expanded='true'] { background: color-mix(in srgb, var(--blue) 16%, transparent); color: var(--blue); }
-  .acts :global(svg) { transition: transform 0.45s cubic-bezier(0.3, 1.8, 0.4, 1); }
-  .acts [aria-expanded='true']:first-of-type :global(svg) { transform: translateY(2px); }
-  .acts [aria-expanded='true']:last-of-type :global(svg) { transform: translateY(-2px); }
+  /* One tile for each thing to do, as under a contact. */
+  .acts { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 10px; margin: 14px 0 4px; }
+  .acts > * { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; min-height: 68px; border-radius: 20px; background: var(--card); color: var(--blue); font-size: 13px; font-weight: 600; transition: background 0.3s ease, color 0.3s ease, transform 0.35s cubic-bezier(0.3, 1.6, 0.4, 1); }
+  .acts > :active { transform: scale(0.95); transition-duration: 0.08s; }
+  .acts [aria-expanded='true'] { background: var(--blue); color: #fff; }
   .older { width: 100%; margin-top: 12px; }
-  .acts { display: flex; gap: 10px; flex-wrap: wrap; }
   .grow { flex: 1; display: flex; flex-direction: column; min-width: 0; }
   .frozen { margin: 16px 0 0; padding: 14px 16px; border-radius: var(--r-card); background: color-mix(in srgb, var(--red) 12%, var(--card)); font-size: 15px; }
   .under { margin: 0 16px; }

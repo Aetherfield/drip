@@ -3,7 +3,7 @@
   let { icon, size = 18 }: { icon: IconName; size?: number } = $props();
   const g: Glyph = $derived(icons[icon]);
   // Thin strokes fade away at small sizes, so these get heavier there.
-  const heavy = $derived(size <= 16 && ['plus', 'minus', 'xmark', 'check', 'search'].includes(icon));
+  const heavy = $derived(size <= 16 && ['plus', 'minus', 'xmark', 'check', 'search', 'updown'].includes(icon));
 </script>
 
 <svg aria-hidden="true" width={size} height={size} viewBox={g.box} fill="currentColor">

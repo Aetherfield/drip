@@ -1034,3 +1034,24 @@ test('口令 added twice at once both open it, and a repeated grab hides no shar
     assert.equal(got[4].ok, true); assert.equal(got.filter((x) => x.ok).length, 2);
   }
 });
+
+test('人机验证: a pass is good for one person, one 红包, one kind, and is no login', async () => {
+  const { askService, capSolved, goodPass, makePass } = await import('../worker/human.ts');
+  const { verify } = await import('../worker/session.ts');
+  const S = 'secret-secret-secret-1';
+  const { pass } = await makePass(S, { uid: 7, code: 'abcd1234', kind: 'cap' });
+  assert.equal(await goodPass(S, pass, 7, 'abcd1234', 'cap'), true);
+  for (const [p, uid, code, kind] of [[pass, 8, 'abcd1234', 'cap'], [pass, 7, 'abcd1235', 'cap'], [pass, 7, 'abcd1234', 'hcaptcha'], [pass + 'x', 7, 'abcd1234', 'cap'], [undefined, 7, 'abcd1234', 'cap'], ['', 7, 'abcd1234', 'cap']] as const)
+    assert.equal(await goodPass(S, p, uid, code, kind), false);
+  assert.equal(await verify(S, pass), null); // as a session cookie
+  for (const junk of [{}, { token: 'x', solutions: [] }, { token: 1 }, { token: pass, solutions: [1] }]) assert.equal(await capSolved(S, 7, 'abcd1234', junk), false);
+
+  const says = (body: unknown) => (async () => new Response(JSON.stringify(body))) as typeof fetch;
+  const ask = (f: typeof fetch, key = 'k') => askService('hcaptcha', 's', key, 't', 'drip.abnt.it', f);
+  assert.deepEqual(await ask(says({ success: true, hostname: 'drip.abnt.it' })), { ok: true });
+  assert.equal((await ask(says({ success: true, hostname: 'evil.example' }))).ok, false);
+  assert.deepEqual(await ask(says({ success: false, 'error-codes': ['timeout-or-duplicate'] })), { ok: false, down: false, why: 'timeout-or-duplicate' });
+  assert.equal((await ask(says(null))).ok, false);
+  const gone = await ask((async () => { throw new Error('no route'); }) as typeof fetch);
+  assert.deepEqual(gone, { ok: false, down: true, why: 'no route' });
+});

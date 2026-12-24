@@ -29,7 +29,7 @@ export const packet = (over: Partial<Packet> = {}): Packet => ({
   fastest: { username: dou.username, avatar: dou.avatar, amount: '6.05', ms: 1840 }, luckiest: { username: dou.username, avatar: dou.avatar, amount: '6.05', ms: 1840 }, ...over,
 });
 const item = (code: string, title: string, sender: string, total: string, count: number, left: number, more: Partial<SquareItem> = {}): SquareItem =>
-  ({ code, currency: 'drip', kind: 'lucky', title, total, count, left, openAt: ago(20), sender, hasPassword: false, minLevel: 0, ...more });
+  ({ code, currency: 'drip', kind: 'lucky', title, total, count, left, openAt: ago(20), sender, avatar: Object.values(PEOPLE).find((p) => p.username === sender)?.avatar ?? null, hasPassword: false, minLevel: 0, ...more });
 export const SQUARE = [
   item(CODE, '冬至快乐，见者有份', 'mori', '20.00', 8, 5), item('kite0001', '周末愉快', 'kite', '6.66', 6, 2, { kind: 'equal' }),
   item('lant0001', '新站开张，来踩踩', 'lan_tian', '100.00', 50, 31, { currency: 'ldc' }), item('doud0001', '猜猜口令是什么', 'doudou', '12.00', 4, 4, { hasPassword: true }), item('nanf0001', '手慢无', 'nanfeng', '5.00', 5, 0),
@@ -66,6 +66,7 @@ export const fresh = () => ({
     ledger: [{ id: 5, user: 'doudou', delta: '6.05', after: '16.60', kind: 'grab', ref: CODE, at: ago(4) }, { id: 4, user: 'mori', delta: '-20.00', after: '320.15', kind: 'send', ref: CODE, at: ago(5) }, { id: 3, user: 'kite', delta: '86.00', after: '88.80', kind: 'deposit', ref: null, at: ago(140) }, { id: 2, user: 'nanfeng', delta: '-12.75', after: '0.00', kind: 'dispute', ref: null, at: ago(600) }],
     disputes: [{ userId: 6, username: 'nanfeng', gross: '100.00', owed: '3.20', at: ago(2000), released: false, crumbs: '0.08' as string | null, cut: false, more: 0, holders: [{ username: 'yuki', here: '6.05', gone: '0.00', held: '6.05' as string | null, path: ['doudou', 'yuki'] }, { username: 'kite', here: '3.18', gone: '1.40', held: '3.18', path: ['kite'] }] }],
     letters: { ready: true, daily: 50, used: 3, waiting: 1, reachable: 41, users: 109, items: [{ id: 2, to: 'yuki', title: '有 6.05 雨额被冻结了', status: 'waiting', note: null, at: ago(3) }, { id: 1, to: 'lan_tian', title: '有人对「一个月会员」发起了争议', status: 'sent', note: null, at: ago(90) }] },
+    human: { kind: 'cap' as string | null, turnstile: { key: null as string | null, hasSecret: false }, hcaptcha: { key: '10000000-ffff-ffff-ffff-000000000001' as string | null, hasSecret: true } },
     merchant: { pid: 'demo-client-id', hasSecret: true, feeIn: 14, feeOut: 14, dailyOut: '1200.00', min: '1.00', depositOn: true, withdrawOn: true, usedToday: '213.50', pendingOut: 0, stuck: [{ id: 'drip_out_5f0c2a7e', user: 'kite', amount: '20.00', at: ago(2100), pid: 'demo-client-id' }], blocked: null as 'mint_on' | 'minted' | null },
   },
 });
@@ -81,6 +82,9 @@ const RULES: Rule[] = [
   ['GET', /^\/me$/, (w) => w.user],
   ['POST', /^\/auth\/logout$/, (w) => { w.user = GUEST; return {}; }],
   ['GET', /^\/(?:square|topic\/\d+)$/, (w) => ({ items: w.square })],
+  ['GET', /^\/admin\/human$/, (w) => w.admin.human],
+  ['POST', /^\/admin\/human$/, (w, _, b) => { w.admin.human.kind = b.kind; return w.admin.human; }],
+  ['POST', /^\/admin\/human\/keys$/, (w, _, b) => { w.admin.human[b.kind as 'turnstile'] = { key: b.key, hasSecret: true }; return w.admin.human; }],
   ['POST', /^\/lookup$/, (w, _, b) => ({ items: b.password === PASSWORD ? w.square.filter((x) => x.hasPassword) : [] })],
   ['GET', /^\/packets\/\w+$/, (w) => w.packet ?? no('missing', 404)],
   ['POST', /^\/packets\/\w+\/grab$/, (w, _, b) => {
@@ -102,7 +106,7 @@ const RULES: Rule[] = [
     w.packet = packet({ title: b.title, total: Number(b.total).toFixed(2), count: b.count, left: b.count, kind: b.kind, rule: b.kind === 'lucky' ? b.rule ?? 'double' : null, spread: b.spread ?? null, currency: b.currency, sender: me, isSender: true, takers: [], fastest: null, luckiest: null, openAt: b.openAt ?? new Date().toISOString(), hasPassword: b.passwords.length > 0, passwordCount: b.passwords.length, minLevel: b.minLevel, tokensOk: b.tokensOk });
     return { code: CODE, again: false };
   }],
-  ['GET', /^\/mine$/, (w, m) => ({ items: m.input.includes('kind=got') ? w.got : w.sent, more: false })],
+  ['GET', /^\/mine$/, (w, m) => { const items = m.input.includes('kind=got') ? w.got : w.sent; return { items, more: false, sum: !items.length ? { n: 0, drip: '0.00', ldc: '0.00' } : m.input.includes('kind=got') ? { n: 27, drip: '86.40', ldc: '12.72' } : { n: 12, drip: '143.88', ldc: '0.00' } }; }],
   ['GET', /^\/wallet\/ledger$/, (w, m) => m.input.includes('before=') ? { items: [], more: false } : { items: w.ledger, more: w.more }],
   ['GET', /^\/credit$/, (w) => w.credit],
   ['POST', /^\/credit\/withdraw$/, (w, _, b) => { w.user.balance = add(w.user.balance, -Number(b.amount)); return { status: 'done', note: null, net: (Number(b.amount) * 0.86).toFixed(2) }; }],

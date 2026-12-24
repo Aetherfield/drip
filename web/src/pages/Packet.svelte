@@ -8,10 +8,12 @@
   import Amount from '../lib/Amount.svelte';
   import Passwords from '../lib/Passwords.svelte';
   import { dur, reduced, shake, unfold } from '../lib/motion';
-  import { api, ApiError, avatar, embedded, loginUrl, type King, type Packet } from '../lib/api';
+  import { api, ApiError, avatar, demo, embedded, loginUrl, type King, type Packet } from '../lib/api';
   import Oops_ from '../lib/Oops.svelte';
   import { oopsOf, type Oops } from '../lib/oops';
   import { session } from '../lib/state.svelte';
+  import { guard } from '../lib/human';
+  import Tile from '../lib/Tile.svelte';
 
   let { code }: { code: string } = $props();
   let p = $state<Packet | null>(null);
@@ -25,7 +27,7 @@
 
   const REASONS: Record<string, string> = {
     gone: t('手慢了，抢完了'), already: t('你已经抢过了'), not_open: t('还没到开抢时间'), expired: t('这个红包已经过期'),
-    missing: t('找不到这个红包'), password: t('口令不对，再想想'), login: t('要先登录'), own: t('自己发的 LDC 红包自己抢不了，Credit 不让付给自己'), level: t('你的信任等级不够。刚升级的话，重新登录一次'), token: t('发的人不让程序领'), blocked: t('这个红包你抢不了'), banned: t('你的号被站长封了'), paused: t('发的人那边付不出 LDC 了，先暂停'), no_credit: t('你的号还收不了 LDC：先去 credit.linux.do 登录一次。改过用户名的话，在这里重新登录'), bad_origin: t('请求来源不对'), server: t('服务器出错了，等会再试'),
+    missing: t('找不到这个红包'), password: t('口令不对，再想想'), login: t('要先登录'), own: t('自己发的 LDC 红包自己抢不了，Credit 不让付给自己'), level: t('你的信任等级不够。刚升级的话，重新登录一次'), token: t('发的人不让程序领'), blocked: t('这个红包你抢不了'), banned: t('你的号被站长封了'), paused: t('发的人那边付不出 LDC 了，先暂停'), no_credit: t('你的号还收不了 LDC：先去 credit.linux.do 登录一次。改过用户名的话，在这里重新登录'), bad_origin: t('请求来源不对'), human: t('没通过人机验证，再点一次试试'), human_down: t('验证服务没连上，再点一次试试'), server: t('服务器出错了，等会再试'),
   };
 
   async function load() {
@@ -86,13 +88,41 @@
     } catch { resumed = t('没连上，再试一次'); } finally { resuming = false; }
   }
 
+  // 人机验证 runs before the tap where nobody would see it. hCaptcha may put pictures up, so that one waits for the tap,
+  // or for the last seconds of a countdown.
+  let box = $state<HTMLElement>();
+  let guarded: { of: string; g: ReturnType<typeof guard> } | null = null;
+  const pass = () => {
+    const h = p?.human;
+    if (!h || demo.on) return null;
+    const of = `${h.kind} ${h.key}`;
+    if (guarded?.of !== of) guarded = { of, g: guard(h, code, () => box!) };
+    return guarded.g;
+  };
+  const soon = $derived(openIn > 0 && openIn < 25_000);
+  $effect(() => { if (box && session.me?.user && (soon || (canGrab && p?.human?.kind !== 'hcaptcha'))) pass()?.ahead(); });
+
+  async function grab() {
+    for (let again = false; ; again = true) {
+      const g = pass();
+      let ticket: string | undefined;
+      try { ticket = await g?.pass(); } catch (e) { throw e instanceof ApiError ? e : new ApiError(403, e instanceof Error && e.message === 'script' ? 'human_down' : 'human'); }
+      try { return await api<{ amount: string; balance?: string; left: number; pay?: 'done' | 'pending' | 'failed' }>(`/packets/${code}/grab`, { body: { password: pw, pass: ticket } }); }
+      catch (e) {
+        // Switched on, or to another one, since this page was opened.
+        if (again || !(e instanceof ApiError) || e.code !== 'human') throw e;
+        g?.drop(); await load();
+      }
+    }
+  }
+
   async function take() {
     if (!p || busy) return;
     busy = true; note = '';
     // Let the coin make at least one full turn, even when the answer is instant.
     const spin = new Promise((ok) => setTimeout(ok, reduced() ? 0 : 750));
     try {
-      const r = await api<{ amount: string; balance?: string; left: number; pay?: 'done' | 'pending' | 'failed' }>(`/packets/${code}/grab`, { body: { password: pw } });
+      const r = await grab();
       await spin;
       got = r.amount;
       p.left = Math.min(p.left, r.left);
@@ -217,15 +247,19 @@
       {#if ldc && p.isSender}<p class="footnote why">{t('LDC 从你的 Credit 直接付给抢到的人。')}</p>{/if}
       {#if (p.blocked || session.me?.banned) && !mine && !p.over && p.left > 0}<p class="footnote why">{session.me?.banned ? t('你的号被站长封了：{0}', session.me.banned.reason) : t('这个红包你抢不了')}</p>{/if}
       {#if p.tooLow && !p.blocked && !mine && !p.over && p.left > 0}<p class="footnote why">{t('这个红包要 LINUX DO 信任等级 {0} 级以上。刚升级的话，重新登录一次就行。', p.minLevel)}</p>{/if}
+      <div class="human" bind:this={box}></div>
+      {#if canGrab && session.me?.user && p.human?.kind === 'hcaptcha'}<p class="footnote why">{t('抢的时候会用 hCaptcha 确认你是真人：')}<a href="https://www.hcaptcha.com/privacy" target="_blank" rel="noopener">{t('隐私政策')}</a> · <a href="https://www.hcaptcha.com/terms" target="_blank" rel="noopener">{t('条款')}</a></p>{/if}
       {#if note}{#key note}<p class="note" role="status" in:fly={{ y: 8, duration: dur(260) }}>{note}</p>{/key}{/if}
     </section>
 
-    <section class="meter" aria-label={t('已抢 {0} 份，共 {1} 份', p.count - p.left, p.count)}>
-      <div class="line"><Amount value={p.total} size={22} {unit} /><span class="footnote">{#if p.over}{t('已结束')}{:else}{#if p.left > 0}<span class="live"></span>{/if}{t('还剩')} {#key p.left}<span class="num tick">{p.left}</span>{/key} {t('/ {0} 份', p.count)}{/if}</span></div>
-      <div class="bar"><span style:transform="scaleX({pct / 100})"></span></div>
-    </section>
-
-    <button class="btn btn-plain wide share" onclick={share}><Icon icon={copied ? 'check' : 'share'} size={16} />{copied ? t('链接已复制') : t('分享链接')}</button>
+    <div class="group facts">
+      <section class="meter" aria-label={t('已抢 {0} 份，共 {1} 份', p.count - p.left, p.count)}>
+        <div class="line"><Amount value={p.total} size={28} {unit} /><span class="footnote">{#if p.over}{t('已结束')}{:else}{#if p.left > 0}<span class="live"></span>{/if}{t('还剩')} {#key p.left}<span class="num tick">{p.left}</span>{/key} {t('/ {0} 份', p.count)}{/if}</span></div>
+        <div class="bar"><span style:transform="scaleX({pct / 100})"></span></div>
+      </section>
+      {#if !final}<div class="row"><Tile icon="clock" tint="#ff9500" /><span class="grow">{t('什么时候结束')}</span><span class="val2">{new Date(p.expiresAt).toLocaleString(locale(), { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</span></div>{/if}
+      <button class="row" onclick={share}><Tile icon={copied ? 'check' : 'share'} tint={copied ? '#34c759' : '#007aff'} /><span class="grow">{copied ? t('链接已复制') : t('分享链接')}</span></button>
+    </div>
     </div><div class="col">
 
     {#if p.isSender && ldc && (p.unpaid > 0 || p.paused)}
@@ -237,23 +271,20 @@
       </section>
     {/if}
 
-    {#if p.isSender && p.hasPassword && !p.over}
-      <h2 class="section-head">{t('口令 · 现在有 {0} 个', p.passwordCount)}</h2>
+    {#if p.isSender && !p.over && (p.hasPassword || p.left > 0)}
+      <h2 class="section-head">{t('管理')}</h2>
       <div class="group">
-        {#if adding}
-          <div transition:slide={unfold()}><Passwords bind:values={extra} bind:problem={extraBad} />
-            <div class="two"><button class="btn btn-plain" onclick={() => (adding = false)}>{t('算了')}</button><button class="btn btn-dark" disabled={!!extraBad} onclick={addMore}>{t('加进去')}</button></div>
-          </div>
-        {:else}
-          <button class="row add" onclick={() => { adding = true; added = ''; }}><Icon icon="key" size={15} />{t('再加几个口令')}</button>
+        {#if p.hasPassword}
+          <button class="row" aria-expanded={adding} onclick={() => { adding = !adding; added = ''; }}><Tile icon="key" tint="#ff375f" /><span class="grow">{t('再加几个口令')}</span><span class="val2">{t('现在有 {0} 个', p.passwordCount)}</span></button>
+          {#if adding}
+            <div transition:slide={unfold()}><Passwords bind:values={extra} bind:problem={extraBad} />
+              <div class="two"><button class="btn btn-plain" onclick={() => (adding = false)}>{t('算了')}</button><button class="btn btn-dark" disabled={!!extraBad} onclick={addMore}>{t('加进去')}</button></div>
+            </div>
+          {/if}
         {/if}
+        {#if p.left > 0}<button class="row" onclick={end}><Tile icon="back" tint="#ff3b30" /><span class={['grow', { red: sure }]}>{sure ? t('再点一次，结束红包') : t('提前结束')}</span></button>{/if}
       </div>
-      <p class="footnote under">{added || t('口令只存了哈希，加过的看不到原文。')}</p>
-    {/if}
-
-    {#if p.isSender && !p.over && p.left > 0}
-      <button class="btn btn-plain wide end" onclick={end}>{sure ? t('再点一次，结束红包') : t('提前结束')}</button>
-      <p class="footnote under">{ending || (ldc ? t('结束后没人能再抢，已经抢到的照付。') : t('结束后没人能再抢，剩下的立刻退回雨额。'))}</p>
+      <p class="footnote under">{added || ending || [p.hasPassword ? t('口令只存了哈希，加过的看不到原文。') : '', p.left > 0 ? (ldc ? t('结束后没人能再抢，已经抢到的照付。') : t('结束后没人能再抢，剩下的立刻退回雨额。')) : ''].join('')}</p>
     {/if}
 
     {#snippet king(k: King, title: string, luck: boolean, i: number)}
@@ -345,37 +376,44 @@
   .stuck { display: flex; flex-direction: column; gap: 8px; margin: 20px 0 0; padding: 16px; border-radius: var(--r-card); background: color-mix(in srgb, #ff9500 16%, var(--card)); }
   .count { display: flex; flex-direction: column; align-items: center; margin: 0; font-variant-numeric: tabular-nums; }
   .wide { width: 100%; max-width: 360px; }
-  .share { display: flex; margin: 0 auto; }
+  .facts, .action { max-width: 420px; margin-inline: auto; }
+  .facts button.row, .group > button.row { width: 100%; text-align: left; font-size: 17px; }
+  .grow { flex: 1; min-width: 0; }
+  .val2 { color: var(--label2); font-size: 17px; }
+  .red { color: var(--red); }
+  .human:empty { display: none; }
+  .why a { text-decoration: underline; }
   .pw { width: 100%; max-width: 360px; }
   .pw label { display: flex; align-items: center; gap: 10px; padding: 0 16px; height: 50px; }
   .pw input { flex: 1; min-width: 0; height: 100%; border: 0; outline: none; background: transparent; font-size: 17px; }
   .pw p { margin: 0; padding: 0 16px 12px; }
   .lock { color: var(--label2); display: inline-flex; }
   .note { margin: 0; color: var(--red); font-size: 15px; }
-  .meter { max-width: 360px; margin: 0 auto 20px; }
-  .line { display: flex; align-items: baseline; justify-content: space-between; margin-bottom: 8px; }
-  .bar { height: 6px; border-radius: 3px; background: var(--fill); overflow: hidden; }
-  .bar span { display: block; height: 100%; background: var(--red); border-radius: 3px; transform-origin: left; transition: transform 0.7s cubic-bezier(0.2, 0.9, 0.2, 1); }
+  .meter { padding: 16px var(--pad) 18px; }
+  .line { display: flex; align-items: baseline; justify-content: space-between; margin-bottom: 10px; }
+  .bar { height: 8px; border-radius: 4px; background: var(--fill); overflow: hidden; }
+  .bar span { display: block; height: 100%; background: linear-gradient(90deg, #ff7a5c, var(--red)); border-radius: 4px; transform-origin: left; transition: transform 0.7s cubic-bezier(0.2, 0.9, 0.2, 1); }
   .line .live { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--green); margin-right: 6px; vertical-align: 1px; animation: pulse 2s ease-in-out infinite; }
   @keyframes pulse { 50% { opacity: 0.3; } }
   .tick { display: inline-block; animation: tick 0.42s cubic-bezier(0.3, 1.8, 0.4, 1); }
   @keyframes tick { from { transform: translateY(-9px) scale(1.25); opacity: 0; } }
-  .add { width: 100%; color: var(--blue); }
   .two { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; padding: 12px 16px 16px; }
   .under { margin: 8px 16px 0; }
   .kings { display: flex; gap: 12px; margin: 28px 0 0; }
   @media (min-width: 880px) { .kings:first-child { margin-top: 4px; } }
-  .king { --tint: #0a84ff; flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 18px 12px 16px; border-radius: var(--r-card); background: var(--card); text-align: center; }
-  .king.luck { --tint: #f5a300; }
-  .face2 { position: relative; width: 52px; height: 52px; margin-bottom: 8px; border-radius: 50%; box-shadow: 0 0 0 2px var(--card), 0 0 0 4px var(--tint); }
-  .face2 img, .ph { width: 100%; height: 100%; border-radius: 50%; object-fit: cover; display: flex; align-items: center; justify-content: center; background: var(--fill); font-weight: 700; }
-  .mark { position: absolute; right: -8px; bottom: -6px; width: 24px; height: 24px; border-radius: 50%; display: flex; align-items: center; justify-content: center; color: #fff; background: var(--tint); box-shadow: 0 0 0 2px var(--card); }
-  .title { font-size: 13px; color: var(--label2); }
-  .name { max-width: 100%; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .val { font-size: 15px; }
+  /* Gold for luck, blue for speed. */
+  .king { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: center; gap: 1px; padding: 18px 12px 16px; border-radius: 28px; color: #fff; text-align: center; background: radial-gradient(110% 80% at 15% -10%, #8fe0ff, transparent 60%), linear-gradient(170deg, #3fb0ff, #0a6cf0); box-shadow: 0 10px 26px light-dark(rgba(10, 100, 230, 0.2), rgba(0, 0, 0, 0.4)), inset 0 1px 0 rgba(255, 255, 255, 0.4); }
+  .king.luck { background: radial-gradient(110% 80% at 15% -10%, #ffe9a8, transparent 60%), linear-gradient(170deg, #f9b233, #e0790b); box-shadow: 0 10px 26px light-dark(rgba(220, 130, 10, 0.24), rgba(0, 0, 0, 0.4)), inset 0 1px 0 rgba(255, 255, 255, 0.5); }
+  .face2 { position: relative; width: 56px; height: 56px; margin-bottom: 8px; border-radius: 50%; box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.9), 0 6px 16px rgba(0, 0, 0, 0.2); }
+  .face2 img, .ph { width: 100%; height: 100%; border-radius: 50%; object-fit: cover; display: flex; align-items: center; justify-content: center; background: rgba(255, 255, 255, 0.3); font-weight: 700; }
+  .mark { position: absolute; right: -9px; bottom: -5px; width: 26px; height: 26px; border-radius: 50%; display: flex; align-items: center; justify-content: center; color: #0a6cf0; background: #fff; box-shadow: 0 2px 6px rgba(0, 0, 0, 0.2); }
+  .luck .mark { color: #d0720a; }
+  .title { font-size: 13px; opacity: 0.92; }
+  .name { max-width: 100%; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .val { font-size: 17px; font-weight: 600; }
+  .val :global(.drop) { filter: brightness(0) invert(1); }
   .nm { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
   .tag { padding: 1px 7px; border-radius: 8px; font-size: 12px; font-weight: 600; color: #0062cc; background: color-mix(in srgb, #0a84ff 16%, transparent); }
-  .end { margin-top: 14px; max-width: none; }
   .tag.bot { color: var(--label2) !important; background: var(--fill); }
   .nm .tag { margin-left: 6px; }
   .tag.luck { color: #9a5b00; background: color-mix(in srgb, #f5a300 22%, transparent); }

@@ -1,5 +1,5 @@
 export class ApiError extends Error {
-  constructor(public status: number, public code: string) { super(code); }
+  constructor(public status: number, public code: string, /** The whole answer. */ public data?: unknown) { super(code); }
 }
 
 type Init = { method?: string; body?: unknown };
@@ -19,7 +19,7 @@ export async function api<T>(path: string, init?: Init): Promise<T> {
     credentials: 'same-origin',
   });
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new ApiError(res.status, data.error ?? 'server');
+  if (!res.ok) throw new ApiError(res.status, data.error ?? 'server', data);
   return data as T;
 }
 
@@ -36,13 +36,15 @@ export type Packet = {
   pay: 'done' | 'pending' | 'failed' | null; paused: boolean; pausedWhy: string | null; unpaid: number;
   kind: 'lucky' | 'equal'; rule: 'double' | 'band' | 'cut' | null; spread: number | null; title: string; total: string; count: number; left: number;
   openAt: string; expiresAt: string; over: boolean; minLevel: number; tooLow: boolean; /** The sender keeps me out. */ blocked: boolean; tokensOk: boolean; hasPassword: boolean; hint: string | null;
+  /** Which 人机验证 to pass before opening it. */
+  human?: import('./human').Human | null;
   isSender: boolean; passwordCount: number | null;
   sender: { username: string; name: string | null; avatar: string | null };
   mine: string | null;
   takers: { username: string; avatar: string | null; amount: string; at: string; token?: boolean }[];
   fastest: King | null; luckiest: King | null;
 };
-export type SquareItem = { code: string; currency: 'drip' | 'ldc'; kind: 'lucky' | 'equal'; title: string; total: string; count: number; left: number; openAt: string; sender: string; hasPassword: boolean; minLevel: number };
+export type SquareItem = { code: string; currency: 'drip' | 'ldc'; kind: 'lucky' | 'equal'; title: string; total: string; count: number; left: number; openAt: string; sender: string; avatar?: string | null; hasPassword: boolean; minLevel: number };
 
 /** Shown inside another site: nobody can be logged in here, so logging in means opening Drip itself. */
 export const embedded = !demo.on && (() => { try { return window.self !== window.top; } catch { return true; } })();

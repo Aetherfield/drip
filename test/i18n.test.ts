@@ -4,7 +4,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { en } from '../web/src/lib/en.ts';
 
 const root = new URL('../web/src/', import.meta.url);
-const files = ['App.svelte', ...['lib', 'pages', 'demo'].flatMap((d) => readdirSync(new URL(d, root)).map((f) => `${d}/${f}`))].filter((f) => f.endsWith('.svelte') || f.startsWith('demo/'));
+const files = ['App.svelte', ...['lib', 'pages', 'demo'].flatMap((d) => readdirSync(new URL(d, root)).map((f) => `${d}/${f}`))].filter((f) => !/\/(en|i18n\.svelte)\.ts$/.test(f));
 const keys = new Set(files.flatMap((f) => [...readFileSync(new URL(f, root), 'utf8').matchAll(/\bt\('((?:[^'\\]|\\.)*)'/g)].map((m) => m[1].replaceAll('\\n', '\n').replaceAll("\\'", "'"))));
 const slots = (s: string) => [...s.matchAll(/\{\d\}/g)].map((m) => m[0]).sort().join();
 

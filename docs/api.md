@@ -66,6 +66,8 @@ Authorization: Bearer drip_pat_…
 { "amount": "3.21", "balance": "71.15", "left": 2 }
 ```
 
+站长开了人机验证时，网页上抢要先过验证，令牌不用。发的人不想让程序领，会把 `tokensOk` 关掉。
+
 LDC 红包返回的是 `{"amount", "left", "pay"}`，`pay`：`done` 付到了，`pending` 在等 Credit 答复，`failed` 发的人暂时付不出来，会自动补发。
 
 每人每个红包只能领一次。响应丢了可以直接重试：领到过会得到 `already`，数量看 `GET /api/packets/{code}` 的 `mine`。

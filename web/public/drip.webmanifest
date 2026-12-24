@@ -1,0 +1,38 @@
+{
+  "name": "Drip 红包",
+  "short_name": "Drip",
+  "description": "LINUX DO 的红包站",
+  "lang": "zh-CN",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#f2f2f7",
+  "theme_color": "#f2f2f7",
+  "icons": [
+    {
+      "src": "/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    },
+    {
+      "src": "/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "发红包",
+      "url": "/send"
+    },
+    {
+      "name": "广场",
+      "url": "/square"
+    },
+    {
+      "name": "雨额",
+      "url": "/wallet"
+    }
+  ]
+}

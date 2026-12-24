@@ -3,6 +3,9 @@
   import { onMount } from 'svelte';
   import { slide } from 'svelte/transition';
   import Amount from '../lib/Amount.svelte';
+  import Icon from '../lib/Icon.svelte';
+  import Intro from '../lib/Intro.svelte';
+  import Tile from '../lib/Tile.svelte';
   import Seg from '../lib/Seg.svelte';
   import Secret from '../lib/Secret.svelte';
   import { api, ApiError, loginUrl } from '../lib/api';
@@ -82,17 +85,18 @@
 
 {#snippet held(k: Token, kind: 'keys' | 'tokens')}
   <div transition:slide={unfold()}>
-    <div class="row">
+    <button class="row" aria-expanded={changing === k.id} onclick={() => { changing = changing === k.id ? '' : k.id; newLimit = k.limit ?? ''; sure = ''; }}>
+      <Tile icon={kind === 'keys' ? 'key' : 'terminal'} tint={kind === 'keys' ? '#ff9500' : '#8e8e93'} />
       <span class="grow"><span>{k.name} <span class="footnote code">…{k.tail}</span></span><span class="footnote">{kind === 'keys' ? (k.limit ? t('每天最多 {0}', k.limit) : t('不限额')) : k.limit ? t('每天最多发 {0}', k.limit) : t('只能看和领')} · {k.usedAt ? t('{0} 用过', when(k.usedAt)) : t('还没用过')}</span></span>
-      <button class="small" aria-expanded={changing === k.id} onclick={() => { changing = changing === k.id ? '' : k.id; newLimit = k.limit ?? ''; }}>{t('改上限')}</button>
-      <button class="small del" disabled={busy} onclick={() => twice(k.id, async () => { await api(`/${kind}/${k.id}`, { method: 'DELETE', body: {} }); })}>{sure === k.id ? t('确认删除') : t('删除')}</button>
-    </div>
-    {#if changing === k.id}
-      <form class="row change" onsubmit={(e) => { e.preventDefault(); saveLimit(kind, k.id); }} transition:slide={unfold()}>
+      <span class="updown"><Icon icon="updown" size={13} /></span>
+    </button>
+    {#if changing === k.id}<div transition:slide={unfold()}>
+      <form class="row change" onsubmit={(e) => { e.preventDefault(); saveLimit(kind, k.id); }}>
         <span class="k">{t('每天最多')}</span><input class="num" inputmode="decimal" bind:value={newLimit} placeholder={kind === 'keys' ? t('不限') : t('不能发')} /><span class="drop" aria-hidden="true"></span>
         <button class="small" disabled={busy}>{t('保存')}</button>
       </form>
-    {/if}
+      <button class="row del" disabled={busy} onclick={() => twice(k.id, async () => { await api(`/${kind}/${k.id}`, { method: 'DELETE', body: {} }); })}>{sure === k.id ? t('确认删除，用它的地方马上失效') : t('删除')}</button>
+    </div>{/if}
   </div>
 {/snippet}
 
@@ -109,7 +113,7 @@
 
       <div class="cols"><div class="col">
       {#if tab === 'keys'}
-        <p class="subhead lead">{t('在 lafish 红包站用你的雨额发红包：建一把密钥，贴过去就行。抢到的人在 Drip 登录过才收得到。')}</p>
+        <Intro icon="key" tint="#ff9500" title={t('密钥##tab')} text={t('在 lafish 红包站用你的雨额发红包：建一把密钥，贴过去就行。抢到的人在 Drip 登录过才收得到。')} />
         <form onsubmit={makeKey}>
           <div class="group">
             <label class="row"><span class="k">{t('名字')}</span><input bind:value={keyName} maxlength="30" /></label>
@@ -119,7 +123,7 @@
           <button class="btn btn-dark" bind:this={button} disabled={busy || !keyName.trim()}>{t('建一把密钥')}</button>
         </form>
       {:else if tab === 'tokens'}
-        <p class="subhead lead">{t('给你自己的程序用，比如 hb：看广场、看红包、领红包、查余额。它碰不到转出和设置。')}</p>
+        <Intro icon="terminal" tint="#636366" title={t('令牌##tab')} text={t('给你自己的程序用，比如 hb：看广场、看红包、领红包、查余额。它碰不到转出和设置。')} />
         <form onsubmit={makeToken}>
           <div class="group">
             <label class="row"><span class="k">{t('名字')}</span><input bind:value={tokenName} maxlength="30" /></label>
@@ -130,7 +134,7 @@
           <button class="btn btn-dark" bind:this={button} disabled={busy || !tokenName.trim() || (maySend && !tokenLimit.trim())}>{t('建一个令牌')}</button>
         </form>
       {:else}
-        <p class="subhead lead">{t('让你的站能收雨额，用的是易支付接口，跟 LINUX DO Credit 一个样子。付的雨额直接进你的余额，不收手续费。')}</p>
+        <Intro icon="store" tint="#34c759" title={t('收款应用')} text={t('让你的站能收雨额，用的是易支付接口，跟 LINUX DO Credit 一个样子。付的雨额直接进你的余额，不收手续费。')} />
         <form onsubmit={saveApp}>
           <div class="group">
             <label class="row"><span class="k">{t('名字')}</span><input bind:value={form.name} maxlength="30" placeholder={t('付款的人会看到')} /></label>
@@ -144,20 +148,21 @@
       {/if}
       </div><div class="col">
       {#if tab === 'keys'}
-        {#if d.keys.length}<div class="group">{#each d.keys as k (k.id)}{@render held(k, 'keys')}{/each}</div>{:else}<p class="footnote warn">{t('还没有密钥。')}</p>{/if}
+        {#if d.keys.length}<h2 class="section-head">{t('在用的')}</h2><div class="group">{#each d.keys as k (k.id)}{@render held(k, 'keys')}{/each}</div>{:else}<p class="footnote warn">{t('还没有密钥。')}</p>{/if}
       {:else if tab === 'tokens'}
-        {#if d.tokens.length}<div class="group">{#each d.tokens as k (k.id)}{@render held(k, 'tokens')}{/each}</div>{:else}<p class="footnote warn">{t('还没有令牌。')}</p>{/if}
+        {#if d.tokens.length}<h2 class="section-head">{t('在用的')}</h2><div class="group">{#each d.tokens as k (k.id)}{@render held(k, 'tokens')}{/each}</div>{:else}<p class="footnote warn">{t('还没有令牌。')}</p>{/if}
         <p class="footnote warn">{t('怎么调用：')}<a class="go" href="https://github.com/Aetherfield/drip/blob/main/docs/api.md" target="_blank" rel="noopener">docs/api.md</a></p>
       {:else}
         {#each d.apps as a (a.pid)}
           <section class="group" transition:slide={unfold()}>
-            <div class="row"><span class="grow"><span class="headline">{a.name}</span><span class="footnote code v">pid <span class="copy whole">{a.pid}</span></span></span><span class="end"><Amount value={a.sum} /><span class="footnote">{t('{0} 笔', a.paid)}</span></span></div>
-            <div class="row acts">
-              <button class="small" onclick={() => showOrders(a)} aria-expanded={shown === a.pid}>{t('订单')}</button>
-              <button class="small" onclick={() => { editing = a.pid; form = { name: a.name, homeUrl: a.homeUrl, notifyUrl: a.notifyUrl, returnUrl: a.returnUrl }; scrollTo({ top: 0, behavior: 'smooth' }); }}>{t('改')}</button>
-              <button class="small" disabled={busy} onclick={() => reset(a)}>{sure === 'r' + a.pid ? t('旧 key 会失效，确认') : t('换 key')}</button>
-              <button class="small del" disabled={busy} onclick={() => twice(a.pid, async () => { await api(`/apps/${a.pid}`, { method: 'DELETE', body: {} }); })}>{sure === a.pid ? t('确认删除') : t('删除')}</button>
+            <div class="row"><Tile icon="store" tint="#34c759" /><span class="grow"><span>{a.name}</span><span class="footnote code v">pid <span class="copy whole">{a.pid}</span></span></span><span class="end"><Amount value={a.sum} /><span class="footnote">{t('{0} 笔', a.paid)}</span></span></div>
+            <div class="four">
+              <button onclick={() => showOrders(a)} aria-expanded={shown === a.pid}><Icon icon="history" size={19} />{t('订单')}</button>
+              <button onclick={() => { editing = a.pid; form = { name: a.name, homeUrl: a.homeUrl, notifyUrl: a.notifyUrl, returnUrl: a.returnUrl }; scrollTo({ top: 0, behavior: 'smooth' }); }}><Icon icon="wrench" size={19} />{t('改')}</button>
+              <button disabled={busy} onclick={() => reset(a)}><Icon icon="key" size={19} />{sure === 'r' + a.pid ? t('确认') : t('换 key')}</button>
+              <button class="del" disabled={busy} onclick={() => twice(a.pid, async () => { await api(`/apps/${a.pid}`, { method: 'DELETE', body: {} }); })}><Icon icon="xmark" size={19} />{sure === a.pid ? t('确认') : t('删除')}</button>
             </div>
+            {#if sure === 'r' + a.pid || sure === a.pid}<p class="footnote del under" transition:slide={unfold()}>{sure === a.pid ? t('删了就收不了款了，再点一次确认。') : t('旧 key 会马上失效，再点一次确认。')}</p>{/if}
             {#if shown === a.pid}<div transition:slide={unfold()}>
               {#if !orders}<div class="row footnote">{t('在读…')}</div>
               {:else}{#each orders as o (o.id)}
@@ -186,15 +191,20 @@
   .stack, form { display: flex; flex-direction: column; gap: 14px; }
   .stack { margin-top: 20px; }
   @media (min-width: 880px) { .col { display: flex !important; flex-direction: column; gap: 14px; } .stack > :global(.seg), .stack > :global(section) { width: calc(50% - 16px); } }
-  .lead, .warn, .under { margin: 0 16px; }
-  .lead { color: var(--label2); }
+  .warn, .under { margin: 0 16px; }
   .k { flex: none; min-width: 72px; }
   .row input:not(.switch) { flex: 1; min-width: 0; min-height: 40px; border: 0; outline: none; background: transparent; text-align: right; font-size: 17px; }
   .grow { flex: 1; min-width: 0; display: flex; flex-direction: column; }
   .end { display: flex; flex-direction: column; align-items: flex-end; }
   .v { font-size: 13px; overflow-wrap: anywhere; }
   .small { min-height: 34px; padding: 0 13px; border-radius: 17px; background: var(--fill); font-size: 14px; font-weight: 600; flex: none; }
-  .acts { flex-wrap: wrap; gap: 8px; }
+  .group button.row { width: 100%; text-align: left; font-size: 17px; }
+  .updown { color: var(--label3); display: inline-flex; }
+  .section-head { margin-bottom: -6px; }
+  .four { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; padding: 4px 12px 14px; }
+  .four button { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; min-height: 58px; border-radius: 16px; background: var(--fill); font-size: 13px; font-weight: 600; transition: background 0.3s ease, color 0.3s ease, transform 0.35s cubic-bezier(0.3, 1.6, 0.4, 1); }
+  .four button:active { transform: scale(0.94); transition-duration: 0.08s; }
+  .four [aria-expanded='true'] { background: var(--blue); color: #fff; }
   .small-text { font-size: 15px; }
   .change { flex-direction: row; align-items: center; gap: 10px; }
   .go { color: var(--blue); }

@@ -5,6 +5,7 @@
   import { quintOut } from 'svelte/easing';
   import Icon from '../lib/Icon.svelte';
   import Blocks from '../lib/Blocks.svelte';
+  import { byDay } from '../lib/days';
   import Tile from '../lib/Tile.svelte';
   import type { IconName } from '../lib/icons';
   import Splash from '../lib/Splash.svelte';
@@ -60,18 +61,7 @@
   async function logout() { await api('/auth/logout', { method: 'POST', body: {} }); await refreshMe(); go('/'); }
   const at = (s: string) => new Date(s).toLocaleTimeString(locale(), { hour: '2-digit', minute: '2-digit' });
   const LOOK: Record<string, [IconName, string]> = { send: ['mail', '#ff3b30'], grab: ['gift', '#ff9500'], refund: ['back', '#8e8e93'], deposit: ['down', '#0a84ff'], withdraw: ['up', '#5e5ce6'], transfer_in: ['swap', '#30b0c7'], transfer_out: ['swap', '#30b0c7'], dispute: ['warn', '#ff453a'], adjust: ['wrench', '#8e8e93'], mint: ['plus', '#34c759'] };
-  /** 今天, 昨天, then the date. */
-  const days = $derived.by(() => {
-    const day = (d: Date) => d.toLocaleDateString(locale(), { month: 'long', day: 'numeric' });
-    const now = day(new Date()), before = day(new Date(Date.now() - 86400_000));
-    const out: { name: string; items: Item[] }[] = [];
-    for (const it of items ?? []) {
-      const d = day(new Date(it.at)), name = d === now ? t('今天') : d === before ? t('昨天') : d;
-      if (out.at(-1)?.name !== name) out.push({ name, items: [] });
-      out.at(-1)!.items.push(it);
-    }
-    return out;
-  });
+  const days = $derived(byDay(items ?? []));
 </script>
 
 <main class="page split">

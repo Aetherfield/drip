@@ -86,6 +86,7 @@ DATABASE_URL=postgres://localhost/drip_test npm test
 - 图标：[Framework7 Icons](https://framework7.io/icons/)、[Ionicons](https://ionic.io/ionicons)、[Phosphor](https://phosphoricons.com)，都是 MIT；另外几个是自己画的
 - 字体：苹果设备用系统自带的，其他设备用 [Inter](https://rsms.me/inter/)，SIL OFL 1.1
 - 会折射的玻璃和按下去的手感：想法来自 [glassy-liquid](https://github.com/9und30/glassy-liquid)，MIT；代码是自己写的
+- 人机验证：[Cap](https://github.com/tiagozip/cap)（Apache-2.0，自己算，不找第三方），也能在后台换成 Turnstile 或 hCaptcha
 - 首页背景图：[Pexels](https://www.pexels.com)
 
 ## 许可证

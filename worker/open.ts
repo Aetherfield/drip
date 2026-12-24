@@ -52,17 +52,17 @@ export async function createKey(sql: Sql, userId: number, name: string, dailyLim
 }
 
 type Key = { id: string; userId: number; username: string; available: bigint };
-/** The key's account and what it may still send: the balance, or less when the key has a daily limit. */
+/** The key's account and what it may still send: the balance, or less when the key has a daily limit. Nothing for a banned account. */
 async function readKey(t: Sql, key: string): Promise<Key | null> {
   if (!/^drip_[0-9a-f]{64}$/.test(key)) return null;
   const [k] = await t`
-    select k.id, k.user_id, k.daily_limit, u.username, w.balance, w.owed,
+    select k.id, k.user_id, k.daily_limit, u.username, u.banned_at is not null as banned, w.balance, w.owed,
       case when k.daily_limit is null then 0 else
         (select coalesce(sum(amount), 0) from transfers where key_id = k.id and to_id <> from_id and created_at >= ${today(t)}) end::bigint as used
     from api_keys k join users u on u.id = k.user_id join wallets w on w.user_id = k.user_id
     where k.hash = ${sha256(key)} and k.revoked_at is null`;
   if (!k) return null;
-  let available = Number(k.owed) > 0 ? 0n : BigInt(k.balance) - BigInt(await heldFor(t, Number(k.user_id)));
+  let available = Number(k.owed) > 0 || k.banned ? 0n : BigInt(k.balance) - BigInt(await heldFor(t, Number(k.user_id)));
   if (available < 0n) available = 0n;
   if (k.daily_limit !== null) {
     const left = BigInt(k.daily_limit) - BigInt(k.used);

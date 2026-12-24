@@ -10,7 +10,7 @@
   import { session, refreshMe } from '../lib/state.svelte';
 
   type Overview = { users: number; usersToday: number; packets: number; packetsLive: number; grabsToday: number; inWallets: string; inPackets: string; issued: string; keep: Record<'total' | 'available' | 'wallets' | 'packets' | 'sending' | 'disputed' | 'owed', string> };
-  type U = { id: number; username: string; name: string | null; avatar: string | null; trust: number; seenAt: string; balance: string; owed: string | null };
+  type U = { id: number; username: string; name: string | null; avatar: string | null; trust: number; seenAt: string; balance: string; owed: string | null; banned: { reason: string } | null };
   type L = { id: number; user: string; delta: string; after: string; kind: string; ref: string | null; at: string };
 
   let tab = $state<'overview' | 'users' | 'ledger' | 'disputes' | 'merchant'>('overview');
@@ -18,6 +18,8 @@
   let users = $state<U[]>([]);
   let ledger = $state<L[]>([]);
   let q = $state('');
+  let which = $state<'all' | 'banned'>('all');
+  let why = $state('');
   const live = $derived(session.me?.disputes ?? 0);
   let picked = $state<U | null>(null);
   let amount = $state('');
@@ -32,12 +34,12 @@
     try { return await f(); } catch (e) { if (e instanceof ApiError && (e.code === 'admin' || e.code === 'login')) denied = true; throw e; }
   }
   const loadOverview = () => guard(async () => (ov = await api<Overview>('/admin/overview')));
-  const loadUsers = () => guard(async () => (users = (await api<{ items: U[] }>(`/admin/users?q=${encodeURIComponent(q)}`)).items));
+  const loadUsers = () => guard(async () => (users = (await api<{ items: U[] }>(`/admin/users?q=${encodeURIComponent(q)}${which === 'banned' ? '&banned=1' : ''}`)).items));
   const loadLedger = () => guard(async () => (ledger = (await api<{ items: L[] }>('/admin/ledger')).items));
 
   onMount(() => { loadOverview().catch(() => {}); loadUsers().catch(() => {}); });
   $effect(() => { if (tab === 'ledger') loadLedger().catch(() => {}); });
-  $effect(() => { const t = q; const h = setTimeout(() => loadUsers().catch(() => {}), 250); return () => clearTimeout(h); });
+  $effect(() => { void which; void q; const h = setTimeout(() => loadUsers().catch(() => {}), 250); return () => clearTimeout(h); });
 
   async function apply(sign: 1 | -1) {
     if (!picked) return;
@@ -51,6 +53,16 @@
     } catch (e) {
       msg = e instanceof ApiError ? ({ balance: t('扣完会变成负数，不行'), bad_input: t('金额或理由不对') } as Record<string, string>)[e.code] ?? e.code : t('失败了');
     }
+  }
+  async function ban(reason: string | null) {
+    if (!picked) return;
+    msg = '';
+    try {
+      await api('/admin/ban', { body: { userId: picked.id, reason } });
+      picked.banned = reason === null ? null : { reason };
+      msg = reason === null ? t('解封了 {0}', picked.username) : t('封了 {0}', picked.username);
+      why = ''; loadUsers().catch(() => {});
+    } catch (e) { msg = e instanceof ApiError && e.code === 'bad_input' ? t('不能封站长，理由也要写') : t('失败了'); }
   }
   const valid = $derived(/^\d{1,9}(\.\d{1,2})?$/.test(amount.trim()) && Number(amount) > 0 && reason.trim().length > 0);
 </script>
@@ -90,11 +102,12 @@
 
     {#if tab === 'users'}
       <label class="search group"><Icon icon="search" size={14} /><input bind:value={q} placeholder={t('用户名或 ID')} /></label>
+      <div class="which"><Seg small label={t('用户')} bind:value={which} options={[['all', t('全部')], ['banned', t('封了的')]]} /></div>
       <div class="group">
         {#each users as u, i (u.id)}
           <button class={["row rise", { sel: picked?.id === u.id }]} style="--i:{Math.min(i, 12)}" onclick={() => { picked = u; msg = ''; }}>
             {#if avatar(u.avatar, 64)}<img class="av" src={avatar(u.avatar, 64)} alt="" />{:else}<span class="av"></span>{/if}
-            <span class="grow"><span>{u.username} <span class="footnote">L{u.trust} · #<span class="copy whole">{u.id}</span>{u.owed ? t(' · 欠 {0}', u.owed) : ''}</span></span><span class="footnote">{t('最近 {0}', when(u.seenAt))}</span></span>
+            <span class="grow"><span>{u.username} <span class="footnote">L{u.trust} · #<span class="copy whole">{u.id}</span>{u.owed ? t(' · 欠 {0}', u.owed) : ''}</span>{#if u.banned}<span class="ban">{t('已封')}</span>{/if}</span><span class="footnote">{u.banned ? `${u.banned.reason} · ` : ''}{t('最近 {0}', when(u.seenAt))}</span></span>
             <Amount value={u.balance} />
           </button>
         {/each}
@@ -109,7 +122,15 @@
           <button class="btn btn-dark" disabled={!valid} onclick={() => apply(1)}>{t('加')}</button>
           <button class="btn btn-plain danger" disabled={!valid} onclick={() => apply(-1)}>{t('扣')}</button>
         </div>
-        {#if msg}<p class="footnote">{msg}</p>{/if}
+        <h2 class="section-head">{picked.banned ? t('{0} 被封了', picked.username) : t('封 {0}', picked.username)}</h2>
+        {#if picked.banned}
+          <button class="btn btn-plain lift" onclick={() => ban(null)}>{t('解封')}</button>
+        {:else}
+          <div class="group"><label class="row"><span class="k">{t('理由')}</span><input bind:value={why} maxlength="100" placeholder={t('对方看得到')} /></label></div>
+          <button class="btn btn-plain danger lift" disabled={!why.trim()} onclick={() => ban(why.trim())}>{t('封禁')}</button>
+          <p class="footnote">{t('不能抢、不能发，密钥也转不出去。余额还在，能转出到 Credit。')}</p>
+        {/if}
+        {#if msg}<p class="footnote" role="status">{msg}</p>{/if}
       {/if}
     {/if}
 
@@ -137,6 +158,9 @@
   dd { margin: 0; }
   .tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 12px; }
   @media (min-width: 880px) { .tiles { grid-template-columns: repeat(3, 1fr); } }
+  .which { width: fit-content; margin: 12px 0; }
+  .ban { margin-left: 6px; padding: 1px 7px; border-radius: 8px; font-size: 12px; font-weight: 600; color: var(--red); background: color-mix(in srgb, var(--red) 14%, transparent); }
+  .lift { width: 100%; margin-top: 12px; }
   .tile { display: flex; flex-direction: column; gap: 4px; padding: 16px; border-radius: var(--r-card); background: var(--card); }
   .big { font-weight: 600; font-size: 28px; }
   .search { display: flex; align-items: center; gap: 10px; padding: 0 16px; height: 44px; margin-bottom: 12px; color: var(--label2); }

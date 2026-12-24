@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import postgres from 'postgres';
 import { readFileSync, readdirSync } from 'node:fs';
 import { adjust, createPacket, grab, mint, upsertUser, balanceOf, refundExpired } from '../worker/core.ts';
+import { ban, banOf, block, blocksOf, unblock } from '../worker/blocks.ts';
 import { split, bandRange, MAX_TOTAL, parseAmount, formatAmount } from '../worker/money.ts';
 
 const url = process.env.DATABASE_URL;
@@ -836,4 +837,49 @@ test('ending a 红包 early while people grab: every 分 goes to exactly one of 
   assert.equal(await closePacket(db, p.code, 750), 'over');
   const [sum] = await db`select (select sum(balance) from wallets)::bigint as w, (select sum(delta) from ledger)::bigint as l, (select coalesce(sum(s.amount), 0) from shares s join packets p on p.id = s.packet_id where s.taker_id is null and p.refunded_at is null and p.currency = 'drip')::bigint as open`;
   assert.equal(sum.w, sum.l);
+});
+
+test('黑名单 and 封禁: kept out of 💧 and LDC 红包, cannot send or use a 密钥, and all of it comes undone', { skip: !sql }, async () => {
+  const db = sql!;
+  const { createLdcPacket, grabLdc } = await import('../worker/ldc.ts');
+  const { createKey, pointsBalance, pointsTransfer } = await import('../worker/open.ts');
+  const [A, B, C] = [9701, 9702, 9703];
+  for (const id of [A, B, C]) await upsertUser(db, user(id));
+  await mint(db, A, 50_00); await mint(db, B, 50_00);
+  const pk = (senderId: number) => createPacket(db, { senderId, kind: 'equal', title: 'x', total: 4_00, count: 4, passwords: [], public: false, openAt: null, ttlHours: 1 });
+
+  assert.equal(await block(db, A, 'nobody'), 'missing');
+  assert.equal(await block(db, A, `u${A}`), 'self');
+  assert.equal(await block(db, A, `U${B}`), 'ok');
+  assert.equal(await block(db, A, `u${B}`), 'ok'); // twice is once
+  assert.deepEqual((await blocksOf(db, A)).map((r) => Number(r.id)), [B]);
+  const mine = (await pk(A))!, theirs = (await pk(B))!;
+  assert.deepEqual(await grab(db, mine.code, B), { ok: false, reason: 'blocked' });
+  assert.equal((await grab(db, mine.code, C)).ok, true);
+  assert.equal((await grab(db, theirs.code, A)).ok, true); // one way only
+  await db`insert into user_merchants (user_id, pid, secret_enc) values (${A}, 'p', 's'), (${B}, 'p', 's')`;
+  const ldc = (id: number) => createLdcPacket(db, { senderId: id, kind: 'equal', title: 'x', total: 4_00, count: 4, passwords: [], public: false, openAt: null, ttlHours: 1 });
+  const l = (await ldc(A))!;
+  assert.deepEqual(await grabLdc(db, l.code, B), { ok: false, reason: 'blocked' });
+  await unblock(db, A, B);
+  assert.equal((await grab(db, mine.code, B)).ok, true);
+
+  const key = (await createKey(db, B, 'k', null))!;
+  assert.notEqual((await pointsBalance(db, key)).available, '0');
+  const had = await balanceOf(db, B);
+  assert.equal(await ban(db, B, '脚本'), true);
+  assert.equal(await ban(db, 999999, 'x'), false);
+  await upsertUser(db, user(B)); // logging in again changes nothing
+  assert.deepEqual(await banOf(db, B), { reason: '脚本' });
+  const other = (await pk(A))!;
+  assert.deepEqual(await grab(db, other.code, B), { ok: false, reason: 'banned' });
+  assert.deepEqual(await grabLdc(db, l.code, B), { ok: false, reason: 'banned' });
+  assert.equal(await pk(B), null);
+  assert.equal(await ldc(B), null);
+  assert.equal((await pointsBalance(db, key)).available, '0');
+  assert.equal((await pointsTransfer(db, key, { to: { id: C }, amount: '100', out_trade_no: 'ban1' })).result, 'insufficient');
+  assert.equal(await balanceOf(db, B), had);
+  await ban(db, B, null);
+  assert.equal((await grab(db, other.code, B)).ok, true);
+  assert.ok(await pk(B));
 });

@@ -3,6 +3,7 @@ import { Hono, type Context } from 'hono';
 import { getCookie, setCookie, deleteCookie } from 'hono/cookie';
 import postgres from 'postgres';
 import { addPasswords, adjust, balanceOf, closePacket, grab, kings, MAX_PASSWORDS, type King, mint, refundExpired, upsertUser } from './core.ts';
+import { ban, banOf, block, blocksOf, unblock } from './blocks.ts';
 import { createDeposit, epayVerify, feeOf, getMerchant, openSecret, payOut, queryOrder, reconcile, reserve, sealSecret, settleDeposit, startWithdraw, watchDeposits, collectOwed, giveBack, withdrawnToday, orderApp, rememberApp, unpaidDeposits, MAX_UNPAID, type Merchant } from './credit.ts';
 import { createLdcPacket, forgetSecrets, grabLdc, payShare, retryPayouts } from './ldc.ts';
 import { appOf, createKey, newPid, newSecret, MAX_APPS, openDispute, withdrawDispute, refuseDispute, refundSilent, DISPUTE_DAYS, payOrder, pointsBalance, pointsQuery, pointsTransfer, readUrl, refundOrder, sendNotifies, submitOrder, wayBack } from './open.ts';
@@ -223,15 +224,16 @@ app.get('/api/me', async (c) => {
   if (!uid) return c.json({ user: null });
   const sql = c.get('sql');
   const [u] = await sql`
-    select u.id, u.username, u.name, u.avatar, w.balance, w.owed, u.letters, u.mail_enc is not null as reachable
+    select u.id, u.username, u.name, u.avatar, u.banned_at is not null as banned, u.ban_reason, w.balance, w.owed, u.letters, u.mail_enc is not null as reachable
     from users u join wallets w on w.user_id = u.id where u.id = ${uid}`;
   if (!u) return c.json({ user: null });
+  const banned = u.banned ? { reason: u.ban_reason ?? '' } : null;
   const token = c.get('token');
   if (token) {
     const frozen = Math.min(Number(u.balance), await heldFor(sql, uid));
     return c.json({
       user: { id: Number(u.id), username: u.username, name: u.name, avatar: u.avatar },
-      balance: formatAmount(u.balance), held: frozen ? formatAmount(frozen) : null, owed: Number(u.owed) ? formatAmount(u.owed) : null,
+      balance: formatAmount(u.balance), held: frozen ? formatAmount(frozen) : null, owed: Number(u.owed) ? formatAmount(u.owed) : null, banned,
       token: { name: token.name, send: token.dailyLimit !== null, limit: token.dailyLimit === null ? null : formatAmount(token.dailyLimit), sentToday: formatAmount(await sentToday(sql, token.id)) },
     });
   }
@@ -249,7 +251,7 @@ app.get('/api/me', async (c) => {
     notices: notices.map((n) => ({ ...n, held: n.held ? formatAmount(n.held) : null, orders: n.orders.map((o) => ({ ...o, amount: formatAmount(o.amount) })) })),
     user: { id: Number(u.id), username: u.username, name: u.name, avatar: u.avatar },
     balance: formatAmount(u.balance),
-    owed: Number(u.owed) ? formatAmount(u.owed) : null,
+    owed: Number(u.owed) ? formatAmount(u.owed) : null, banned,
     // null: not set up on this site, or this is the 站长, who cannot be written to from their own account.
     letters: !c.env.MAIL_FROM || !c.env.MAIL_TOKEN || admin ? null : !u.reachable ? 'relogin' : u.letters ? 'on' : 'off',
     canMint: c.env.ALLOW_MINT === '1',
@@ -387,6 +389,27 @@ app.post('/api/credit/withdraw', async (c) => {
   if (!s.ok) throw new HttpError(s.reason === 'min' ? 400 : 409, s.reason);
   const r = await payOut(sql, m.pid!, secret, { id: s.id, userId: uid, username: u.username, gross });
   return c.json({ status: r.status, note: r.note ?? null, net: formatAmount(s.net), balance: formatAmount(await balanceOf(sql, uid)) });
+});
+
+// ---------- 黑名单 ----------
+app.get('/api/blocks', async (c) => {
+  const rows = await blocksOf(c.get('sql'), needUser(c));
+  return c.json({ items: rows.map((u) => ({ id: Number(u.id), username: u.username, avatar: u.avatar })) });
+});
+app.post('/api/blocks', async (c) => {
+  const uid = needUser(c);
+  const b = (await c.req.json().catch(() => ({}))) as { username?: unknown };
+  const name = typeof b.username === 'string' ? b.username.trim().replace(/^@/, '') : '';
+  if (!name || name.length > 60) throw new HttpError(400, 'bad_input');
+  const r = await block(c.get('sql'), uid, name);
+  if (r !== 'ok') throw new HttpError(r === 'missing' ? 404 : 409, r);
+  return c.json({ ok: true });
+});
+app.delete('/api/blocks/:id', async (c) => {
+  const uid = needUser(c), id = Number(c.req.param('id'));
+  if (!Number.isSafeInteger(id)) throw new HttpError(400, 'bad_input');
+  await unblock(c.get('sql'), uid, id);
+  return c.json({ ok: true });
 });
 
 // ---------- 接入: the user's keys and 收款应用 ----------
@@ -614,14 +637,15 @@ app.get('/api/admin/overview', async (c) => {
 
 app.get('/api/admin/users', async (c) => {
   needAdmin(c);
+  const only = c.req.query('banned') === '1';
   const q = (c.req.query('q') ?? '').trim().slice(0, 50);
   const like = '%' + q.replace(/[\\%_]/g, (m) => '\\' + m) + '%';
   const rows = await c.get('sql')`
-    select u.id, u.username, u.name, u.avatar, u.trust_level, u.seen_at, w.balance, w.owed
+    select u.id, u.username, u.name, u.avatar, u.trust_level, u.seen_at, u.banned_at, u.ban_reason, w.balance, w.owed
     from users u join wallets w on w.user_id = u.id
-    where ${q} = '' or u.username ilike ${like} or u.id::text = ${q}
+    where (${q} = '' or u.username ilike ${like} or u.id::text = ${q}) and (not ${only}::boolean or u.banned_at is not null)
     order by u.seen_at desc limit 50`;
-  return c.json({ items: rows.map((u) => ({ id: Number(u.id), username: u.username, name: u.name, avatar: u.avatar, trust: u.trust_level, seenAt: u.seen_at, owed: Number(u.owed) ? formatAmount(u.owed) : null, balance: formatAmount(u.balance) })) });
+  return c.json({ items: rows.map((u) => ({ id: Number(u.id), username: u.username, name: u.name, avatar: u.avatar, trust: u.trust_level, seenAt: u.seen_at, banned: u.banned_at ? { reason: u.ban_reason ?? '' } : null, owed: Number(u.owed) ? formatAmount(u.owed) : null, balance: formatAmount(u.balance) })) });
 });
 
 app.post('/api/admin/adjust', async (c) => {
@@ -635,6 +659,17 @@ app.post('/api/admin/adjust', async (c) => {
   const bal = await adjust(c.get('sql'), userId, raw.startsWith('-') ? -abs : abs, reason);
   if (bal === null) throw new HttpError(409, 'balance');
   return c.json({ balance: formatAmount(bal) });
+});
+
+/** 封禁, or lift it with reason: null. */
+app.post('/api/admin/ban', async (c) => {
+  const me = needAdmin(c);
+  const b = (await c.req.json().catch(() => ({}))) as { userId?: unknown; reason?: unknown };
+  const userId = Number(b.userId);
+  const reason = b.reason === null ? null : typeof b.reason === 'string' ? b.reason.trim().slice(0, 100) || undefined : undefined;
+  if (reason === undefined || !Number.isSafeInteger(userId) || (reason !== null && (userId === me || isAdmin(c.env, userId)))) throw new HttpError(400, 'bad_input');
+  if (!(await ban(c.get('sql'), userId, reason))) throw new HttpError(404, 'missing');
+  return c.json({ ok: true });
 });
 
 app.get('/api/admin/letters', async (c) => {
@@ -815,6 +850,7 @@ app.post('/api/packets', async (c) => {
   if (!made.ok) {
     if (made.reason === 'no_token') throw new HttpError(401, 'token_invalid');
     if (made.reason !== 'balance') throw new HttpError(409, made.reason);
+    if (await banOf(c.get('sql'), uid)) throw new HttpError(403, 'banned');
     if (ldc) throw new HttpError(409, 'no_merchant');
     const [w] = await c.get('sql')`select owed > 0 as owes, balance >= ${total} as enough from wallets where user_id = ${uid}`;
     throw new HttpError(409, w?.owes ? 'frozen' : w?.enough ? 'held' : 'balance');
@@ -848,6 +884,7 @@ app.get('/api/packets/:code', async (c) => {
   const [p] = await sql`
     select p.id, p.code, p.kind, p.title, p.total, p.count, p.public, p.open_at, p.expires_at, p.refunded_at, p.currency, p.paused, p.rule, p.spread, p.min_level, p.tokens_ok,
       coalesce(p.min_level > (select trust_level from users where id = ${uid ?? 0}), false) as too_low,
+      exists (select 1 from blocks b where b.owner_id = p.sender_id and b.user_id = ${uid ?? 0}) as blocked,
       (select status from payouts where packet_id = p.id and user_id = ${uid ?? 0} and status <> 'void') as pay,
       (select count(*)::int from payouts where packet_id = p.id and status in ('pending', 'failed')) as unpaid,
       p.passwords is not null as has_password, coalesce(cardinality(p.passwords), 0) as pw_count, p.hint, p.sender_id,
@@ -867,7 +904,7 @@ app.get('/api/packets/:code', async (c) => {
     // Why, and how many wait, is the sender's business.
     pausedWhy: Number(p.sender_id) === uid ? p.paused : null, unpaid: Number(p.sender_id) === uid ? p.unpaid : 0,
     kind: p.kind, rule: p.rule, spread: p.spread, title: p.title, total: formatAmount(p.total), count: p.count, left: p.left,
-    openAt: p.open_at, expiresAt: p.expires_at, over, minLevel: p.min_level, tooLow: p.too_low, tokensOk: p.tokens_ok, hasPassword: p.has_password, hint: p.hint,
+    openAt: p.open_at, expiresAt: p.expires_at, over, minLevel: p.min_level, tooLow: p.too_low, blocked: p.blocked, tokensOk: p.tokens_ok, hasPassword: p.has_password, hint: p.hint,
     isSender: uid !== null && Number(p.sender_id) === uid,
     passwordCount: Number(p.sender_id) === uid ? p.pw_count : null,
     sender: { username: p.sender, name: p.sender_name, avatar: p.sender_avatar },

@@ -76,7 +76,7 @@
       refreshMe();
       go(`/r/${r.code}`, button);
     } catch (e) {
-      err = e instanceof ApiError && e.code === 'balance' ? t('雨额不够') : e instanceof ApiError && e.code === 'no_merchant' ? t('先配置你的 LDC 商户') : e instanceof ApiError && e.code === 'held' ? t('有一部分雨额因为争议冻结了，去雨额页看看') : e instanceof ApiError && e.code === 'frozen' ? t('有争议没还清，先不能发红包') : t('没发出去，再试一次');
+      err = e instanceof ApiError && e.code === 'balance' ? t('雨额不够') : e instanceof ApiError && e.code === 'no_merchant' ? t('先配置你的 LDC 商户') : e instanceof ApiError && e.code === 'held' ? t('有一部分雨额因为争议冻结了，去雨额页看看') : e instanceof ApiError && e.code === 'banned' ? t('你的号被站长封了') : e instanceof ApiError && e.code === 'frozen' ? t('有争议没还清，先不能发红包') : t('没发出去，再试一次');
       shake(button);
     } finally { busy = false; }
   }
@@ -88,6 +88,7 @@
     <p class="subhead">{t('发红包要先登录。')}</p>
     <a class="btn btn-dark" href={loginUrl()}>{t('用 LINUX DO 登录')}</a>
   {:else}
+  {#if session.me?.banned}<p class="subhead ban">{t('你的号被站长封了，不能抢也不能发红包：{0}。雨额还是你的，可以转出。', session.me.banned.reason)}</p>{/if}
   <form onsubmit={submit}><div class="cols"><div class="col">
     <Seg label={t('发什么')} bind:value={currency} options={[['drip', t('雨额')], ['ldc', 'LDC']]} />
     {#if ldc}<p class="footnote hint" transition:slide={unfold()}>
@@ -139,6 +140,7 @@
 <style>
   form { display: flex; flex-direction: column; gap: 12px; margin-top: 20px; }
   @media (min-width: 880px) { .col { display: flex !important; flex-direction: column; gap: 12px; } }
+  .ban { margin: 12px 0 0; color: var(--red); }
   .go { color: var(--blue); }
   .k { flex: none; min-width: 64px; }
   .line { box-shadow: inset 0 0.5px 0 var(--sep); }

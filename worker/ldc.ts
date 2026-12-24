@@ -3,9 +3,10 @@
 import type { Sql } from 'postgres';
 import { split, newCode } from './money.ts';
 import { letIn, pgArray, type GrabResult, type NewPacket } from './core.ts';
+import { isBanned } from './blocks.ts';
 import { distribute, queryOrder } from './credit.ts';
 
-/** null = the sender has no 商户 saved. */
+/** null = the sender has no 商户 saved, or is banned. */
 export async function createLdcPacket(sql: Sql, p: NewPacket): Promise<{ id: string; code: string } | null> {
   const amounts = split(p.total, p.count, p.kind, p.rule);
   const code = newCode();
@@ -17,7 +18,7 @@ export async function createLdcPacket(sql: Sql, p: NewPacket): Promise<{ id: str
              coalesce(${p.openAt}::timestamptz, now()),
              coalesce(${p.openAt}::timestamptz, now()) + make_interval(hours => ${p.ttlHours}),
              ${p.topicId ?? null}::bigint, ${p.rule?.name ?? null}, ${p.rule?.name === 'band' ? p.rule.spread : null}::int, ${p.requestId ?? null}, ${p.requestHash ?? null}, ${p.minLevel ?? 0}::int, ${p.tokensOk ?? true}::boolean, 'ldc', m.pid, m.secret_enc
-      from user_merchants m where m.user_id = ${p.senderId}
+      from user_merchants m where m.user_id = ${p.senderId} and not ${isBanned(sql, p.senderId)}
       returning id
     ), sh as (
       insert into shares (packet_id, idx, amount)
@@ -69,6 +70,7 @@ export async function grabLdc(sql: Sql, code: string, userId: number, passwordHa
     select sender_id = ${userId} as own, paused is not null as paused, open_at > now() as early,
       expires_at <= now() or refunded_at is not null as over,
       passwords is not null and not coalesce(${passwordHash}::text = any(passwords), false) as badpw,
+      ${isBanned(sql, userId)} as banned, exists (select 1 from blocks b where b.owner_id = packets.sender_id and b.user_id = ${userId}) as blocked,
       min_level > (select trust_level from users where id = ${userId}) as low, not tokens_ok and ${tokenId}::uuid is not null as notoken,
       exists (select 1 from shares where packet_id = packets.id and taker_id = ${userId}) as mine,
       exists (select 1 from shares where packet_id = packets.id and taker_id is null) as some_left
@@ -77,6 +79,8 @@ export async function grabLdc(sql: Sql, code: string, userId: number, passwordHa
   if (p.mine) return { ok: false, reason: 'already' };
   if (p.own) return { ok: false, reason: 'own' };
   if (p.over) return { ok: false, reason: 'expired' };
+  if (p.banned) return { ok: false, reason: 'banned' };
+  if (p.blocked) return { ok: false, reason: 'blocked' };
   if (p.low) return { ok: false, reason: 'level' };
   if (p.notoken) return { ok: false, reason: 'token' };
   if (p.badpw) return { ok: false, reason: 'password' };

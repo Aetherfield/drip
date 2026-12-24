@@ -27,7 +27,7 @@ export async function api<T>(path: string, init?: Init): Promise<T> {
 export type Notice = { payer: string; held: string | null; via: string[]; packets: { code: string; title: string }[]; orders: { id: string; pid: string; no: string; name: string; app: string; buyer: string; amount: string }[] };
 /** A buyer disputes something I sold for 💧. */
 export type Claim = { id: string; pid: string; no: string; name: string; app: string; buyer: string; amount: string; reason: string; due: string };
-export type Me = { letters?: 'on' | 'off' | 'relogin' | null; held?: string | null; notices?: Notice[]; claims?: Claim[]; disputes?: number; user: { id: number; username: string; name: string | null; avatar: string | null } | null; balance?: string; canMint?: boolean; isAdmin?: boolean; owed?: string | null };
+export type Me = { letters?: 'on' | 'off' | 'relogin' | null; held?: string | null; notices?: Notice[]; claims?: Claim[]; disputes?: number; user: { id: number; username: string; name: string | null; avatar: string | null } | null; balance?: string; canMint?: boolean; isAdmin?: boolean; owed?: string | null; /** By the 站长: may not grab or send. */ banned?: { reason: string } | null };
 /** 手速王 / 手气王. ms: how long after opening they took it. */
 export type King = { username: string; avatar: string | null; amount: string; ms: number };
 export type Packet = {
@@ -35,7 +35,7 @@ export type Packet = {
   /** LDC 红包: my payment, whether it is stopped, and (for the sender) why and how many still wait. */
   pay: 'done' | 'pending' | 'failed' | null; paused: boolean; pausedWhy: string | null; unpaid: number;
   kind: 'lucky' | 'equal'; rule: 'double' | 'band' | 'cut' | null; spread: number | null; title: string; total: string; count: number; left: number;
-  openAt: string; expiresAt: string; over: boolean; minLevel: number; tooLow: boolean; tokensOk: boolean; hasPassword: boolean; hint: string | null;
+  openAt: string; expiresAt: string; over: boolean; minLevel: number; tooLow: boolean; /** The sender keeps me out. */ blocked: boolean; tokensOk: boolean; hasPassword: boolean; hint: string | null;
   isSender: boolean; passwordCount: number | null;
   sender: { username: string; name: string | null; avatar: string | null };
   mine: string | null;

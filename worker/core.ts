@@ -1,6 +1,7 @@
 // All money-moving SQL lives here. Each operation is one statement (one round trip),
 // so it is atomic without an explicit transaction.
 import type { Sql } from 'postgres';
+import { isBanned } from './blocks.ts';
 import { split, newCode, type Rule } from './money.ts';
 
 /** Array literal as text, so it works with fetch_types: false (Workers). */
@@ -48,7 +49,7 @@ export type NewPacket = {
   tokenId?: string | null;
 };
 
-/** Debit the sender and create the packet with its shares. null = not enough 💧, or the account owes some. `held`: frozen 💧 that must stay. */
+/** Debit the sender and create the packet with its shares. null = not enough 💧, the account owes some, or is banned. `held`: frozen 💧 that must stay. */
 export async function createPacket(sql: Sql, p: NewPacket, held = 0): Promise<{ id: string; code: string } | null> {
   const amounts = split(p.total, p.count, p.kind, p.rule);
   const idx = amounts.map((_, i) => i);
@@ -56,7 +57,7 @@ export async function createPacket(sql: Sql, p: NewPacket, held = 0): Promise<{ 
   const rows = await sql`
     with debit as (
       update wallets set balance = balance - ${p.total}
-      where user_id = ${p.senderId} and balance >= ${p.total + held} and owed = 0
+      where user_id = ${p.senderId} and balance >= ${p.total + held} and owed = 0 and not ${isBanned(sql, p.senderId)}
       returning balance
     ), pk as (
       insert into packets (code, sender_id, kind, title, total, count, passwords, hint, public, open_at, expires_at, topic_id, rule, spread, request_id, request_hash, token_id, min_level, tokens_ok)
@@ -82,11 +83,12 @@ export async function createPacket(sql: Sql, p: NewPacket, held = 0): Promise<{ 
 
 export type GrabResult =
   | { ok: true; amount: number; balance: number; left: number; ms: number } // ms: how long after opening
-  | { ok: false; reason: 'gone' | 'already' | 'not_open' | 'expired' | 'missing' | 'password' | 'level' | 'token' };
+  | { ok: false; reason: 'gone' | 'already' | 'not_open' | 'expired' | 'missing' | 'password' | 'level' | 'token' | 'banned' | 'blocked' };
 
 /** What the sender asks of whoever grabs, as SQL on `packets`. */
 export const letIn = (sql: Sql, userId: number, tokenId: string | null) =>
-  sql`min_level <= (select trust_level from users where id = ${userId}) and (tokens_ok or ${tokenId}::uuid is null)`;
+  sql`min_level <= (select trust_level from users where id = ${userId}) and (tokens_ok or ${tokenId}::uuid is null)
+    and not ${isBanned(sql, userId)} and not exists (select 1 from blocks b where b.owner_id = packets.sender_id and b.user_id = ${userId})`;
 
 /**
  * Take one free share: lock it with SKIP LOCKED, give it to the user, credit the wallet,
@@ -133,12 +135,15 @@ export async function grab(sql: Sql, code: string, userId: number, passwordHash:
   const [p] = await sql`
     select open_at > now() as early, expires_at <= now() or refunded_at is not null as over,
       passwords is not null and not coalesce(${passwordHash}::text = any(passwords), false) as badpw,
+      ${isBanned(sql, userId)} as banned, exists (select 1 from blocks b where b.owner_id = packets.sender_id and b.user_id = ${userId}) as blocked,
       min_level > (select trust_level from users where id = ${userId}) as low, not tokens_ok and ${tokenId}::uuid is not null as notoken,
       exists (select 1 from shares where packet_id = packets.id and taker_id = ${userId}) as mine
     from packets where code = ${code}`;
   if (!p) return { ok: false, reason: 'missing' };
   if (p.mine) return { ok: false, reason: 'already' };
   if (p.over) return { ok: false, reason: 'expired' };
+  if (p.banned) return { ok: false, reason: 'banned' };
+  if (p.blocked) return { ok: false, reason: 'blocked' };
   if (p.low) return { ok: false, reason: 'level' };
   if (p.notoken) return { ok: false, reason: 'token' };
   if (p.badpw) return { ok: false, reason: 'password' };

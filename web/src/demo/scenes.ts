@@ -29,6 +29,7 @@ export const groups = (): Group[] => [
     { id: 'packet-gone', name: t('抢完了'), path: R, set: (w) => { w.packet = packet({ left: 0 }); } },
     { id: 'packet-over', name: t('过期了'), path: R, set: (w) => { w.packet = packet({ over: true }); } },
     { id: 'packet-level', name: t('等级不够'), path: R, set: (w) => { w.packet = packet({ minLevel: 3, tooLow: true }); } },
+    { id: 'packet-blocked', name: t('被发的人拉黑了'), path: R, set: (w) => { w.packet = packet({ blocked: true }); } },
     { id: 'packet-out', name: t('没登录'), path: R, set: out },
     { id: 'packet-sender', name: t('我发的'), path: R, set: (w) => { w.packet = packet({ ...mineSender, hasPassword: true, passwordCount: 3 }); } },
     { id: 'packet-missing', name: t('找不到这个红包'), path: R, set: (w) => { w.packet = null; } },
@@ -51,6 +52,7 @@ export const groups = (): Group[] => [
     { id: 'wallet-out', name: t('转出'), path: '/wallet', click: ['.acts button:last-child'] },
     { id: 'wallet-held', name: t('被冻结，还有争议要处理'), path: '/wallet', set: (w) => { w.user.held = w.credit.held = '6.05'; w.user.notices = [NOTICE]; w.user.claims = [CLAIM]; } },
     { id: 'wallet-owed', name: t('自己有争议没还清'), path: '/wallet', set: (w) => { w.user.balance = '0.00'; w.user.owed = '12.75'; } },
+    { id: 'wallet-banned', name: t('被站长封了'), path: '/wallet', set: (w) => { w.user.banned = { reason: '小号刷红包' }; } },
     { id: 'wallet-new', name: t('新用户'), path: '/wallet', set: (w) => { w.user.balance = '0.00'; w.user.letters = 'relogin'; w.ledger = []; } },
   ] },
   { name: t('付款'), scenes: [

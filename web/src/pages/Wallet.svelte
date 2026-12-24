@@ -4,6 +4,7 @@
   import { fly, slide } from 'svelte/transition';
   import { quintOut } from 'svelte/easing';
   import Icon from '../lib/Icon.svelte';
+  import Blocks from '../lib/Blocks.svelte';
   import Splash from '../lib/Splash.svelte';
   import Amount from '../lib/Amount.svelte';
   import Notices from '../lib/Notices.svelte';
@@ -75,6 +76,7 @@
       {#if credit?.withdrawOn}<button class="btn btn-plain" aria-expanded={panel === 'out'} onclick={() => toggle('out')}><Icon icon="up" size={15} />{t('转出')}</button>{/if}
       {#if session.me.canMint}<button class="btn btn-plain" onclick={mint}>{t('领 100 测试雨额')}</button>{/if}
     </div>
+    {#if session.me.banned}<p class="frozen">{t('你的号被站长封了，不能抢也不能发红包：{0}。雨额还是你的，可以转出。', session.me.banned.reason)}</p>{/if}
     {#if session.me.owed}<p class="frozen">{t('你有转入在 Credit 发起了争议，还差 {0} 雨额没扣回。还清之前不能发红包和转出，之后收到的雨额会先拿来还；撤销争议会自动退回。', session.me.owed)}</p>{/if}
     <Notices ondone={async () => { await refreshMe(); load(); }} />
     {#if banner}<p class="footnote" role="status" transition:slide={unfold()}>{banner}</p>{/if}
@@ -113,6 +115,7 @@
         {/if}
       </div>
     {/if}
+    <Blocks />
     <button class="btn btn-plain logout" onclick={logout}>{t('退出登录')}</button>
     </div></div>
   {/if}

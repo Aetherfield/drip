@@ -23,7 +23,7 @@
 
   const REASONS: Record<string, string> = {
     gone: t('手慢了，抢完了'), already: t('你已经抢过了'), not_open: t('还没到开抢时间'), expired: t('这个红包已经过期'),
-    missing: t('找不到这个红包'), password: t('口令不对，再想想'), login: t('要先登录'), own: t('自己发的 LDC 红包自己抢不了，Credit 不让付给自己'), level: t('你的信任等级不够。刚升级的话，重新登录一次'), token: t('发的人不让程序领'), paused: t('发的人那边付不出 LDC 了，先暂停'), no_credit: t('你的号还收不了 LDC：先去 credit.linux.do 登录一次。改过用户名的话，在这里重新登录'), bad_origin: t('请求来源不对'), server: t('服务器出错了，等会再试'),
+    missing: t('找不到这个红包'), password: t('口令不对，再想想'), login: t('要先登录'), own: t('自己发的 LDC 红包自己抢不了，Credit 不让付给自己'), level: t('你的信任等级不够。刚升级的话，重新登录一次'), token: t('发的人不让程序领'), blocked: t('这个红包你抢不了'), banned: t('你的号被站长封了'), paused: t('发的人那边付不出 LDC 了，先暂停'), no_credit: t('你的号还收不了 LDC：先去 credit.linux.do 登录一次。改过用户名的话，在这里重新登录'), bad_origin: t('请求来源不对'), server: t('服务器出错了，等会再试'),
   };
 
   async function load() {
@@ -62,7 +62,16 @@
   const mine = $derived(got ?? p?.mine ?? null);
   const ldc = $derived(p?.currency === 'ldc');
   const unit = $derived(p?.currency ?? 'drip');
-  const canGrab = $derived(!!p && !p.over && p.left > 0 && openIn <= 0 && !mine && !p.paused && !p.tooLow && !(p.currency === 'ldc' && p.isSender));
+  const canGrab = $derived(!!p && !p.over && p.left > 0 && openIn <= 0 && !mine && !p.paused && !p.tooLow && !p.blocked && !session.me?.banned && !(p.currency === 'ldc' && p.isSender));
+
+  // The sender keeps somebody out of their next 红包, from the list of who grabbed this one.
+  let sureOf = $state('');
+  const out = $state<Record<string, boolean>>({});
+  async function keepOut(name: string) {
+    if (sureOf !== name) { sureOf = name; setTimeout(() => { if (sureOf === name) sureOf = ''; }, 4000); return; }
+    sureOf = '';
+    try { await api('/blocks', { body: { username: name } }); out[name] = true; } catch { note = t('没连上，再试一次'); }
+  }
 
   let resuming = $state(false);
   let resumed = $state('');
@@ -204,7 +213,8 @@
       {/if}
       {#if ldc && p.paused && !p.isSender && !mine && p.left > 0}<p class="footnote why">{t('发的人那边付不出 LDC 了。他补上以后，刷新就能继续抢。')}</p>{/if}
       {#if ldc && p.isSender}<p class="footnote why">{t('LDC 从你的 Credit 直接付给抢到的人。')}</p>{/if}
-      {#if p.tooLow && !mine && !p.over && p.left > 0}<p class="footnote why">{t('这个红包要 LINUX DO 信任等级 {0} 级以上。刚升级的话，重新登录一次就行。', p.minLevel)}</p>{/if}
+      {#if (p.blocked || session.me?.banned) && !mine && !p.over && p.left > 0}<p class="footnote why">{session.me?.banned ? t('你的号被站长封了：{0}', session.me.banned.reason) : t('这个红包你抢不了')}</p>{/if}
+      {#if p.tooLow && !p.blocked && !mine && !p.over && p.left > 0}<p class="footnote why">{t('这个红包要 LINUX DO 信任等级 {0} 级以上。刚升级的话，重新登录一次就行。', p.minLevel)}</p>{/if}
       {#if note}{#key note}<p class="note" role="status" in:fly={{ y: 8, duration: dur(260) }}>{note}</p>{/key}{/if}
     </section>
 
@@ -269,6 +279,7 @@
           <div class="row" animate:flip={{ duration: dur(380) }} in:fly={{ y: -22, duration: dur(460), easing: backOut }}>
             {#if avatar(k.avatar, 64)}<img class="av" src={avatar(k.avatar, 64)} alt="" width="32" height="32" />{:else}<span class="av"></span>{/if}
             <span class="who"><span class="nm">{k.username}{#if k.username === p.luckiest?.username}<span class="tag luck">{t('手气王')}</span>{/if}{#if k.username === p.fastest?.username}<span class="tag">{t('手速王')}</span>{/if}{#if k.token}<span class="tag bot">{t('令牌')}</span>{/if}</span><span class="footnote num">{time(k.at)}</span></span>
+            {#if p.isSender && k.username !== session.me?.user?.username}<button class={['keep', { sure: sureOf === k.username }]} disabled={out[k.username]} onclick={() => keepOut(k.username)}>{out[k.username] ? t('已拉黑') : sureOf === k.username ? t('确认拉黑') : t('拉黑')}</button>{/if}
             <Amount value={k.amount} {unit} />
           </div>
         {/each}
@@ -350,7 +361,7 @@
   .two { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; padding: 12px 16px 16px; }
   .under { margin: 8px 16px 0; }
   .kings { display: flex; gap: 12px; margin: 28px 0 0; }
-  .kings:first-child { margin-top: 4px; }
+  @media (min-width: 880px) { .kings:first-child { margin-top: 4px; } }
   .king { --tint: #0a84ff; flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 18px 12px 16px; border-radius: var(--r-card); background: var(--card); text-align: center; }
   .king.luck { --tint: #f5a300; }
   .face2 { position: relative; width: 52px; height: 52px; margin-bottom: 8px; border-radius: 50%; box-shadow: 0 0 0 2px var(--card), 0 0 0 4px var(--tint); }
@@ -368,6 +379,8 @@
   @media (prefers-color-scheme: dark) { :global(html:not([data-theme='light'])) .tag { color: #6cb6ff; } :global(html:not([data-theme='light'])) .tag.luck { color: #ffc55c; } }
   :global(html[data-theme='dark']) .tag { color: #6cb6ff; }
   :global(html[data-theme='dark']) .tag.luck { color: #ffc55c; }
+  .keep { flex: none; min-height: 30px; padding: 0 11px; border-radius: 15px; background: var(--fill); font-size: 13px; font-weight: 600; color: var(--label2); }
+  .keep.sure { color: var(--red); }
   .av { width: 32px; height: 32px; border-radius: 50%; background: var(--fill); flex: none; }
   .who { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 </style>

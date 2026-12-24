@@ -24,7 +24,7 @@ export const TAKERS = [taker(kite, '3.18', 2), taker(lan, '0.42', 3, true), take
 export const packet = (over: Partial<Packet> = {}): Packet => ({
   code: CODE, currency: 'drip', pay: null, paused: false, pausedWhy: null, unpaid: 0, kind: 'lucky', rule: 'double', spread: null,
   title: '冬至快乐，见者有份', total: '20.00', count: 8, left: 5, openAt: ago(5), expiresAt: later(1435), over: false,
-  minLevel: 0, tooLow: false, tokensOk: true, hasPassword: false, hint: null, isSender: false, passwordCount: null,
+  minLevel: 0, tooLow: false, blocked: false, tokensOk: true, hasPassword: false, hint: null, isSender: false, passwordCount: null,
   sender: mori, mine: null, takers: TAKERS,
   fastest: { username: dou.username, avatar: dou.avatar, amount: '6.05', ms: 1840 }, luckiest: { username: dou.username, avatar: dou.avatar, amount: '6.05', ms: 1840 }, ...over,
 });
@@ -51,6 +51,7 @@ export const fresh = () => ({
   packet: packet() as Packet | null, share: '2.68', live: false, square: SQUARE, ledger: LEDGER, more: false, credit,
   sent: [{ ...item(CODE, '谢谢大家', 'yuki', '20.00', 8, 5), over: false, amount: null as string | null, at: ago(45) }, { ...item('nanf0001', '手慢无', 'yuki', '5.00', 5, 2), over: true, amount: null, at: ago(1500) }, { ...item('lant0001', '晚安', 'yuki', '8.88', 8, 0), over: true, amount: null, at: ago(4300) }],
   got: [{ ...item('kite0001', '周末愉快', 'kite', '6.66', 6, 2), over: false, amount: '2.35' as string | null, at: ago(6) }, { ...item('lant0002', '新站开张，来踩踩', 'lan_tian', '100.00', 50, 31, { currency: 'ldc' }), over: false, amount: '1.72', at: ago(900) }],
+  blocks: [{ id: nan.id, username: nan.username, avatar: nan.avatar }],
   merchant: { pid: null as string | null, unpaid: 0 },
   connect: {
     keys: [{ id: 'k1', name: 'lafish 红包站', tail: '3f9a', limit: '100.00' as string | null, at: ago(9000), usedAt: ago(30) as string | null }],
@@ -61,7 +62,7 @@ export const fresh = () => ({
   pay: { name: '一个月会员', amount: '5.00', app: '小店', site: 'shop.example', owner: { username: lan.username, avatar: lan.avatar }, status: 'unpaid', expired: false, mine: false, own: false, back: null as string | null, canDispute: false, dispute: null as null | { reason: string; end: 'withdrawn' | 'refused' | 'refunded' | null; reply: string | null; due: string } },
   admin: {
     overview: { users: 109, usersToday: 12, packets: 38, packetsLive: 4, grabsToday: 57, inWallets: '1204.36', inPackets: '88.20', issued: '1292.56', keep: { total: '1348.31', available: '1200.00', wallets: '1204.36', packets: '88.20', sending: '43.00', disputed: '12.75', owed: '3.20' } },
-    users: [me, mori, lan, kite, dou, nan].map((u, i) => ({ ...u, trust: [2, 3, 1, 2, 4, 1][i], seenAt: ago(i * 47 + 2), balance: ['67.94', '320.15', '4.02', '88.80', '16.60', '0.00'][i], owed: i === 5 ? '3.20' : null as string | null })),
+    users: [me, mori, lan, kite, dou, nan].map((u, i) => ({ ...u, trust: [2, 3, 1, 2, 4, 1][i], seenAt: ago(i * 47 + 2), balance: ['67.94', '320.15', '4.02', '88.80', '16.60', '0.00'][i], owed: i === 5 ? '3.20' : null as string | null, banned: i === 5 ? { reason: '小号刷红包' } : null as { reason: string } | null })),
     ledger: [{ id: 5, user: 'doudou', delta: '6.05', after: '16.60', kind: 'grab', ref: CODE, at: ago(4) }, { id: 4, user: 'mori', delta: '-20.00', after: '320.15', kind: 'send', ref: CODE, at: ago(5) }, { id: 3, user: 'kite', delta: '86.00', after: '88.80', kind: 'deposit', ref: null, at: ago(140) }, { id: 2, user: 'nanfeng', delta: '-12.75', after: '0.00', kind: 'dispute', ref: null, at: ago(600) }],
     disputes: [{ userId: 6, username: 'nanfeng', gross: '100.00', owed: '3.20', at: ago(2000), released: false, crumbs: '0.08' as string | null, cut: false, more: 0, holders: [{ username: 'yuki', here: '6.05', gone: '0.00', held: '6.05' as string | null, path: ['doudou', 'yuki'] }, { username: 'kite', here: '3.18', gone: '1.40', held: '3.18', path: ['kite'] }] }],
     letters: { ready: true, daily: 50, used: 3, waiting: 1, reachable: 41, users: 109, items: [{ id: 2, to: 'yuki', title: '有 6.05 雨额被冻结了', status: 'waiting', note: null, at: ago(3) }, { id: 1, to: 'lan_tian', title: '有人对「一个月会员」发起了争议', status: 'sent', note: null, at: ago(90) }] },
@@ -108,6 +109,9 @@ const RULES: Rule[] = [
   ['POST', /^\/credit\/check\/\w+$/, async (w) => { await new Promise((ok) => setTimeout(ok, 900)); w.user.balance = add(w.user.balance, 43); return { status: 'done' }; }],
   ['POST', /^\/credit\/deposit$/, () => no('off')],
   ['POST', /^\/letters$/, () => ({})],
+  ['GET', /^\/blocks$/, (w) => ({ items: w.blocks })],
+  ['POST', /^\/blocks$/, (w, _, b) => { const u = [mori, lan, kite, dou, nan].find((x) => x.username === b.username.replace(/^@/, '')) ?? no('missing', 404); if (!w.blocks.some((x) => x.id === u.id)) w.blocks.unshift({ id: u.id, username: u.username, avatar: u.avatar }); return {}; }],
+  ['DELETE', /^\/blocks\/(\d+)$/, (w, m) => { w.blocks = w.blocks.filter((x) => String(x.id) !== m[1]); return {}; }],
   ['GET', /^\/merchant$/, (w) => w.merchant],
   ['POST', /^\/merchant$/, (w, _, b) => { w.merchant.pid = b.pid; return {}; }],
   ['DELETE', /^\/merchant$/, (w) => { w.merchant.pid = null; return {}; }],
@@ -129,7 +133,8 @@ const RULES: Rule[] = [
   ['POST', /^\/pay\/\w+\/dispute$/, (w, _, b) => { w.pay.dispute = { reason: b.reason, end: null, reply: null, due: later(7 * 1440) }; w.pay.canDispute = false; return {}; }],
   ['DELETE', /^\/pay\/\w+\/dispute$/, (w) => { w.pay.dispute!.end = 'withdrawn'; return {}; }],
   ['GET', /^\/admin\/overview$/, (w) => w.admin.overview],
-  ['GET', /^\/admin\/users$/, (w, m) => { const q = new URLSearchParams(m.input.split('?')[1]).get('q') ?? ''; return { items: w.admin.users.filter((u) => u.username.includes(q) || String(u.id) === q) }; }],
+  ['GET', /^\/admin\/users$/, (w, m) => { const s = new URLSearchParams(m.input.split('?')[1]), q = s.get('q') ?? ''; return { items: w.admin.users.filter((u) => (!s.get('banned') || u.banned) && (u.username.includes(q) || String(u.id) === q)) }; }],
+  ['POST', /^\/admin\/ban$/, (w, _, b) => { w.admin.users.find((x) => x.id === b.userId)!.banned = b.reason === null ? null : { reason: b.reason }; return {}; }],
   ['GET', /^\/admin\/ledger$/, (w) => ({ items: w.admin.ledger })],
   ['POST', /^\/admin\/adjust$/, (w, _, b) => { const u = w.admin.users.find((x) => x.id === b.userId)!; const n = add(u.balance, Number(b.amount)); if (Number(n) < 0) no('balance'); u.balance = n; return { balance: n }; }],
   ['GET', /^\/admin\/letters$/, (w) => w.admin.letters],

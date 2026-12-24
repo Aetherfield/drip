@@ -23,12 +23,12 @@ Authorization: Bearer drip_pat_…
 ```json
 {
   "user": { "id": 1, "username": "aether", "name": null, "avatar": "/user_avatar/…/{size}/1.png" },
-  "balance": "67.94", "held": null, "owed": null,
+  "balance": "67.94", "held": null, "owed": null, "banned": null,
   "token": { "name": "hb", "send": true, "limit": "20.00", "sentToday": "5.00" }
 }
 ```
 
-`held` 是因为别人的争议冻结的部分，包含在 `balance` 里。`owed` 不是 `null` 时不能发红包。
+`held` 是因为别人的争议冻结的部分，包含在 `balance` 里。`owed` 不是 `null` 时不能发红包。`banned` 不是 `null`（是 `{"reason": "…"}`）时不能领也不能发。
 
 ## 找红包
 
@@ -54,7 +54,7 @@ Authorization: Bearer drip_pat_…
 
 `GET /api/packets/{code}`
 
-在上面那些字段之外还有：`expiresAt`、`over`（结束了）、`hint`（口令提示）、`mine`（我抢到的数量，没抢过是 `null`）、`tooLow`（我的等级不够）、`paused`（LDC 红包付不出去，暂停了）、`takers`（最近 30 个抢到的人）、`luckiest`、`fastest`。网页地址是 `https://drip.abnt.it/r/{code}`。
+在上面那些字段之外还有：`expiresAt`、`over`（结束了）、`hint`（口令提示）、`mine`（我抢到的数量，没抢过是 `null`）、`tooLow`（我的等级不够）、`blocked`（发的人把我拉黑了）、`paused`（LDC 红包付不出去，暂停了）、`takers`（最近 30 个抢到的人）、`luckiest`、`fastest`。网页地址是 `https://drip.abnt.it/r/{code}`。
 
 要实时的剩余数量，连 `wss://drip.abnt.it/api/packets/{code}/live`（这个不用令牌），每有人抢到推一条 `{"left": 2, "taker": {…}}`。
 
@@ -114,6 +114,8 @@ HTTP 状态不是 2xx 时，内容是 `{"error": "代号"}`：
 | `need_request_id` 400 | 发红包没带 `requestId` |
 | `gone` `already` `expired` `not_open` 409 | 抢完了、领过了、结束了、还没开抢 |
 | `password` `level` `token` 409 | 口令不对、等级不够、不让令牌领 |
+| `blocked` 409 | 发的人把你拉黑了 |
+| `banned` 领是 409，发是 403 | 号被站长封了 |
 | `own` `paused` `no_credit` 409 | LDC 红包：是自己发的、暂停了、你的 Credit 收不了 |
 | `balance` `held` `frozen` 409 | 余额不够、有一部分冻结着、有争议没还清 |
 | `limit` 409 | 令牌今天的上限不够发这个 |

@@ -81,7 +81,7 @@
       if (form !== last.form) last = { form, id: crypto.randomUUID() };
       const r = await api<{ code: string }>('/packets', { body: { ...body, requestId: last.id } });
       refreshMe();
-      go(`/r/${r.code}`, button);
+      go(`/r/${r.code}`); // the envelope on this page becomes the one on the next
     } catch (e) {
       err = e instanceof ApiError && e.code === 'balance' ? t('雨额不够') : e instanceof ApiError && e.code === 'no_merchant' ? t('先配置你的 LDC 商户') : e instanceof ApiError && e.code === 'held' ? t('有一部分雨额因为争议冻结了，去雨额页看看') : e instanceof ApiError && e.code === 'banned' ? t('你的号被站长封了') : e instanceof ApiError && e.code === 'frozen' ? t('有争议没还清，先不能发红包') : t('没发出去，再试一次');
       shake(button);

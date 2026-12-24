@@ -18,7 +18,7 @@ export async function refreshMe() {
 export const route = $state({ path: location.pathname });
 function swapTo(path: string, top: boolean) {
   const swap = () => flushSync(() => { oops.now = null; route.path = path; if (top) window.scrollTo(0, 0); });
-  if (document.startViewTransition && !reduced()) document.startViewTransition(swap);
+  if (document.startViewTransition && !reduced()) document.startViewTransition(swap).ready.catch(() => {}); // the page changes anyway, only without the show
   else swap();
 }
 /** `from`: the thing on this page that becomes the envelope on the next one. */

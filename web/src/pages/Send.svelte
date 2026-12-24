@@ -1,11 +1,12 @@
 <script lang="ts">
-  import { t, locale } from '../lib/i18n.svelte';
+  import { t } from '../lib/i18n.svelte';
   import Amount from '../lib/Amount.svelte';
   import Passwords from '../lib/Passwords.svelte';
   import SplitDemo from '../lib/SplitDemo.svelte';
   import Menu from '../lib/Menu.svelte';
   import Tile from '../lib/Tile.svelte';
   import Stepper from '../lib/Stepper.svelte';
+  import When from '../lib/When.svelte';
   import Slider from '../lib/Slider.svelte';
   import { onMount } from 'svelte';
   import { slide } from 'svelte/transition';
@@ -53,7 +54,6 @@
   const bal = $derived(Math.round(Number(session.me?.balance ?? 0) * 100));
   const f = (c: number) => (c / 100).toFixed(2);
   const nextHour = () => { const d = new Date(Date.now() + 3600_000); d.setMinutes(0, 0, 0); return new Date(+d - d.getTimezoneOffset() * 60_000).toISOString().slice(0, 16); };
-  const when = (o: Intl.DateTimeFormatOptions) => (openAt ? new Date(openAt).toLocaleString(locale(), o) : '--');
   const problem = $derived(
     !(cents > 0) ? t('先填个总额')
     : cents > 1e8 ? t('一个红包最多 1000000')
@@ -62,6 +62,8 @@
     : !ldc && cents > bal ? t('雨额不够，还差 {0}', f(cents - bal))
     : pwOn && pwBad ? pwBad
     : timeOn && !openAt ? t('选个开抢时间')
+    : timeOn && +new Date(openAt) < Date.now() - 60_000 ? t('开抢时间已经过了')
+    : timeOn && +new Date(openAt) > Date.now() + 7 * 86400_000 ? t('开抢时间最多定在 7 天内')
     : topic.trim() && !topicId ? t('帖子链接认不出来')
     : '');
   const step = (d: number) => (count = Math.min(1000, Math.max(1, count + d)));
@@ -143,9 +145,7 @@
       <div class="group">
         <label class="row"><Tile icon="clock" tint="#ff3b30" /><span class="k grow">{t('定时开抢')}</span><input type="checkbox" class="switch" bind:checked={timeOn} onchange={() => { if (timeOn && !openAt) openAt = nextHour(); }} /></label>
         {#if timeOn}<div class="row" transition:slide={unfold()}><span class="k grow">{t('开抢时间')}</span>
-          <!-- Two pills as in iOS; the browser's own field lies over them, unseen, and opens its picker. -->
-          <span class="when"><b>{when({ month: 'short', day: 'numeric' })}</b><b class="num">{when({ hour: '2-digit', minute: '2-digit' })}</b>
-            <input type="datetime-local" aria-label={t('开抢时间')} bind:value={openAt} onclick={(e) => { try { e.currentTarget.showPicker(); } catch {} }} /></span></div>{/if}
+          <When label={t('开抢时间')} bind:value={openAt} days={7} /></div>{/if}
         <div class="row"><Tile icon="back" tint="#af52de" /><span class="k">{ldc ? t('多久后结束') : t('没抢完就退回')}</span>
           <Menu label={t('多久后退回')} bind:value={ttl} options={TTL} /></div>
         <label class="row"><Tile icon="link" tint="#007aff" /><span class="k">{t('帖子')}</span><input bind:value={topic} inputmode="url" placeholder={t('可选：linux.do/t/… 帖子链接')} /></label>
@@ -176,11 +176,6 @@
   .sub { margin-top: 2px; }
   .row input:not([type=checkbox], [type=range]) { flex: 1; min-width: 0; border: 0; outline: none; background: transparent; font-size: 17px; text-align: right; padding: 6px 0; }
   .row input.count { flex: none; text-align: center; padding: 0; }
-  .when { border-radius: 17px; position: relative; display: inline-flex; gap: 6px; }
-  .when b { padding: 6px 12px; border-radius: 17px; background: var(--fill); font-size: 17px; line-height: 22px; font-weight: 400; }
-  .row .when input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
-  .when input::-webkit-calendar-picker-indicator { position: absolute; inset: 0; width: 100%; height: 100%; }
-  .when:focus-within b { color: var(--blue); }
 
   .env { position: relative; width: 100%; max-width: 420px; height: 300px; margin: 0 auto; border-radius: 30px; overflow: hidden; color: #fff; background: linear-gradient(180deg, #b3241a 30%, #cf3024 60%, #c22a1f); box-shadow: 0 18px 44px light-dark(rgba(170, 30, 20, 0.26), rgba(0, 0, 0, 0.5)); }
   .flap { position: absolute; inset: 0 0 auto; height: 72%; padding: 26px 24px 0; display: flex; flex-direction: column; align-items: center; gap: 6px; text-align: center; background: linear-gradient(180deg, #ee5145, #dc372b); clip-path: ellipse(98% 100% at 50% 0); }

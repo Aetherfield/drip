@@ -17,9 +17,9 @@ const REACH = 7;
 /** Bigger things are content, not controls: the disc stays a disc over them. */
 const MAX_W = 700, MAX_H = 84;
 const IDLE_MS = 2600;
-const CONTROL = 'button, a[href], input[type="checkbox"], [role="menuitem"], [role="radio"], summary, label:has(input[type="checkbox"]), .when';
+const CONTROL = 'button, a[href], input[type="checkbox"], [role="menuitem"], [role="radio"], summary, label:has(input[type="checkbox"])';
 /** Things a finger can hold and slide. Held, they stand in for the pointer, and so do buttons. */
-const SLIDES = '.seg, .switch, .range';
+const SLIDES = '.seg, .switch, .range, .wheel';
 const TEXT = 'input:not([type="datetime-local"]):not([type="checkbox"]):not([type="range"]):not([type="radio"]), textarea, .copy, label:has(input:not([type="checkbox"]):not([type="range"]))';
 
 /** r: the upper corners, b: the lower ones. */

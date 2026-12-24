@@ -67,7 +67,7 @@
   </div>
   <div class="try" data-frames bind:this={box}></div>
   {#if msg}<p class={['footnote under', { bad }]} role="status">{msg}{#if how?.at === 'run' && how.p !== undefined}<span class="num"> {Math.round(how.p * 100)}%</span>{:else if how?.at === 'tap'} {t('要你点一下')}{/if}</p>{/if}
-  <p class="footnote under">{t('发红包的人自己选，可以不选，也可以选几个，选了的都要过。一进红包页就在后台验，点「拆」时不用等。用令牌的程序不验证，不想要就关掉「允许令牌领」。')}</p>
+  <p class="footnote under">{t('发红包的人自己选，可以不选，也可以选几个，选了的都要过。一进红包页就在后台验，点「拆」时不用等。用令牌的程序不验证，不想要就关掉「允许令牌领」。')} <a class="go" href="/check">{t('试试人机验证')}</a></p>
 {/if}
 
 <style>

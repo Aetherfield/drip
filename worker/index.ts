@@ -1110,7 +1110,7 @@ app.post('/api/packets/:code/grab', async (c) => {
 
 // ---------- 人机验证: an answer in, a pass for this 红包 out ----------
 const readCode = (c: C) => { const code = c.req.param('code') ?? ''; if (!/^[a-z0-9]{4,16}$/.test(code)) throw new HttpError(400, 'bad_input'); return code; };
-app.get('/api/checks', async (c) => c.json({ on: (await checksOn(c.get('sql'))).map((x) => x.kind) }));
+app.get('/api/checks', async (c) => { const human = await checksOn(c.get('sql')); return c.json({ on: human.map((x) => x.kind), human }); });
 // The two addresses Cap's own widget calls. The 站长 may try it before it is on.
 app.post('/api/human/:code/challenge', async (c) => c.json(await capChallenge(c.env.SESSION_SECRET, needUser(c), readCode(c))));
 app.post('/api/human/:code/redeem', async (c) => {

@@ -83,7 +83,7 @@ const RULES: Rule[] = [
   ['POST', /^\/auth\/logout$/, (w) => { w.user = GUEST; return {}; }],
   ['GET', /^\/(?:square|topic\/\d+)$/, (w) => ({ items: w.square })],
   ['GET', /^\/admin\/human$/, (w) => w.admin.human],
-  ['GET', /^\/checks$/, () => ({ on: ['cap', 'turnstile', 'hcaptcha'] })],
+  ['GET', /^\/checks$/, () => ({ on: ['cap', 'turnstile', 'hcaptcha'], human: ['cap', 'turnstile', 'hcaptcha'].map((kind) => ({ kind, key: null })) })],
   ['POST', /^\/admin\/human$/, (w, _, b) => { const h = w.admin.human; h.kinds = [...h.kinds.filter((k) => k !== b.kind), ...(b.on ? [b.kind] : [])]; return h; }],
   ['POST', /^\/admin\/human\/keys$/, (w, _, b) => { w.admin.human[b.kind as 'turnstile'] = { key: b.key, hasSecret: true }; return w.admin.human; }],
   ['POST', /^\/lookup$/, (w, _, b) => ({ items: b.password === PASSWORD ? w.square.filter((x) => x.hasPassword) : [] })],

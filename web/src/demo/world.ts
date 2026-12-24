@@ -1,0 +1,168 @@
+// The server the preview talks to: a handful of made-up people and amounts in memory. It behaves like the real one
+// where a screen shows a difference (a wrong 口令, the last share, a refund) and forgets everything on reload.
+import { ApiError, demo, type Claim, type Credit, type Me, type Notice, type Packet, type SquareItem } from '../lib/api';
+
+const now = Date.now();
+export const ago = (min: number) => new Date(now - min * 60_000).toISOString();
+export const later = (min: number) => ago(-min);
+const face = (a: string, b: string, c: string) => `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96"><defs><linearGradient id="g" x2="1" y2="1"><stop stop-color="${a}"/><stop offset="1" stop-color="${b}"/></linearGradient></defs><rect width="96" height="96" fill="url(#g)"/><text x="48" y="64" font-family="sans-serif" font-size="46" font-weight="700" fill="#fff" text-anchor="middle">${c}</text></svg>`)}`;
+export const PEOPLE = {
+  me: { id: 1, username: 'yuki', name: 'Yuki', avatar: face('#5ac8fa', '#007aff', 'Y') },
+  mori: { id: 2, username: 'mori', name: 'Mori', avatar: face('#ffb340', '#ff6b22', 'M') },
+  lan: { id: 3, username: 'lan_tian', name: null, avatar: face('#63e6a4', '#1f9d63', 'L') },
+  kite: { id: 4, username: 'kite', name: 'Kite', avatar: face('#c69cff', '#7a3ff2', 'K') },
+  dou: { id: 5, username: 'doudou', name: null, avatar: face('#ff9ab8', '#e2336b', 'D') },
+  nan: { id: 6, username: 'nanfeng', name: null, avatar: face('#8fa3b8', '#4a5b6e', 'N') },
+};
+const { me, mori, lan, kite, dou, nan } = PEOPLE;
+export const PASSWORD = '冬至快乐呀';
+export const PAY_ID = 'drip_p_' + '0'.repeat(32);
+export const CODE = 'demo2026';
+
+const taker = (p: { username: string; avatar: string }, amount: string, min: number, token = false) => ({ username: p.username, avatar: p.avatar, amount, at: ago(min), token });
+export const TAKERS = [taker(kite, '3.18', 2), taker(lan, '0.42', 3, true), taker(dou, '6.05', 4)];
+export const packet = (over: Partial<Packet> = {}): Packet => ({
+  code: CODE, currency: 'drip', pay: null, paused: false, pausedWhy: null, unpaid: 0, kind: 'lucky', rule: 'double', spread: null,
+  title: '冬至快乐，见者有份', total: '20.00', count: 8, left: 5, openAt: ago(5), expiresAt: later(1435), over: false,
+  minLevel: 0, tooLow: false, tokensOk: true, hasPassword: false, hint: null, isSender: false, passwordCount: null,
+  sender: mori, mine: null, takers: TAKERS,
+  fastest: { username: dou.username, avatar: dou.avatar, amount: '6.05', ms: 1840 }, luckiest: { username: dou.username, avatar: dou.avatar, amount: '6.05', ms: 1840 }, ...over,
+});
+const item = (code: string, title: string, sender: string, total: string, count: number, left: number, more: Partial<SquareItem> = {}): SquareItem =>
+  ({ code, currency: 'drip', kind: 'lucky', title, total, count, left, openAt: ago(20), sender, hasPassword: false, minLevel: 0, ...more });
+export const SQUARE = [
+  item(CODE, '冬至快乐，见者有份', 'mori', '20.00', 8, 5), item('kite0001', '周末愉快', 'kite', '6.66', 6, 2, { kind: 'equal' }),
+  item('lant0001', '新站开张，来踩踩', 'lan_tian', '100.00', 50, 31, { currency: 'ldc' }), item('doud0001', '猜猜口令是什么', 'doudou', '12.00', 4, 4, { hasPassword: true }), item('nanf0001', '手慢无', 'nanfeng', '5.00', 5, 0),
+];
+
+type LedgerRow = { id: number; delta: string; after: string; kind: string; at: string; title: string | null; code: string | null; order: string | null; note: string | null };
+const row = (id: number, delta: string, after: string, kind: string, min: number, more: Partial<LedgerRow> = {}): LedgerRow => ({ id, delta, after, kind, at: ago(min), title: null, code: null, order: null, note: null, ...more });
+const LEDGER = [
+  row(9, '2.35', '67.94', 'grab', 6, { title: '周末愉快', code: 'kite0001' }), row(8, '-20.00', '65.59', 'send', 45, { title: '谢谢大家', code: CODE }), row(7, '4.10', '85.59', 'refund', 300, { title: '手慢无', code: 'nanf0001' }),
+  row(6, '-3.00', '81.49', 'transfer_out', 600, { note: 'lafish 红包站' }), row(5, '80.00', '84.49', 'deposit', 1500), row(4, '-10.00', '4.49', 'withdraw', 2900),
+];
+const credit: Credit = { held: null, depositOn: true, withdrawOn: true, feeIn: 14, feeOut: 14, min: '1.00', dailyOut: '1200.00', leftToday: '986.50', orders: [] };
+export const NOTICE: Notice = { payer: 'nanfeng', held: '6.05', via: ['doudou'], packets: [{ code: CODE, title: '谢谢大家' }], orders: [{ id: 'o1', pid: 'p1', no: '20261224001', name: '一个月会员', app: '小店', buyer: 'doudou', amount: '5.00' }] };
+export const CLAIM: Claim = { id: 'c1', pid: 'p1', no: '20261223007', name: '一个月会员', app: '小店', buyer: 'kite', amount: '5.00', reason: '付了没到账', due: later(6 * 1440) };
+
+export type World = ReturnType<typeof fresh>;
+export const fresh = () => ({
+  user: { user: me, balance: '67.94', canMint: false, isAdmin: false, owed: null, held: null, notices: [], claims: [], disputes: 0, letters: 'on' } as Me,
+  packet: packet() as Packet | null, share: '2.68', live: false, square: SQUARE, ledger: LEDGER, more: false, credit,
+  sent: [{ ...item(CODE, '谢谢大家', 'yuki', '20.00', 8, 5), over: false, amount: null as string | null, at: ago(45) }, { ...item('nanf0001', '手慢无', 'yuki', '5.00', 5, 2), over: true, amount: null, at: ago(1500) }, { ...item('lant0001', '晚安', 'yuki', '8.88', 8, 0), over: true, amount: null, at: ago(4300) }],
+  got: [{ ...item('kite0001', '周末愉快', 'kite', '6.66', 6, 2), over: false, amount: '2.35' as string | null, at: ago(6) }, { ...item('lant0002', '新站开张，来踩踩', 'lan_tian', '100.00', 50, 31, { currency: 'ldc' }), over: false, amount: '1.72', at: ago(900) }],
+  merchant: { pid: null as string | null, unpaid: 0 },
+  connect: {
+    keys: [{ id: 'k1', name: 'lafish 红包站', tail: '3f9a', limit: '100.00' as string | null, at: ago(9000), usedAt: ago(30) as string | null }],
+    apps: [{ pid: 'drip_a_demo', name: '小店', homeUrl: 'https://shop.example', notifyUrl: 'https://shop.example/notify', returnUrl: 'https://shop.example/done', paid: 12, sum: '86.50' }],
+    tokens: [{ id: 't1', name: 'hb', tail: 'c07e', limit: '20.00' as string | null, usedAt: ago(3) as string | null }, { id: 't2', name: '只看看', tail: '91bd', limit: null, usedAt: null }],
+  },
+  orders: [{ id: 'o1', no: '20261224001', name: '一个月会员', amount: '5.00', status: 'paid', disputed: false, payer: 'doudou', at: ago(80), notified: true, note: null as string | null, retrying: false }, { id: 'o2', no: '20261223007', name: '一个月会员', amount: '5.00', status: 'paid', disputed: true, payer: 'kite', at: ago(1700), notified: false, note: 'HTTP 502' as string | null, retrying: true }],
+  pay: { name: '一个月会员', amount: '5.00', app: '小店', site: 'shop.example', owner: { username: lan.username, avatar: lan.avatar }, status: 'unpaid', expired: false, mine: false, own: false, back: null as string | null, canDispute: false, dispute: null as null | { reason: string; end: 'withdrawn' | 'refused' | 'refunded' | null; reply: string | null; due: string } },
+  admin: {
+    overview: { users: 109, usersToday: 12, packets: 38, packetsLive: 4, grabsToday: 57, inWallets: '1204.36', inPackets: '88.20', issued: '1292.56', keep: { total: '1348.31', available: '1200.00', wallets: '1204.36', packets: '88.20', sending: '43.00', disputed: '12.75', owed: '3.20' } },
+    users: [me, mori, lan, kite, dou, nan].map((u, i) => ({ ...u, trust: [2, 3, 1, 2, 4, 1][i], seenAt: ago(i * 47 + 2), balance: ['67.94', '320.15', '4.02', '88.80', '16.60', '0.00'][i], owed: i === 5 ? '3.20' : null as string | null })),
+    ledger: [{ id: 5, user: 'doudou', delta: '6.05', after: '16.60', kind: 'grab', ref: CODE, at: ago(4) }, { id: 4, user: 'mori', delta: '-20.00', after: '320.15', kind: 'send', ref: CODE, at: ago(5) }, { id: 3, user: 'kite', delta: '86.00', after: '88.80', kind: 'deposit', ref: null, at: ago(140) }, { id: 2, user: 'nanfeng', delta: '-12.75', after: '0.00', kind: 'dispute', ref: null, at: ago(600) }],
+    disputes: [{ userId: 6, username: 'nanfeng', gross: '100.00', owed: '3.20', at: ago(2000), released: false, crumbs: '0.08' as string | null, cut: false, more: 0, holders: [{ username: 'yuki', here: '6.05', gone: '0.00', held: '6.05' as string | null, path: ['doudou', 'yuki'] }, { username: 'kite', here: '3.18', gone: '1.40', held: '3.18', path: ['kite'] }] }],
+    letters: { ready: true, daily: 50, used: 3, waiting: 1, reachable: 41, users: 109, items: [{ id: 2, to: 'yuki', title: '有 6.05 雨额被冻结了', status: 'waiting', note: null, at: ago(3) }, { id: 1, to: 'lan_tian', title: '有人对「一个月会员」发起了争议', status: 'sent', note: null, at: ago(90) }] },
+    merchant: { pid: 'demo-client-id', hasSecret: true, feeIn: 14, feeOut: 14, dailyOut: '1200.00', min: '1.00', depositOn: true, withdrawOn: true, usedToday: '213.50', pendingOut: 0, blocked: null as 'mint_on' | 'minted' | null },
+  },
+});
+
+const GUEST: Me = { user: null };
+const no = (code: string, status = 409): never => { throw new ApiError(status, code); };
+const add = (a: string | undefined, b: number) => (Number(a ?? 0) + b).toFixed(2);
+const wait = (ms: number) => new Promise((ok) => setTimeout(ok, ms));
+const SECRET = 'demo'.repeat(16);
+
+type Rule = [method: string, path: RegExp, answer: (w: World, m: RegExpExecArray, body: any) => unknown];
+const RULES: Rule[] = [
+  ['GET', /^\/me$/, (w) => w.user],
+  ['POST', /^\/auth\/logout$/, (w) => { w.user = GUEST; return {}; }],
+  ['GET', /^\/(?:square|topic\/\d+)$/, (w) => ({ items: w.square })],
+  ['POST', /^\/lookup$/, (w, _, b) => ({ items: b.password === PASSWORD ? w.square.filter((x) => x.hasPassword) : [] })],
+  ['GET', /^\/packets\/\w+$/, (w) => w.packet ?? no('missing', 404)],
+  ['POST', /^\/packets\/\w+\/grab$/, (w, _, b) => {
+    const p = w.packet!;
+    if (p.mine) no('already');
+    if (p.hasPassword && b.password?.trim() !== PASSWORD) no('password');
+    if (!p.left) no('gone');
+    p.left--; p.mine = w.share;
+    p.takers = [{ username: me.username, avatar: me.avatar, amount: w.share, at: new Date().toISOString() }, ...p.takers];
+    if (p.currency === 'ldc') { p.pay = 'done'; return { amount: w.share, left: p.left, pay: 'done' }; }
+    w.user.balance = add(w.user.balance, Number(w.share));
+    return { amount: w.share, balance: w.user.balance, left: p.left };
+  }],
+  ['POST', /^\/packets\/\w+\/close$/, (w) => { w.packet!.over = true; w.user.balance = add(w.user.balance, 9.4); return { balance: w.user.balance }; }],
+  ['POST', /^\/packets\/\w+\/passwords$/, (w, _, b) => ({ count: (w.packet!.passwordCount = (w.packet!.passwordCount ?? 0) + b.passwords.length) })],
+  ['POST', /^\/packets\/\w+\/resume$/, (w) => { Object.assign(w.packet!, { paused: false, pausedWhy: null, unpaid: 0 }); return { paused: null, unpaid: 0, tried: 1 }; }],
+  ['POST', /^\/packets$/, (w, _, b) => {
+    if (b.currency !== 'ldc') w.user.balance = add(w.user.balance, -Number(b.total));
+    w.packet = packet({ title: b.title, total: Number(b.total).toFixed(2), count: b.count, left: b.count, kind: b.kind, rule: b.kind === 'lucky' ? b.rule ?? 'double' : null, spread: b.spread ?? null, currency: b.currency, sender: me, isSender: true, takers: [], fastest: null, luckiest: null, openAt: b.openAt ?? new Date().toISOString(), hasPassword: b.passwords.length > 0, passwordCount: b.passwords.length, minLevel: b.minLevel, tokensOk: b.tokensOk });
+    return { code: CODE, again: false };
+  }],
+  ['GET', /^\/mine$/, (w, m) => ({ items: m.input.includes('kind=got') ? w.got : w.sent, more: false })],
+  ['GET', /^\/wallet\/ledger$/, (w, m) => m.input.includes('before=') ? { items: [], more: false } : { items: w.ledger, more: w.more }],
+  ['GET', /^\/credit$/, (w) => w.credit],
+  ['POST', /^\/credit\/withdraw$/, (w, _, b) => { w.user.balance = add(w.user.balance, -Number(b.amount)); return { status: 'done', note: null, net: (Number(b.amount) * 0.86).toFixed(2) }; }],
+  ['POST', /^\/credit\/deposit$/, () => no('off')],
+  ['POST', /^\/letters$/, () => ({})],
+  ['GET', /^\/merchant$/, (w) => w.merchant],
+  ['POST', /^\/merchant$/, (w, _, b) => { w.merchant.pid = b.pid; return {}; }],
+  ['DELETE', /^\/merchant$/, (w) => { w.merchant.pid = null; return {}; }],
+  ['GET', /^\/connect$/, (w) => w.connect],
+  ['POST', /^\/keys$/, (w, _, b) => { w.connect.keys.unshift({ id: `k${Math.random()}`, name: b.name, tail: 'demo', limit: b.limit, at: ago(0), usedAt: null }); return { key: `drip_${SECRET}` }; }],
+  ['POST', /^\/tokens$/, (w, _, b) => { w.connect.tokens.unshift({ id: `t${Math.random()}`, name: b.name, tail: 'demo', limit: b.limit, usedAt: null }); return { token: `drip_pat_${SECRET}` }; }],
+  ['POST', /^\/(keys|tokens)\/(.+)$/, (w, m, b) => { const k = w.connect[m[1] as 'keys' | 'tokens'].find((x) => x.id === m[2]); if (k) k.limit = b.limit && Number(b.limit).toFixed(2); return {}; }],
+  ['DELETE', /^\/(keys|tokens)\/(.+)$/, (w, m) => { const l = w.connect[m[1] as 'keys' | 'tokens']; l.splice(l.findIndex((x) => x.id === m[2]), 1); return {}; }],
+  ['GET', /^\/apps\/\w+\/orders$/, (w) => ({ items: w.orders })],
+  ['POST', /^\/apps\/\w+\/notify\/\w+$/, (w) => { Object.assign(w.orders[1], { notified: true, note: null, retrying: false }); return { ok: true, note: null }; }],
+  ['POST', /^\/apps\/\w+\/refund\/\w+$/, (w) => { w.user.claims = []; w.user.notices = []; return {}; }],
+  ['POST', /^\/claims\/\w+\/refuse$/, (w) => { w.user.claims = []; return {}; }],
+  ['POST', /^\/apps\/\w+\/secret$/, () => ({ secret: SECRET })],
+  ['POST', /^\/apps$/, (w, _, b) => { w.connect.apps.unshift({ ...b, pid: 'drip_a_new', paid: 0, sum: '0.00' }); return { pid: 'drip_a_new', secret: SECRET }; }],
+  ['POST', /^\/apps\/(\w+)$/, (w, m, b) => { Object.assign(w.connect.apps.find((a) => a.pid === m[1]) ?? {}, b); return {}; }],
+  ['DELETE', /^\/apps\/(\w+)$/, (w, m) => { w.connect.apps = w.connect.apps.filter((a) => a.pid !== m[1]); return {}; }],
+  ['GET', /^\/pay\/\w+$/, (w) => w.pay],
+  ['POST', /^\/pay\/\w+$/, (w) => { w.user.balance = add(w.user.balance, -Number(w.pay.amount)); const back = location.href.split('#')[0] + '#'; Object.assign(w.pay, { status: 'paid', mine: true, back, canDispute: true }); return { back, balance: w.user.balance }; }],
+  ['POST', /^\/pay\/\w+\/dispute$/, (w, _, b) => { w.pay.dispute = { reason: b.reason, end: null, reply: null, due: later(7 * 1440) }; w.pay.canDispute = false; return {}; }],
+  ['DELETE', /^\/pay\/\w+\/dispute$/, (w) => { w.pay.dispute!.end = 'withdrawn'; return {}; }],
+  ['GET', /^\/admin\/overview$/, (w) => w.admin.overview],
+  ['GET', /^\/admin\/users$/, (w, m) => { const q = new URLSearchParams(m.input.split('?')[1]).get('q') ?? ''; return { items: w.admin.users.filter((u) => u.username.includes(q) || String(u.id) === q) }; }],
+  ['GET', /^\/admin\/ledger$/, (w) => ({ items: w.admin.ledger })],
+  ['POST', /^\/admin\/adjust$/, (w, _, b) => { const u = w.admin.users.find((x) => x.id === b.userId)!; const n = add(u.balance, Number(b.amount)); if (Number(n) < 0) no('balance'); u.balance = n; return { balance: n }; }],
+  ['GET', /^\/admin\/letters$/, (w) => w.admin.letters],
+  ['GET', /^\/admin\/disputes$/, (w) => ({ items: w.admin.disputes })],
+  ['POST', /^\/admin\/disputes\/(\w+)$/, (w, m) => { if (m[1] === 'rejected') w.admin.disputes = []; else w.admin.disputes[0].released = !w.admin.disputes[0].released; return {}; }],
+  ['GET', /^\/admin\/merchant$/, (w) => w.admin.merchant],
+  ['POST', /^\/admin\/merchant$/, (w, _, b) => { const { secret: _s, ...m } = b; return Object.assign(w.admin.merchant, m); }],
+  ['POST', /^\/admin\/merchant\/test$/, () => ({ ok: true, why: null })],
+];
+
+export function serve(w: World) {
+  const signedIn = w.user.user ? w.user : fresh().user;
+  demo.login = () => { w.user = signedIn; };
+  demo.answer = async (method, path, body) => {
+    await wait(method === 'GET' ? 60 : 350);
+    const [bare] = path.split('?');
+    for (const [m, re, f] of RULES) {
+      const hit = m === method ? re.exec(bare) : null;
+      if (hit) { hit.input = path; return f(w, hit, body ?? {}); }
+    }
+    return no('missing', 404);
+  };
+  // 实时: somebody else keeps grabbing while the page is open.
+  const crowd = [nan, mori, kite, lan, dou];
+  window.WebSocket = class {
+    onmessage: ((e: { data: string }) => void) | null = null; onopen: (() => void) | null = null; onclose: (() => void) | null = null;
+    timer = setInterval(() => {
+      const p = w.packet, who = crowd.find((c) => c.username !== p?.sender.username && !p?.takers.some((x) => x.username === c.username));
+      if (!p || !w.live || p.over || p.paused || p.left < 2 || !who || +new Date(p.openAt) > Date.now()) return;
+      p.left--;
+      const t = { username: who.username, avatar: who.avatar, amount: (0.3 + Math.random() * 3).toFixed(2), at: new Date().toISOString(), ms: Date.now() - +new Date(p.openAt) };
+      p.takers = [t, ...p.takers];
+      this.onmessage?.({ data: JSON.stringify({ left: p.left, taker: t }) });
+    }, 3500);
+    close() { clearInterval(this.timer); }
+  } as any;
+}

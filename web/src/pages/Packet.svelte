@@ -180,7 +180,7 @@
       </div>
       {#if !mine}
         {#if canGrab && session.me?.user}
-          <button class="coin" onclick={take} disabled={busy || (p.hasPassword && !pw.trim())} aria-label={t('拆红包')}><span class="face">{t('拆')}</span></button>
+          <button class="coin" onclick={take} disabled={busy || (p.hasPassword && !pw.trim())} aria-label={t('拆红包')}><span class={['face', { small: t('拆').length > 1 }]}>{t('拆')}</span></button>
         {:else}
           <span class="coin still"><span class="face small">{p.over ? t('结束') : p.left === 0 ? t('抢完') : p.paused ? t('暂停') : ldc && p.isSender ? t('已发') : openIn > 0 ? t('等等') : t('拆')}</span></span>
         {/if}

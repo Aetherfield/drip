@@ -2,7 +2,16 @@ export class ApiError extends Error {
   constructor(public status: number, public code: string) { super(code); }
 }
 
-export async function api<T>(path: string, init?: { method?: string; body?: unknown }): Promise<T> {
+type Init = { method?: string; body?: unknown };
+/** The UI preview (/ui/…, see demo/): the real pages, answered from memory instead of by the server. */
+export const demo = {
+  on: /^\/ui\/./.test(location.pathname),
+  answer: (async () => { throw new ApiError(500, 'server'); }) as (method: string, path: string, body: any) => Promise<unknown>,
+  login: () => {},
+};
+
+export async function api<T>(path: string, init?: Init): Promise<T> {
+  if (demo.on) return structuredClone(await demo.answer(init?.method ?? (init?.body ? 'POST' : 'GET'), path, init?.body)) as T;
   const res = await fetch(`/api${path}`, {
     method: init?.method ?? (init?.body ? 'POST' : 'GET'),
     headers: init?.body ? { 'Content-Type': 'application/json' } : undefined,
@@ -36,7 +45,7 @@ export type Packet = {
 export type SquareItem = { code: string; currency: 'drip' | 'ldc'; kind: 'lucky' | 'equal'; title: string; total: string; count: number; left: number; openAt: string; sender: string; hasPassword: boolean; minLevel: number };
 
 /** Shown inside another site: nobody can be logged in here, so logging in means opening Drip itself. */
-export const embedded = (() => { try { return window.self !== window.top; } catch { return true; } })();
+export const embedded = !demo.on && (() => { try { return window.self !== window.top; } catch { return true; } })();
 
 export function loginUrl(back = location.pathname) {
   return `/api/auth/login?back=${encodeURIComponent(back)}`;
@@ -46,7 +55,7 @@ export function loginUrl(back = location.pathname) {
 export function avatar(url: string | null, size = 96) {
   if (!url) return null;
   const u = url.replace('{size}', String(size));
-  return u.startsWith('http') ? u : `https://linux.do${u}`;
+  return /^(http|data:image\/svg)/.test(u) ? u : `https://linux.do${u}`;
 }
 
 /** The /credit answer: whether 转入/转出 are open, what they cost, and my recent orders. */

@@ -109,6 +109,7 @@
 
 <style>
   .bal { margin: 4px 0 20px; }
+  .older { width: 100%; margin-top: 12px; }
   .acts { display: flex; gap: 10px; flex-wrap: wrap; }
   .grow { flex: 1; display: flex; flex-direction: column; min-width: 0; }
   .frozen { margin: 16px 0 0; padding: 14px 16px; border-radius: var(--r-card); background: color-mix(in srgb, var(--red) 12%, var(--card)); font-size: 15px; }

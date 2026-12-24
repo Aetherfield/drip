@@ -23,6 +23,8 @@ export async function setLang(pick: Pick) {
   dispatchEvent(new Event('drip:lang'));
 }
 
+addEventListener('storage', async (e) => { if (e.key === KEY) { await useLang(); dispatchEvent(new Event('drip:lang')); } });
+
 export function t(key: string, ...values: unknown[]): string {
   const s = words[key] ?? key.split('##')[0];
   return values.length ? s.replace(/\{(\d)\}/g, (_, i) => String(values[Number(i)] ?? '')) : s;

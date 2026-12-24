@@ -5,6 +5,7 @@ import { reduced } from './motion';
 const KEY = 'drip.pointer';
 const mouse = () => matchMedia('(hover: hover) and (pointer: fine)').matches && !matchMedia('(forced-colors: active)').matches;
 export const pointer = $state({ on: (() => { try { return localStorage.getItem(KEY) !== 'off'; } catch { return true; } })(), possible: mouse() && !reduced() });
+addEventListener('storage', (e) => { if (e.key === KEY) pointer.on = e.newValue !== 'off'; });
 export function setPointer(on: boolean) {
   pointer.on = on;
   try { on ? localStorage.removeItem(KEY) : localStorage.setItem(KEY, 'off'); } catch {}
@@ -34,8 +35,9 @@ export function startPointer(dot: HTMLElement): () => void {
     const at = (px: number, py: number) => {
       const el = document.elementFromPoint(px, py)?.closest<HTMLElement>(CONTROL) ?? null;
       if (!el || el.matches(':disabled') || el.closest('[inert]')) return null;
-      const r = el.getBoundingClientRect();
-      return r.width <= MAX_W && r.height <= MAX_H ? el : null;
+      // An icon with its name under it: the icon is what the pointer takes the shape of.
+      const t = el.querySelector<HTMLElement>('[data-snap]') ?? el, r = t.getBoundingClientRect();
+      return r.width <= MAX_W && r.height <= MAX_H ? t : null;
     };
     const here = at(x, y);
     if (here || document.elementFromPoint(x, y)?.closest(TEXT)) return here;
@@ -122,11 +124,13 @@ export function startPointer(dot: HTMLElement): () => void {
   const scroll = () => { if (shown) change(look); };
   /** `quiet`: keep the system arrow away too. */
   function hide(quiet: unknown = false) { shown = false; down = false; letGo(); text = null; if (quiet !== true) root.classList.remove('ipad-pointer'); wake(); }
+  // A framed page draws its own pointer.
+  const over = (e: PointerEvent) => { if (e.target instanceof HTMLIFrameElement) hide(); };
   const out = (e: PointerEvent) => { if (!e.relatedTarget) hide(); };
 
   // Pulled in from just outside: the click lands beside the control, but it was meant for it.
   const click = (e: MouseEvent) => {
-    if (!snap || !e.isTrusted || !e.detail || !shown || snap.contains(e.target as Node)) return;
+    if (!snap || !e.isTrusted || !e.detail || !shown || (snap.closest(CONTROL) ?? snap).contains(e.target as Node)) return;
     e.preventDefault(); e.stopPropagation();
     snap.click();
   };
@@ -135,11 +139,11 @@ export function startPointer(dot: HTMLElement): () => void {
   addEventListener('click', click, true); addEventListener('keydown', typed, true);
   addEventListener('pointermove', move, o); addEventListener('pointerdown', press, o);
   addEventListener('pointerup', release, o); addEventListener('pointercancel', release, o);
-  addEventListener('scroll', scroll, o); addEventListener('blur', hide); document.addEventListener('pointerout', out);
+  addEventListener('scroll', scroll, o); addEventListener('blur', hide); document.addEventListener('pointerout', out); document.addEventListener('pointerover', over);
   return () => {
     removeEventListener('click', click, true); removeEventListener('keydown', typed, true); cancelAnimationFrame(raf); letGo(); root.classList.remove('ipad-pointer');
     removeEventListener('pointermove', move, o); removeEventListener('pointerdown', press, o);
     removeEventListener('pointerup', release, o); removeEventListener('pointercancel', release, o);
-    removeEventListener('scroll', scroll, o); removeEventListener('blur', hide); document.removeEventListener('pointerout', out);
+    removeEventListener('scroll', scroll, o); removeEventListener('blur', hide); document.removeEventListener('pointerout', out); document.removeEventListener('pointerover', over);
   };
 }

@@ -44,6 +44,10 @@
 
 个人令牌能让自己的程序看、领、发红包，见 [docs/api.md](docs/api.md)。
 
+## UI 预览
+
+[drip.abnt.it/ui](https://drip.abnt.it/ui) 不用登录就能看到每个页面的每种状态。框里跑的是真页面，数据来自 `web/src/demo/world.ts`。加了新状态，就在 `web/src/demo/scenes.ts` 里添一行。
+
 ## 本地跑
 
 ```sh

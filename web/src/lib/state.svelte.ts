@@ -1,5 +1,5 @@
 import { flushSync } from 'svelte';
-import { api, embedded, type Me } from './api';
+import { api, demo, embedded, type Me } from './api';
 import { reduced } from './motion';
 
 export const session = $state<{ me: Me | null; loading: boolean }>({ me: null, loading: true });
@@ -18,20 +18,25 @@ function swapTo(path: string, top: boolean) {
 }
 /** `from`: the thing on this page that becomes the envelope on the next one. */
 export function go(path: string, from?: HTMLElement | null) {
-  if (path === location.pathname) return;
-  history.pushState(null, '', path);
+  if (path === route.path) return;
+  if (!demo.on) history.pushState(null, '', path);
   if (from && path.startsWith('/r/')) from.style.viewTransitionName = 'packet';
   swapTo(path, true);
 }
 
-// Appearance: 'system' | 'light' | 'dark'
+export type Theme = 'system' | 'light' | 'dark';
 export const theme = $state({ value: (() => { try { return localStorage.getItem('drip.theme') ?? 'system'; } catch { return 'system'; } })() });
-export function setTheme(v: 'system' | 'light' | 'dark') {
-  theme.value = v;
+export function setTheme(v: Theme) {
   try { v === 'system' ? localStorage.removeItem('drip.theme') : localStorage.setItem('drip.theme', v); } catch {}
+  showTheme(v);
+}
+function showTheme(v: Theme) {
+  theme.value = v;
   if (v === 'system') delete document.documentElement.dataset.theme;
   else document.documentElement.dataset.theme = v;
 }
+// Changed in another tab or in the frame around this page.
+addEventListener('storage', (e) => { if (e.key === 'drip.theme') showTheme(e.newValue === 'light' || e.newValue === 'dark' ? e.newValue : 'system'); });
 addEventListener('popstate', () => swapTo(location.pathname, false));
 
 addEventListener('pageshow', () => delete document.documentElement.dataset.leaving);
@@ -45,6 +50,7 @@ addEventListener('click', (e) => {
   const a = (e.target as Element | null)?.closest?.('a');
   if (!a || a.target || a.hasAttribute('download')) return;
   const href = a.getAttribute('href');
+  if (demo.on && href?.startsWith('/api/auth/login')) { e.preventDefault(); demo.login(); refreshMe(); return; }
   if (embedded && href?.startsWith('/api/auth/login')) {
     e.preventDefault();
     window.open(location.href, '_blank', 'noopener');

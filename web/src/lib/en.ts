@@ -131,4 +131,12 @@ export const en: Record<string, string> = {
   '你的信任等级不够。刚升级的话，重新登录一次': 'Your trust level is too low. If it just went up, log in again', '发的人不让程序领': 'The sender does not allow programs', ' · {0} 级以上': ' · level {0}+', '这个红包要 LINUX DO 信任等级 {0} 级以上。刚升级的话，重新登录一次就行。': 'This needs LINUX DO trust level {0} or higher. If yours just went up, log in again.',
   '再点一次，结束红包': 'Tap again to end it', '提前结束': 'End early', '结束后没人能再抢，已经抢到的照付。': 'Nobody can grab after that. Shares already grabbed are still paid.', '结束后没人能再抢，剩下的立刻退回雨额。': 'Nobody can grab after that, and what is left returns to your drops at once.',
   '再往前': 'Earlier', '我的红包 · Drip': 'My packets · Drip', '我的红包': 'My packets', '我发的和我抢到的': 'Sent and grabbed', '我发的': 'Sent', '我抢到的': 'Grabbed', '已结束，抢走 {0} / {1} 份': 'Over, {0} of {1} taken', '还没发过红包。': 'You have not sent any yet.', '还没抢到过红包。': 'You have not grabbed any yet.',
+
+  // Preview
+  '设置': 'Settings', 'UI 预览 · Drip': 'UI preview · Drip', 'UI 预览': 'UI preview', '每个框都是真页面，数据是假的，随便点。不用登录，也不会动到真账。': 'Every frame is the real page with made-up data. Tap anything: no login, and no real balance is touched.', '框的大小': 'Frame size', '手机': 'Phone', '电脑': 'Desktop', '分组': 'Groups', '零件': 'Parts', '单独打开': 'Open', '预览，都是假数据 · 看全部': 'Preview with made-up data · See all',
+  '按钮': 'Buttons', '主要': 'Primary', '普通': 'Plain', '危险': 'Dangerous', '不能点': 'Disabled', '出错时会抖': 'Shakes on errors', '选择': 'Choices', '开关': 'Switch', '数字': 'Numbers', '换一个数': 'Another number', '换一个词': 'Another word', '文字': 'Text', '大标题': 'Large title', '标题': 'Title', '小标题': 'Headline', '正文': 'Body', '说明': 'Subhead', '注脚': 'Footnote', '颜色': 'Colors', '再显示': 'Show again', '读取中': 'Loading', '图标': 'Icons',
+  '首页和菜单': 'Home and menu', '首页': 'Home', '首页，没登录': 'Home, logged out', '头像菜单': 'Account menu', '设置，没登录': 'Settings, logged out', '广场，空的': 'Square, empty', '找不到页面': 'Page not found',
+  '能抢，有人在抢': 'Open, others grabbing', '要口令：{0}': 'Passphrase: {0}', '还没开抢': 'Not open yet', '抢到了': 'Grabbed', '过期了': 'Expired', '等级不够': 'Level too low', '没登录': 'Logged out', 'LDC 红包': 'LDC packet', 'LDC，等着补发': 'LDC, waiting to be paid', 'LDC，我付不出去了': 'LDC, I cannot pay',
+  '发雨额': 'Send drops', '发 LDC，没配商户': 'Send LDC, no merchant', '还没发过': 'None sent yet', '余额和流水': 'Balance and ledger', '被冻结，还有争议要处理': 'Frozen, with a dispute to answer', '自己有争议没还清': 'Owing after a dispute', '新用户': 'New user',
+  '付款': 'Payment', '订单过期': 'Order expired', '接入和商户': 'Connections and merchant', '只显示一次的密钥': 'Secret shown once', 'LDC 商户，没填': 'LDC merchant, not set', 'LDC 商户，填好了': 'LDC merchant, set',
 };

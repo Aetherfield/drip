@@ -1,10 +1,9 @@
 <script lang="ts">
-  import { lang, setLang, t, type Pick } from './i18n.svelte';
+  import { t } from './i18n.svelte';
   import Icon from './Icon.svelte';
-  import Seg from './Seg.svelte';
+  import Settings from './Settings.svelte';
   import { api, avatar } from './api';
-  import { session, refreshMe, go, theme, setTheme } from './state.svelte';
-  import { pointer, setPointer } from './snap.svelte';
+  import { session, refreshMe, go } from './state.svelte';
 
   let open = $state(false);
   let root = $state<HTMLDivElement>();
@@ -25,16 +24,16 @@
     await refreshMe();
     go('/');
   }
-  const THEMES = [['system', t('跟随系统')], ['light', t('浅色')], ['dark', t('深色')]] as const;
 </script>
 
-{#if me}
 <div class="wrap" bind:this={root}>
-  <button class="me" aria-label={t('我的')} aria-haspopup="menu" aria-expanded={open} onclick={() => (open = !open)}>
+  {#if me}<button class="me" aria-label={t('我的')} aria-haspopup="menu" aria-expanded={open} onclick={() => (open = !open)}>
     {#if avatar(me.avatar)}<img src={avatar(me.avatar)} alt="" />{:else}{me.username[0]}{/if}
   </button>
+  {:else}<button class="me" aria-label={t('设置')} aria-haspopup="menu" aria-expanded={open} onclick={() => (open = !open)}><Icon icon="gear" size={20} /></button>{/if}
   {#if open}
     <div class="panel" role="menu">
+      {#if me}
       <div class="head">
         {#if avatar(me.avatar, 96)}<img src={avatar(me.avatar, 96)} alt="" />{:else}<span class="ph">{me.username[0]}</span>{/if}
         <span class="who"><span class="headline">{me.name || me.username}</span><span class="footnote">@{me.username}</span></span>
@@ -50,23 +49,14 @@
           <button role="menuitem" class="rise" style="--i:4" onclick={() => nav('/admin')}><Icon icon="gauge" size={16} /><span>{t('管理后台')}</span><span class="path num">/admin</span></button>
         {/if}
       </div>
-      <div class="theme">
-        <span class="subhead">{t('外观')}</span>
-        <Seg small label={t('外观')} value={theme.value as 'system' | 'light' | 'dark'} options={THEMES} onpick={setTheme} />
-      </div>
-      <div class="theme">
-        <span class="subhead">{t('语言')}</span>
-        <Seg small label={t('语言')} value={lang.pick} options={[['system', t('跟随系统')], ['zh', '中文'], ['en', 'English']] as [Pick, string][]} onpick={setLang} />
-      </div>
-      {#if pointer.possible}<div class="theme">
-        <span class="subhead">{t('鼠标')}</span>
-        <Seg small label={t('鼠标')} value={pointer.on ? 'ipad' : 'system'} options={[['ipad', t('吸附')], ['system', t('系统')]]} onpick={(v) => setPointer(v === 'ipad')} />
-      </div>{/if}
+      {/if}
+      <Settings />
+      {#if me}
       <button class="logout" role="menuitem" onclick={logout}><Icon icon="exit" size={15} />{t('退出登录')}</button>
+      {/if}
     </div>
   {/if}
 </div>
-{/if}
 
 <style>
   .wrap { position: relative; display: flex; }
@@ -89,6 +79,5 @@
   .items button span:nth-of-type(1) { flex: 1; }
   .items :global(svg) { color: var(--label2); }
   .path { font-size: 12px; font-weight: 500; color: var(--label2); }
-  .theme { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 12px; }
   .logout { color: var(--red); }
 </style>

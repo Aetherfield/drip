@@ -45,6 +45,7 @@
     <UserMenu />
   {:else if !session.loading}
     <a href={loginUrl()} class="pill login">{embedded ? t('在 Drip 打开') : t('用 LINUX DO 登录')}</a>
+    <UserMenu />
   {/if}
 </header>
 

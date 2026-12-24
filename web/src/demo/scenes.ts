@@ -1,0 +1,78 @@
+import { t } from '../lib/i18n.svelte';
+import { CLAIM, CODE, NOTICE, PASSWORD, PAY_ID, PEOPLE, ago, later, packet, type World } from './world';
+
+export type Scene = { id: string; name: string; path: string; set?: (w: World) => void; /** Clicked in turn once the page is there. */ click?: string[] };
+export type Group = { name: string; scenes: Scene[] };
+
+const out = (w: World) => { w.user = { user: null }; };
+const boss = (w: World) => { w.user.isAdmin = true; w.user.disputes = 1; };
+const mineSender = { isSender: true, sender: PEOPLE.me };
+const R = `/r/${CODE}`, P = `/pay/${PAY_ID}`;
+const tab = (n: number) => `.seg [role=radio]:nth-of-type(${n})`;
+
+/** Built when asked, so the names come in the language of the moment. */
+export const groups = (): Group[] => [
+  { name: t('首页和菜单'), scenes: [
+    { id: 'home', name: t('首页'), path: '/' },
+    { id: 'home-out', name: t('首页，没登录'), path: '/', set: out },
+    { id: 'menu', name: t('头像菜单'), path: '/', set: (w) => { w.user.isAdmin = true; }, click: ['button.me'] },
+    { id: 'menu-out', name: t('设置，没登录'), path: '/', set: out, click: ['button.me'] },
+    { id: 'square', name: t('广场'), path: '/square' },
+    { id: 'square-empty', name: t('广场，空的'), path: '/square', set: (w) => { w.square = []; } },
+    { id: 'lost', name: t('找不到页面'), path: '/nowhere' },
+  ] },
+  { name: t('红包'), scenes: [
+    { id: 'packet', name: t('能抢，有人在抢'), path: R, set: (w) => { w.live = true; } },
+    { id: 'packet-password', name: t('要口令：{0}', PASSWORD), path: R, set: (w) => { w.packet = packet({ hasPassword: true, hint: '一楼最后一句' }); } },
+    { id: 'packet-wait', name: t('还没开抢'), path: R, set: (w) => { w.packet = packet({ openAt: later(3), left: 8, takers: [], fastest: null, luckiest: null }); } },
+    { id: 'packet-mine', name: t('抢到了'), path: R, set: (w) => { w.packet = packet({ mine: '3.18', left: 4 }); } },
+    { id: 'packet-gone', name: t('抢完了'), path: R, set: (w) => { w.packet = packet({ left: 0 }); } },
+    { id: 'packet-over', name: t('过期了'), path: R, set: (w) => { w.packet = packet({ over: true }); } },
+    { id: 'packet-level', name: t('等级不够'), path: R, set: (w) => { w.packet = packet({ minLevel: 3, tooLow: true }); } },
+    { id: 'packet-out', name: t('没登录'), path: R, set: out },
+    { id: 'packet-sender', name: t('我发的'), path: R, set: (w) => { w.packet = packet({ ...mineSender, hasPassword: true, passwordCount: 3 }); } },
+    { id: 'packet-missing', name: t('找不到这个红包'), path: R, set: (w) => { w.packet = null; } },
+    { id: 'ldc', name: t('LDC 红包'), path: R, set: (w) => { w.packet = packet({ currency: 'ldc', kind: 'equal', rule: null }); w.share = '2.50'; } },
+    { id: 'ldc-late', name: t('LDC，等着补发'), path: R, set: (w) => { w.packet = packet({ currency: 'ldc', mine: '2.50', pay: 'failed', left: 4 }); } },
+    { id: 'ldc-paused', name: t('LDC，我付不出去了'), path: R, set: (w) => { w.packet = packet({ ...mineSender, currency: 'ldc', paused: true, pausedWhy: '余额不足', unpaid: 1 }); } },
+  ] },
+  { name: t('发红包'), scenes: [
+    { id: 'send', name: t('发雨额'), path: '/send' },
+    { id: 'send-ldc', name: t('发 LDC，没配商户'), path: '/send', click: [tab(2)] },
+    { id: 'send-out', name: t('没登录'), path: '/send', set: out },
+    { id: 'mine', name: t('我发的'), path: '/mine' },
+    { id: 'mine-got', name: t('我抢到的'), path: '/mine', click: [tab(2)] },
+    { id: 'mine-empty', name: t('还没发过'), path: '/mine', set: (w) => { w.sent = []; w.got = []; } },
+  ] },
+  { name: t('雨额'), scenes: [
+    { id: 'wallet', name: t('余额和流水'), path: '/wallet', set: (w) => { w.more = true; } },
+    { id: 'wallet-in', name: t('转入'), path: '/wallet', click: ['.acts button'] },
+    { id: 'wallet-out', name: t('转出'), path: '/wallet', click: ['.acts button:last-child'] },
+    { id: 'wallet-held', name: t('被冻结，还有争议要处理'), path: '/wallet', set: (w) => { w.user.held = w.credit.held = '6.05'; w.user.notices = [NOTICE]; w.user.claims = [CLAIM]; } },
+    { id: 'wallet-owed', name: t('自己有争议没还清'), path: '/wallet', set: (w) => { w.user.balance = '0.00'; w.user.owed = '12.75'; } },
+    { id: 'wallet-new', name: t('新用户'), path: '/wallet', set: (w) => { w.user.balance = '0.00'; w.user.letters = 'relogin'; w.ledger = []; } },
+  ] },
+  { name: t('付款'), scenes: [
+    { id: 'pay', name: t('确认付款'), path: P },
+    { id: 'pay-short', name: t('雨额不够'), path: P, set: (w) => { w.user.balance = '1.20'; } },
+    { id: 'pay-done', name: t('付好了'), path: P, set: (w) => { Object.assign(w.pay, { status: 'paid', mine: true, canDispute: true, back: `${location.origin}/ui/pay-done#` }); } },
+    { id: 'pay-dispute', name: t('争议中'), path: P, set: (w) => { Object.assign(w.pay, { status: 'paid', mine: true, dispute: { reason: '付了没到账', end: null, reply: null, due: later(6 * 1440) } }); } },
+    { id: 'pay-refused', name: t('卖家拒绝了争议'), path: P, set: (w) => { Object.assign(w.pay, { status: 'paid', mine: true, dispute: { reason: '付了没到账', end: 'refused', reply: '已经开通了，重新登录就能看到', due: ago(60) } }); } },
+    { id: 'pay-expired', name: t('订单过期'), path: P, set: (w) => { w.pay.expired = true; } },
+  ] },
+  { name: t('接入和商户'), scenes: [
+    { id: 'keys', name: t('密钥##tab'), path: '/connect' },
+    { id: 'apps', name: t('收款应用'), path: '/connect', click: [tab(2)] },
+    { id: 'tokens', name: t('令牌##tab'), path: '/connect', click: [tab(3)] },
+    { id: 'secret', name: t('只显示一次的密钥'), path: '/connect', click: ['form .btn-dark'] },
+    { id: 'merchant', name: t('LDC 商户，没填'), path: '/merchant' },
+    { id: 'merchant-set', name: t('LDC 商户，填好了'), path: '/merchant', set: (w) => { w.merchant.pid = 'demo-client-id'; } },
+  ] },
+  { name: t('管理后台'), scenes: [
+    { id: 'admin', name: t('总览'), path: '/admin', set: boss },
+    { id: 'admin-users', name: t('用户'), path: '/admin', set: boss, click: [tab(2)] },
+    { id: 'admin-ledger', name: t('流水'), path: '/admin', set: boss, click: [tab(3)] },
+    { id: 'admin-disputes', name: t('争议##tab'), path: '/admin', set: boss, click: [tab(4)] },
+    { id: 'admin-merchant', name: t('商户'), path: '/admin', set: boss, click: [tab(5)] },
+  ] },
+];

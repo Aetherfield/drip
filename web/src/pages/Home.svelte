@@ -152,10 +152,10 @@
   </form>
 
   <nav class="actions" aria-label={t('快捷入口')}>
-    <a href="/square" class="rise" style="--i:2"><span class="circle glass"><Icon icon="grid" size={22} /></span>{t('广场')}</a>
-    <a href="/send" class="rise" style="--i:3"><span class="circle glass"><Icon icon="plus" size={22} /></span>{t('发红包')}</a>
-    <a href="/wallet" class="rise" style="--i:4"><span class="circle glass"><Icon icon="drop" size={22} /></span>{t('雨额')}</a>
-    <a href="/wallet" class="rise" style="--i:5"><span class="circle glass"><Icon icon="history" size={22} /></span>{t('记录')}</a>
+    <a href="/square" class="rise" style="--i:2"><span class="circle glass" data-snap><Icon icon="grid" size={22} /></span>{t('广场')}</a>
+    <a href="/send" class="rise" style="--i:3"><span class="circle glass" data-snap><Icon icon="plus" size={22} /></span>{t('发红包')}</a>
+    <a href="/wallet" class="rise" style="--i:4"><span class="circle glass" data-snap><Icon icon="drop" size={22} /></span>{t('雨额')}</a>
+    <a href="/wallet" class="rise" style="--i:5"><span class="circle glass" data-snap><Icon icon="history" size={22} /></span>{t('记录')}</a>
   </nav>
 </main>
 
@@ -198,6 +198,6 @@
   .actions { display: flex; gap: 8px 10px; flex-wrap: wrap; justify-content: center; }
   .actions a { display: flex; flex-direction: column; align-items: center; gap: 8px; width: 74px; font-size: 13px; font-weight: 500; }
   .circle { width: 60px; height: 60px; border-radius: 30px; display: inline-flex; align-items: center; justify-content: center; transition: transform 0.4s cubic-bezier(0.3, 1.7, 0.4, 1); }
-  @media (hover: hover) { .actions a:hover .circle { transform: translateY(-4px); } }
+  @media (hover: hover) { :global(html:not(.ipad-pointer)) .actions a:hover .circle { transform: translateY(-4px); } }
   .actions a:active .circle { transform: scale(0.88); }
 </style>

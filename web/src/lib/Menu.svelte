@@ -9,7 +9,7 @@
   let open = $state(false);
   let up = $state(false);
   let box = $state<HTMLElement>(), list = $state<HTMLElement>();
-  const now = $derived(values ? options.filter(([v]) => values!.includes(v)).map(([, name]) => name).join(t('、')) || none : options.find(([v]) => v === value)?.[1] ?? '');
+  const now = $derived(values ? (values.length > 2 ? t('{0} 家', values.length) : options.filter(([v]) => values!.includes(v)).map(([, name]) => name).join(t('、')) || none) : options.find(([v]) => v === value)?.[1] ?? '');
   const ticked = (v: T) => (values ? values.includes(v) : v === value);
 
   async function show() {

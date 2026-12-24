@@ -1,11 +1,11 @@
-// 人机验证 on the page. All three end the same way: a pass from the server, for this 红包 only (worker/human.ts).
+// 人机验证 on the page. They all end the same way: a pass from the server, for this 红包 only (worker/human.ts).
 // Loaded only when a 红包 asks for it.
 import hashwx from '@cap.js/wasm/browser/hashwx.wasm?url';
 import { api, demo } from './api';
 import { lang } from './i18n.svelte';
 
-export const NAMES = { cap: 'Cap', turnstile: 'Turnstile', hcaptcha: 'hCaptcha' } as const;
-export type Human = { kind: 'cap' | 'turnstile' | 'hcaptcha'; key: string | null };
+export const NAMES = { cap: 'Cap', turnstile: 'Turnstile', hcaptcha: 'hCaptcha', recaptcha: 'reCAPTCHA', geetest: '极验', prosopo: 'Prosopo' } as const;
+export type Human = { kind: keyof typeof NAMES; key: string | null };
 /** How far one is. `tap`: it wants something from the person; `open` lays it before them, where it is not on the page already. `p`: 0–1, where the service tells. */
 export type State = { at: 'run' | 'tap' | 'ok' | 'bad'; p?: number; open?: () => void };
 type Tell = (s: State) => void;
@@ -18,7 +18,7 @@ function script(src: string, ready?: string): Promise<void> {
   if (!p) {
     p = new Promise<void>((ok, no) => {
       const s = document.createElement('script');
-      s.src = src; s.async = true; if (ready) Object.assign(window, { [ready]: ok }); else s.onload = () => ok(); s.onerror = () => { loaded.delete(src); s.remove(); no(new Error('script')); };
+      s.src = src; s.async = true; if (src.startsWith('https://js.prosopo.io/')) s.type = 'module'; if (ready) Object.assign(window, { [ready]: ok }); else s.onload = () => ok(); s.onerror = () => { loaded.delete(src); s.remove(); no(new Error('script')); };
       document.head.append(s);
     });
     loaded.set(src, p);
@@ -27,7 +27,9 @@ function script(src: string, ready?: string): Promise<void> {
 }
 const dark = () => { const t = document.documentElement.dataset.theme; return t ? t === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches; };
 type Outside = { render: (el: HTMLElement, o: object) => string; remove: (id: string) => void; close?: (id: string) => void; execute: (id: string, o: { async: true }) => Promise<{ response: string }>; ready?: (f: () => void) => void };
-const outside = (name: 'turnstile' | 'hcaptcha') => (window as unknown as Record<string, Outside>)[name];
+const outside = <T = Outside>(name: string) => (window as unknown as Record<string, T>)[name];
+/** A place of its own in the box, for one that stands on the page. */
+const slab = (box: HTMLElement) => { const el = box.appendChild(document.createElement('div')); el.style.cssText = 'display: flex; justify-content: center; margin-bottom: 12px'; return el; };
 
 async function cap(code: string, tell: Tell): Promise<string> {
   Object.assign(window, { CAP_CUSTOM_HASHWX_URL: hashwx, CAP_SILENT: true, CAP_DISABLE_HAPTICS: true });
@@ -79,9 +81,51 @@ async function hcaptcha(key: string, box: HTMLElement, tell: Tell): Promise<stri
   } finally { sheet.show(false); setTimeout(() => { try { hc.remove(id); } catch {} unmount(sheet); el.remove(); }, 350); }
 }
 
+/** The one with the box to tick. It cannot begin by itself, so it wants the person from the start. */
+async function recaptcha(key: string, box: HTMLElement, tell: Tell): Promise<string> {
+  // recaptcha.net is Google's own second address, for where google.com does not open.
+  await script(`https://www.recaptcha.net/recaptcha/api.js?render=explicit&onload=recaptchaReady&hl=${lang.now === 'zh' ? 'zh-CN' : 'en'}`, 'recaptchaReady');
+  const el = slab(box);
+  try {
+    return await new Promise<string>((ok, no) => {
+      outside<{ render: (el: HTMLElement, o: object) => number }>('grecaptcha').render(el, { sitekey: key, theme: dark() ? 'dark' : 'light', callback: ok, 'error-callback': () => no(new Error('script')) });
+      tell({ at: 'tap' });
+    });
+  } finally { el.remove(); }
+}
+type Geetest = { onReady: (f: () => void) => Geetest; onSuccess: (f: () => void) => Geetest; onClose: (f: () => void) => Geetest; onError: (f: (e: { msg?: string }) => void) => Geetest; showCaptcha: () => void; getValidate: () => object | false; destroy: () => void };
+/** Slides up over the page by itself, once asked for. */
+async function geetest(key: string, tell: Tell): Promise<string> {
+  await script('https://static.geetest.com/v4/gt4.js');
+  let g: Geetest | undefined;
+  try {
+    return await new Promise<string>((ok, no) => {
+      const bad = (e: { msg?: string }) => no(new Error(e?.msg || 'geetest'));
+      outside<(o: object, f: (g: Geetest) => void) => void>('initGeetest4')({ captchaId: key, product: 'bind', protocol: 'https://', hideSuccess: true, language: lang.now === 'zh' ? 'zho' : 'eng', onError: bad }, (x) => {
+        g = x;
+        x.onReady(() => tell({ at: 'tap', open: () => x.showCaptcha() })).onSuccess(() => { const v = x.getValidate(); v ? ok(JSON.stringify(v)) : no(new Error('geetest')); }).onClose(() => no(new Error('closed'))).onError(bad);
+      });
+    });
+  } finally { try { g?.destroy(); } catch {} }
+}
+async function prosopo(key: string, box: HTMLElement, tell: Tell): Promise<string> {
+  await script('https://js.prosopo.io/js/procaptcha.bundle.js');
+  const el = slab(box);
+  try {
+    return await new Promise<string>((ok, no) => {
+      const bad = () => no(new Error('prosopo'));
+      outside<{ render: (el: HTMLElement, o: object) => unknown }>('procaptcha').render(el, { siteKey: key, theme: dark() ? 'dark' : 'light', language: lang.now === 'zh' ? 'zh-CN' : 'en', callback: ok, 'failed-callback': bad, 'error-callback': bad });
+      tell({ at: 'tap' });
+    });
+  } finally { el.remove(); }
+}
+
 /** What the service hands out. For Cap that is the pass itself. */
 export const answer = (h: Human, code: string, box: HTMLElement, tell: Tell = () => {}): Promise<string> =>
-  demo.on ? pretend(h, tell) : h.kind === 'cap' ? cap(code, tell) : h.kind === 'turnstile' ? turnstile(h.key!, box, tell) : hcaptcha(h.key!, box, tell);
+  demo.on ? pretend(h, tell) : {
+    cap: () => cap(code, tell), turnstile: () => turnstile(h.key!, box, tell), hcaptcha: () => hcaptcha(h.key!, box, tell),
+    recaptcha: () => recaptcha(h.key!, box, tell), geetest: () => geetest(h.key!, tell), prosopo: () => prosopo(h.key!, box, tell),
+  }[h.kind]();
 async function pretend(h: Human, tell: Tell) {
   for (let i = 0; i < 20; i++) { tell({ at: 'run', p: h.kind === 'cap' ? i / 20 : undefined }); await new Promise((ok) => setTimeout(ok, h.kind === 'cap' ? 130 : 70)); }
   return 'demo';

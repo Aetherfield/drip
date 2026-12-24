@@ -9,7 +9,7 @@
   import Icon from './Icon.svelte';
   import Tile from './Tile.svelte';
   let { kind, state: s, again, start = false, took }: { kind: Human['kind']; state?: State; again: () => void; /** It waits to be told. */ start?: boolean; /** seconds */ took?: string } = $props();
-  const LOOK = { cap: ['gauge', '#30b0c7'], turnstile: ['globe', '#f6821f'], hcaptcha: ['grid', '#0074bf'] } as const;
+  const LOOK = { cap: ['gauge', '#30b0c7'], turnstile: ['globe', '#f6821f'], hcaptcha: ['grid', '#0074bf'], recaptcha: ['swap', '#4285f4'], geetest: ['sliders', '#5e5ce6'], prosopo: ['people', '#1d9a6c'] } as const;
   const known = $derived(s?.at === 'run' && s.p !== undefined);
 </script>
 

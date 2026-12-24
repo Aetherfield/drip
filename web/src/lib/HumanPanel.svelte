@@ -10,9 +10,10 @@
 
   type Kind = Human['kind'];
   type One = { key: string | null; hasSecret: boolean };
-  type View = { kinds: Kind[]; turnstile: One; hcaptcha: One };
+  type Outside = Exclude<Kind, 'cap'>;
+  type View = { kinds: Kind[]; keys: Record<Outside, One> };
   let v = $state<View | null>(null);
-  let open = $state<'turnstile' | 'hcaptcha' | null>(null);
+  let open = $state<Outside | null>(null);
   let key = $state(''), secret = $state('');
   let busy = $state<string | null>(null);
   let msg = $state(''), bad = $state(false);
@@ -21,9 +22,16 @@
   const say = (m: string, b = false) => { msg = m; bad = b; };
   api<View>('/admin/human').then((r) => (v = r), () => say(t('没连上，刷新再试'), true));
 
-  const ALL = [['cap', 'gauge', '#30b0c7', t('让浏览器算一道题，没有图，不用密钥，也不找别人')], ['turnstile', 'globe', '#f6821f', t('Cloudflare 的，免费，偶尔要点一下')], ['hcaptcha', 'grid', '#0074bf', t('免费版会出选图题，Pro 的静默模式基本不出')]] as const;
+  const ALL = [
+    ['cap', 'gauge', '#30b0c7', t('让浏览器算一道题，没有图，不用密钥，也不找别人')],
+    ['turnstile', 'globe', '#f6821f', t('Cloudflare 的，免费，偶尔要点一下'), 'https://dash.cloudflare.com/?to=/:account/turnstile'],
+    ['hcaptcha', 'grid', '#0074bf', t('免费版会出选图题，Pro 的静默模式基本不出'), 'https://dashboard.hcaptcha.com/sites'],
+    ['recaptcha', 'swap', '#4285f4', t('Google 的，每次都要打勾。每月 1 万次免费，超了就不真验了'), 'https://console.cloud.google.com/security/recaptcha'],
+    ['geetest', 'sliders', '#5e5ce6', t('国内的，拖滑块。密钥就是它的 captcha_id 和 captcha_key'), 'https://www.geetest.com/'],
+    ['prosopo', 'people', '#1d9a6c', t('要打勾，可能选图。每月 1 万次免费'), 'https://portal.prosopo.io/'],
+  ] as const;
 
-  function show(k: 'turnstile' | 'hcaptcha') { open = open === k ? null : k; key = v?.[k].key ?? ''; secret = ''; msg = ''; }
+  function show(k: Outside) { open = open === k ? null : k; key = v?.keys[k].key ?? ''; secret = ''; msg = ''; }
   async function save() {
     if (!open || busy) return;
     busy = 'save'; say('');
@@ -34,10 +42,10 @@
   async function use(k: Kind) {
     if (!v || busy) return;
     const off = v.kinds.includes(k);
-    if (!off && k !== 'cap' && !(v[k].key && v[k].hasSecret)) { if (open !== k) show(k); say(t('先填好 Site Key 和密钥')); v = { ...v }; return; }
+    if (!off && k !== 'cap' && !(v.keys[k].key && v.keys[k].hasSecret)) { if (open !== k) show(k); say(t('先填好 Site Key 和密钥')); v = { ...v }; return; }
     busy = k; say(off ? '' : t('先拿你试一次…')); how = null;
     try {
-      const token = off ? null : await answer({ kind: k, key: k === 'cap' ? null : v[k].key }, 'test', box!, (s) => { how = s; s.open?.(); });
+      const token = off ? null : await answer({ kind: k, key: k === 'cap' ? null : v.keys[k].key }, 'test', box!, (s) => { how = s; s.open?.(); });
       v = await api<View>('/admin/human', { body: { kind: k, on: !off, token } });
       say(off ? t('{0} 关了，选了它的红包也不再要它', NAMES[k]) : t('你通过了，发红包时能选 {0} 了', NAMES[k]));
     } catch (e) {
@@ -52,15 +60,15 @@
 {:else}
   <h2 class="section-head">{t('发红包时能选的验证')}</h2>
   <div class="group">
-    {#each ALL as [k, icon, tint, about] (k)}
+    {#each ALL as [k, icon, tint, about, where] (k)}
       <div class="row"><Tile {icon} {tint} /><span class="grow"><span>{NAMES[k]}</span><span class="footnote">{about}</span></span>
-        {#if k !== 'cap'}<button type="button" class="small" aria-expanded={open === k} onclick={() => show(k)}>{v[k].hasSecret ? t('密钥') : t('填密钥')}</button>{/if}
+        {#if k !== 'cap'}<button type="button" class="small" aria-expanded={open === k} onclick={() => show(k)}>{v.keys[k].hasSecret ? t('密钥') : t('填密钥')}</button>{/if}
         <input type="checkbox" class="switch" aria-label={NAMES[k]} checked={v.kinds.includes(k)} disabled={!!busy} onclick={(e) => { e.preventDefault(); use(k); }} /></div>
       {#if open === k}
         <form transition:slide={unfold()} onsubmit={(e) => { e.preventDefault(); save(); }}>
           <label class="row"><span class="k">Site Key</span><input bind:value={key} autocomplete="off" spellcheck="false" autocapitalize="off" /></label>
-          <label class="row"><span class="k">{t('密钥')}</span><input type="text" class="masked" data-1p-ignore data-lpignore="true" data-bwignore spellcheck="false" autocapitalize="off" autocomplete="off" bind:value={secret} placeholder={v[k as 'turnstile'].hasSecret ? t('已存好，要换才填') : 'Secret Key'} /></label>
-          <div class="row"><a class="footnote go grow" target="_blank" rel="noopener" href={k === 'turnstile' ? 'https://dash.cloudflare.com/?to=/:account/turnstile' : 'https://dashboard.hcaptcha.com/sites'}>{t('去拿密钥')}</a><button class="small" disabled={!!busy || !key.trim()}>{t('保存')}</button></div>
+          <label class="row"><span class="k">{t('密钥')}</span><input type="text" class="masked" data-1p-ignore data-lpignore="true" data-bwignore spellcheck="false" autocapitalize="off" autocomplete="off" bind:value={secret} placeholder={v.keys[k as Outside].hasSecret ? t('已存好，要换才填') : 'Secret Key'} /></label>
+          <div class="row"><a class="footnote go grow" target="_blank" rel="noopener" href={where}>{t('去拿密钥')}</a><button class="small" disabled={!!busy || !key.trim()}>{t('保存')}</button></div>
         </form>
       {/if}
     {/each}

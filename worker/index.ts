@@ -11,7 +11,7 @@ import { heldFor, namesOf, noticesFor, traceDisputes } from './trace.ts';
 import { DAILY, RELAY, sendLetters, writeLetters } from './letters.ts';
 import { MAX_TOTAL, type Rule, formatAmount, hashPassword, parseAmount } from './money.ts';
 import { allowed, createToken, readToken, sendPacket, sentToday, type Token } from './tokens.ts';
-import { allPassed, askService, capChallenge, capSolved, checksOn, goodPass, KINDS, makePass, readChecks, type Kind } from './human.ts';
+import { allPassed, askService, capChallenge, capSolved, checksOn, goodPass, KINDS, makePass, readChecks, type Kind, type Outside } from './human.ts';
 import { sign, verify } from './session.ts';
 export { PacketRoom } from './room.ts';
 
@@ -794,9 +794,11 @@ async function merchantView(sql: postgres.Sql, env: Env) {
     blocked: env.ALLOW_MINT === '1' ? 'mint_on' : r.minted ? 'minted' : null,
   };
 }
+const OUTSIDE = KINDS.filter((k) => k !== 'cap') as Outside[];
+/** Never the secrets themselves, only whether there are any. */
 async function humanView(sql: postgres.Sql) {
-  const [h] = await sql`select to_json(kinds) as kinds, turnstile_key, turnstile_secret is not null as turnstile_set, hcaptcha_key, hcaptcha_secret is not null as hcaptcha_set from human`;
-  return { kinds: h.kinds as Kind[], turnstile: { key: h.turnstile_key as string | null, hasSecret: h.turnstile_set as boolean }, hcaptcha: { key: h.hcaptcha_key as string | null, hasSecret: h.hcaptcha_set as boolean } };
+  const [h] = await sql`select to_json(kinds) as kinds, to_jsonb(human) as h from human`;
+  return { kinds: h.kinds as Kind[], keys: Object.fromEntries(OUTSIDE.map((k) => [k, { key: h.h[`${k}_key`] ?? null, hasSecret: !!h.h[`${k}_secret`] }])) as Record<Outside, { key: string | null; hasSecret: boolean }> };
 }
 app.get('/api/admin/human', async (c) => {
   needAdmin(c);
@@ -823,12 +825,13 @@ app.post('/api/admin/human/keys', async (c) => {
   const sql = c.get('sql');
   const b = (await body(c)) as { kind?: unknown; key?: unknown; secret?: unknown };
   const key = typeof b.key === 'string' ? b.key.trim() : '', secret = typeof b.secret === 'string' ? b.secret.trim() : '';
-  if ((b.kind !== 'turnstile' && b.kind !== 'hcaptcha') || !key || key.length > 100 || secret.length > 200) throw new HttpError(400, 'bad_input');
+  const kind = OUTSIDE.find((k) => k === b.kind);
+  if (!kind || !key || key.length > 100 || secret.length > 200) throw new HttpError(400, 'bad_input');
   const now = await humanView(sql);
-  if (!secret && (!now[b.kind].hasSecret || now[b.kind].key !== key)) throw new HttpError(400, 'need_secret');
+  if (!secret && (!now.keys[kind].hasSecret || now.keys[kind].key !== key)) throw new HttpError(400, 'need_secret');
   const enc = secret ? await sealSecret(c.env.SESSION_SECRET, secret) : null;
-  if (b.kind === 'turnstile') await sql`update human set turnstile_key = ${key}, turnstile_secret = coalesce(${enc}::text, turnstile_secret), kinds = array_remove(kinds, 'turnstile'), updated_at = now()`;
-  else await sql`update human set hcaptcha_key = ${key}, hcaptcha_secret = coalesce(${enc}::text, hcaptcha_secret), kinds = array_remove(kinds, 'hcaptcha'), updated_at = now()`;
+  const [k, s] = [sql(`${kind}_key`), sql(`${kind}_secret`)];
+  await sql`update human set ${k} = ${key}, ${s} = coalesce(${enc}::text, ${s}), kinds = array_remove(kinds, ${kind}), updated_at = now()`;
   return c.json(await humanView(sql));
 });
 
@@ -1119,11 +1122,11 @@ app.post('/api/human/:code/redeem', async (c) => {
   const { pass, expires } = await makePass(c.env.SESSION_SECRET, { uid, code, kind: 'cap' });
   return c.json({ success: true, token: pass, expires });
 });
-type Outside = Exclude<Kind, 'cap'>;
 async function solvedOutside(c: C, kind: Outside, token: unknown) {
-  if (typeof token !== 'string' || !token || token.length > 8000) throw new HttpError(400, 'bad_input');
-  const [h] = await c.get('sql')`select turnstile_key, turnstile_secret, hcaptcha_key, hcaptcha_secret from human`;
-  const sealed = h?.[`${kind}_secret`], key = h?.[`${kind}_key`];
+  if (typeof token !== 'string' || !token || token.length > 16000) throw new HttpError(400, 'bad_input');
+  const sql = c.get('sql');
+  const [h] = await sql`select ${sql(`${kind}_key`)} as key, ${sql(`${kind}_secret`)} as sealed from human`;
+  const { sealed, key } = h ?? {};
   if (!sealed || !key) throw new HttpError(409, 'need_secret');
   return askService(kind, await openSecret(c.env.SESSION_SECRET, sealed), key, token, new URL(c.env.APP_ORIGIN).hostname);
 }

@@ -1045,7 +1045,7 @@ test('人机验证: a pass is good for one person, one 红包, one kind, and is 
     assert.equal(await goodPass(S, p, uid, code, kind), false);
   const { allPassed, readChecks } = await import('../worker/human.ts');
   const hc = (await makePass(S, { uid: 7, code: 'abcd1234', kind: 'hcaptcha' })).pass, all = (p: unknown, k: ('cap' | 'turnstile' | 'hcaptcha')[]) => allPassed(S, p, 7, 'abcd1234', k);
-  assert.deepEqual([await all(undefined, []), await all([hc, pass], ['cap', 'hcaptcha']), await all([pass], ['cap', 'hcaptcha']), await all([pass, pass], ['cap', 'hcaptcha']), await all(pass, ['cap']), await all([pass, hc, pass, hc], ['cap'])], [true, true, false, false, false, false]);
+  assert.deepEqual([await all(undefined, []), await all([hc, pass], ['cap', 'hcaptcha']), await all([pass], ['cap', 'hcaptcha']), await all([pass, pass], ['cap', 'hcaptcha']), await all(pass, ['cap']), await all(Array(7).fill(pass), ['cap'])], [true, true, false, false, false, false]);
   assert.deepEqual([readChecks(null), readChecks(['hcaptcha', 'cap', 'cap']), readChecks(['x']), readChecks('cap'), readChecks([])], [[], ['cap', 'hcaptcha'], null, null, []]);
   assert.equal(await verify(S, pass), null); // as a session cookie
   for (const junk of [{}, { token: 'x', solutions: [] }, { token: 1 }, { token: pass, solutions: [1] }]) assert.equal(await capSolved(S, 7, 'abcd1234', junk), false);
@@ -1058,4 +1058,18 @@ test('人机验证: a pass is good for one person, one 红包, one kind, and is 
   assert.equal((await ask(says(null))).ok, false);
   const gone = await ask((async () => { throw new Error('no route'); }) as typeof fetch);
   assert.deepEqual(gone, { ok: false, down: true, why: 'no route' });
+
+  // GeeTest: four values, signed by us; and it owns up when it lets everybody through.
+  let sent: { url: string; body: string } | null = null;
+  const four = JSON.stringify({ lot_number: 'lot', captcha_output: 'o', pass_token: 'p', gen_time: '1' });
+  const gt = (answer: unknown, token = four) => askService('geetest', 'key', 'id', token, 'drip.abnt.it', (async (url: string, o: RequestInit) => { sent = { url, body: String(o.body) }; return new Response(JSON.stringify(answer)); }) as unknown as typeof fetch);
+  assert.deepEqual(await gt({ status: 'success', result: 'success', reason: '' }), { ok: true });
+  const { createHmac } = await import('node:crypto');
+  assert.deepEqual([sent!.url.endsWith('?captcha_id=id'), new URLSearchParams(sent!.body).get('sign_token')], [true, createHmac('sha256', 'key').update('lot').digest('hex')]);
+  assert.deepEqual(await gt({ status: 'success', result: 'fail', reason: 'pass_token used' }), { ok: false, down: false, why: 'pass_token used' });
+  assert.deepEqual(await gt({ status: 'success', result: 'success', reason: 'bypass status' }), { ok: false, down: true, why: 'bypass' });
+  for (const bad of ['', 'null', '{}', '[1]', 'x']) assert.equal((await gt({ status: 'success', result: 'success' }, bad)).ok, false);
+  // Prosopo: `verified`, not the status; and the answers of its test keys are for its test keys.
+  const pp = (answer: unknown, key = 'mine') => askService('prosopo', 's', key, 't', 'drip.abnt.it', says(answer));
+  assert.deepEqual([(await pp({ status: 'ok', verified: true, hostname: 'drip.abnt.it' })).ok, (await pp({ status: 'ok', verified: false })).ok, (await pp({ verified: true, hostname: 'evil.example' })).ok, (await pp({ verified: true, testKey: true })).ok], [true, false, false, false]);
 });

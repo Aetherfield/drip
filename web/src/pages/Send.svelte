@@ -46,7 +46,7 @@
   let level = $state<'0' | '1' | '2' | '3'>('0');
   let tokensOk = $state(true);
   type Check = keyof typeof NAMES;
-  const CHECKS: Record<Check, string> = { cap: t('浏览器算道题，没有图'), turnstile: t('Cloudflare，偶尔点一下'), hcaptcha: t('更严，可能要选图') };
+  const CHECKS: Record<Check, string> = { cap: t('浏览器算道题，没有图'), turnstile: t('Cloudflare，偶尔点一下'), hcaptcha: t('更严，可能要选图'), recaptcha: t('Google 的，要打个勾，可能要选图'), geetest: t('国内的，拖滑块'), prosopo: t('要打个勾，可能要选图') };
   let on = $state<Check[]>([]); // those the 站长 offers
   let checks = $state<Check[]>([]);
   onMount(async () => { try { on = (await api<{ on: Check[] }>('/checks')).on; } catch {} });

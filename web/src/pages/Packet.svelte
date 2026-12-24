@@ -274,7 +274,7 @@
       </section>
       {#if !final}<div class="row"><Tile icon="clock" tint="#ff9500" /><span class="grow">{t('什么时候结束')}</span><span class="val2">{new Date(p.expiresAt).toLocaleString(locale(), { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</span></div>{/if}
       {#if ready && p.human}{#each p.human as h (h.kind)}<Check kind={h.kind} state={how[h.kind]} again={() => pass()?.again(h.kind)} />{/each}
-      {:else if !final && p.checks.length}<div class="row"><Tile icon="gauge" tint="#30b0c7" /><span class="grow">{t('人机验证')}</span><span class="val2">{p.checks.map((k) => NAMES[k]).join(t('、'))}</span></div>{/if}
+      {:else if !final && p.checks.length}<div class="row"><Tile icon="gauge" tint="#30b0c7" /><span class="grow whole">{t('人机验证')}</span><span class="val2 names">{p.checks.map((k) => NAMES[k]).join(t('、'))}</span></div>{/if}
       <button class="row" onclick={share}><Tile icon={copied ? 'check' : 'share'} tint={copied ? '#34c759' : '#007aff'} /><span class="grow">{copied ? t('链接已复制') : t('分享链接')}</span></button>
     </div>
     </div><div class="col">
@@ -401,6 +401,8 @@
   .facts button.row, .group > button.row { width: 100%; text-align: left; font-size: 17px; }
   .grow { flex: 1; min-width: 0; }
   .val2 { color: var(--label2); font-size: 17px; }
+  .whole { white-space: nowrap; flex: 1 0 auto; }
+  .names { text-align: right; line-height: 1.35; padding: 8px 0; }
   .red { color: var(--red); }
   .human { width: 100%; max-width: 360px; }
   .human.shut { margin-bottom: -12px; }

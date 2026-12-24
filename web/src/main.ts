@@ -4,6 +4,13 @@ import App from './App.svelte';
 import './lib/slide';
 import { useLang } from './lib/i18n.svelte';
 
+// Drip was updated while this page was open and a part it asks for is gone: start over, once.
+addEventListener('vite:preloadError', (e) => {
+  const last = Number(sessionStorage.getItem('drip.reload') ?? 0);
+  if (Date.now() - last < 30_000) return;
+  e.preventDefault(); sessionStorage.setItem('drip.reload', String(Date.now())); location.reload();
+});
+
 const target = document.getElementById('app')!;
 await useLang();
 let Root: Component = App;

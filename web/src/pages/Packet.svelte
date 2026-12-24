@@ -9,11 +9,13 @@
   import Passwords from '../lib/Passwords.svelte';
   import { dur, reduced, shake, unfold } from '../lib/motion';
   import { api, ApiError, avatar, embedded, loginUrl, type King, type Packet } from '../lib/api';
+  import Oops_ from '../lib/Oops.svelte';
+  import { oopsOf, type Oops } from '../lib/oops';
   import { session } from '../lib/state.svelte';
 
   let { code }: { code: string } = $props();
   let p = $state<Packet | null>(null);
-  let err = $state('');
+  let err = $state<Oops | null>(null);
   let pw = $state((() => { try { return sessionStorage.getItem(`drip.pw.${code}`) ?? ''; } catch { return ''; } })());
   let busy = $state(false);
   let got = $state<string | null>(null);
@@ -28,7 +30,7 @@
 
   async function load() {
     try { p = await api<Packet>(`/packets/${code}`); document.title = t('{0} · {1} 的红包', p.title, p.sender.username); }
-    catch (e) { err = e instanceof ApiError ? (REASONS[e.code] ?? e.code) : t('网络不太好'); }
+    catch (e) { if (!p) err = oopsOf(e, 'packet'); } // what is on the screen already stays
   }
 
   onMount(() => {
@@ -159,11 +161,11 @@
   }
 </script>
 
+{#if err}
+  <Oops_ oops={err} retry={() => { err = null; load(); }} />
+{:else}
 <main class="page split">
-  {#if err}
-    <h1 class="large-title">{err}</h1>
-    <p class="subhead"><a href="/" style="color: var(--blue)">{t('回首页')}</a></p>
-  {:else if !p}
+  {#if !p}
     <div class="env bone" aria-busy="true"></div>
   {:else}
     <div class="cols"><div class="col stay">
@@ -288,6 +290,7 @@
     </div></div>
   {/if}
 </main>
+{/if}
 
 <style>
   /* The envelope: letter at the back, a pocket in front, a flap on top, the coin on the seam. */

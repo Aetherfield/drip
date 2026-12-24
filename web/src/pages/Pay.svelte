@@ -4,20 +4,22 @@
   import Icon from '../lib/Icon.svelte';
   import Amount from '../lib/Amount.svelte';
   import { api, ApiError, avatar, loginUrl } from '../lib/api';
+  import Oops_ from '../lib/Oops.svelte';
+  import { oopsOf, type Oops } from '../lib/oops';
   import { shake } from '../lib/motion';
   import { session, refreshMe } from '../lib/state.svelte';
 
   let { id }: { id: string } = $props();
   type O = { name: string; amount: string; app: string; site: string; owner: { username: string; avatar: string | null }; status: 'unpaid' | 'paid' | 'refunded'; expired: boolean; mine: boolean; own: boolean; back: string | null; canDispute: boolean; dispute: { reason: string; end: 'withdrawn' | 'refused' | 'refunded' | null; reply: string | null; due: string } | null };
   let o = $state<O | null>(null);
-  let gone = $state(false);
+  let bad = $state<Oops | null>(null);
   let busy = $state(false);
   let msg = $state('');
   let button = $state<HTMLButtonElement>();
   const short = $derived(!!o && !!session.me?.user && Number(session.me.balance ?? 0) < Number(o.amount) && !o.own);
   const ERR: Record<string, string> = { balance: t('雨额不够'), frozen: t('有争议没还清，先不能付'), held: t('有一部分雨额因为争议冻结了，不够付'), expired: t('这笔订单过期了，回原来的站重新下单'), done: t('这笔已经付过了'), missing: t('这笔订单不在了') };
 
-  async function load() { try { o = await api<O>(`/pay/${id}`); } catch (e) { if (e instanceof ApiError && e.status === 404) gone = true; else msg = t('没连上，刷新再试'); } }
+  async function load() { try { o = await api<O>(`/pay/${id}`); } catch (e) { if (!o) bad = oopsOf(e, 'order'); else msg = t('没连上，刷新再试'); } }
   onMount(async () => { if (session.loading) await refreshMe(); load(); });
 
   let asking = $state(false);
@@ -43,11 +45,12 @@
   }
 </script>
 
+{#if bad}
+  <Oops_ oops={bad} retry={() => { bad = null; load(); }} />
+{:else}
 <main class="page">
-  {#if gone}
-    <h1 class="large-title">{t('找不到这笔订单')}</h1><p class="subhead">{t('可能过期了，或者对方关掉了收款。')}</p>
-  {:else if !o}
-    {#if msg}<p class="subhead" role="status">{msg}</p>{:else}<div class="bone" style="height: 340px" aria-busy="true"></div>{/if}
+  {#if !o}
+    <div class="bone" style="height: 340px" aria-busy="true"></div>
   {:else}
     <section class="card">
       {#if avatar(o.owner.avatar, 96)}<img src={avatar(o.owner.avatar, 96)} alt="" width="56" height="56" />{/if}
@@ -86,6 +89,7 @@
     </section>
   {/if}
 </main>
+{/if}
 
 <style>
   .card { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 32px 20px 24px; border-radius: 28px; background: var(--card); text-align: center; max-width: 420px; margin: 0 auto; }

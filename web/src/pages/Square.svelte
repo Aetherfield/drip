@@ -3,12 +3,19 @@
   import { onMount } from 'svelte';
   import Amount from '../lib/Amount.svelte';
   import { api, type SquareItem } from '../lib/api';
+  import Oops_ from '../lib/Oops.svelte';
+  import { oopsOf, type Oops } from '../lib/oops';
   
 
   let items = $state<SquareItem[] | null>(null);
-  onMount(async () => { items = (await api<{ items: SquareItem[] }>('/square')).items; });
+  let bad = $state<Oops | null>(null);
+  const load = async () => { try { items = (await api<{ items: SquareItem[] }>('/square')).items; } catch (e) { bad = oopsOf(e); } };
+  onMount(load);
 </script>
 
+{#if bad}
+  <Oops_ oops={bad} retry={() => { bad = null; load(); }} />
+{:else}
 <main class="page broad">
   <h1 class="large-title">{t('广场')}</h1>
   <p class="footnote">{t('发红包时打开「出现在广场」的才会在这里。')}</p>
@@ -28,6 +35,7 @@
     <p class="subhead empty">{t('广场上暂时没有红包。')}</p>
   {/if}
 </main>
+{/if}
 
 <style>
   .list { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(300px, 100%), 1fr)); gap: 12px; margin-top: 20px; }

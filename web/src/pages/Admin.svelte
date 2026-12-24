@@ -3,6 +3,7 @@
   import { onMount } from 'svelte';
   import { slide } from 'svelte/transition';
   import { unfold } from '../lib/motion';
+  import Oops from '../lib/Oops.svelte';
   import Icon from '../lib/Icon.svelte';
   import Seg from '../lib/Seg.svelte';
   import Disputes from '../lib/Disputes.svelte';
@@ -69,11 +70,11 @@
   const valid = $derived(/^\d{1,9}(\.\d{1,2})?$/.test(amount.trim()) && Number(amount) > 0 && reason.trim().length > 0);
 </script>
 
+{#if denied}
+  <Oops oops={{ kind: 'admin' }} />
+{:else}
 <main class="page broad">
   <h1 class="large-title">{t('管理后台')}</h1>
-  {#if denied}
-    <p class="subhead">{t('这里只有站长能进。')}</p>
-  {:else}
     <div class="tabs"><Seg label={t('栏目')} bind:value={tab} options={[['overview', t('总览')], ['users', t('用户')], ['ledger', t('流水')], ['disputes', live ? t('争议 {0}', live) : t('争议##tab')], ['merchant', t('商户')]]} /></div>
     {#if tab === 'merchant'}<Merchant />{/if}
     {#if tab === 'disputes'}<Disputes />{/if}
@@ -146,8 +147,8 @@
         {/each}
       </div>
     {/if}
-  {/if}
 </main>
+{/if}
 
 <style>
   /* As wide as its longest label asks, times five; phones scroll it. */

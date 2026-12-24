@@ -5,7 +5,7 @@
   import Icon from '../lib/Icon.svelte';
   import type { IconName } from '../lib/icons';
   import RollText from '../lib/RollText.svelte';
-  import Ripples from '../lib/Ripples.svelte';
+  import Lake from '../lib/Lake.svelte';
   import { shake } from '../lib/motion';
   import { page } from '../lib/visible.svelte';
   import Amount from '../lib/Amount.svelte';
@@ -116,8 +116,7 @@
     : '');
 </script>
 
-<div class="bg lake-photo" aria-hidden="true"></div>
-<Ripples />
+<Lake />
 <main>
   <!-- The box stays at one height on the screen, whatever stands above or appears below it. -->
   <div class="top">
@@ -192,15 +191,6 @@
 </main>
 
 <style>
-  /* The page is exactly one screen, so it does not scroll. iOS paints everything outside it (status bar,
-     toolbar, pull-down) in the page colour; the photo fades into that colour at both ends, so no edge shows. */
-  :global(html:has(.lake-photo)) { background: var(--deep, #6fa3cf); }
-  :global(html:has(.lake-photo) body) { background: transparent; }
-  .bg { position: absolute; left: 0; right: 0; top: 0; height: 100%; min-height: 100svh; z-index: -2; background: #4f93d1 url(/hero.webp) center 55% / cover no-repeat; }
-  @media (max-aspect-ratio: 3/4) { .bg { background-image: url(/hero-phone.webp); background-position: center; } }
-  .bg::after { content: ''; position: absolute; inset: 0; background: linear-gradient(180deg, var(--deep, #6fa3cf), transparent 26%, transparent 50%, var(--deep, #6fa3cf) 97%); }
-  @media (prefers-color-scheme: dark) { :global(html:not([data-theme='light']):has(.lake-photo)) { --deep: #16324f; } }
-  :global(html[data-theme='dark']:has(.lake-photo)) { --deep: #16324f; }
   main { min-height: 100svh; display: flex; flex-direction: column; align-items: center; padding: 0 16px 40px; }
   .top { width: min(620px, 100%); height: 36svh; min-height: 220px; padding: 80px 4px 22px; display: flex; flex-direction: column; justify-content: flex-end; text-align: center; }
   h1 { margin: 0; font-size: 34px; line-height: 1.2; font-weight: 700; text-wrap: balance; }

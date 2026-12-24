@@ -1,24 +1,29 @@
 import { flushSync } from 'svelte';
 import { api, demo, embedded, type Me } from './api';
 import { reduced } from './motion';
+import { fromServer, oopsOf, type Oops } from './oops';
 
-export const session = $state<{ me: Me | null; loading: boolean }>({ me: null, loading: true });
+/** `down`: we could not even ask who this is. */
+export const session = $state<{ me: Me | null; loading: boolean; down: Oops | null }>({ me: null, loading: true, down: null });
+/** Something the whole page is about: the browser was sent here by an answer that failed. */
+export const oops = $state<{ now: Oops | null }>({ now: fromServer() });
 
 export async function refreshMe() {
-  try { session.me = await api<Me>('/me'); } catch { session.me = { user: null }; }
+  try { session.me = await api<Me>('/me'); session.down = null; }
+  catch (e) { session.down = oopsOf(e); session.me ??= { user: null }; }
   session.loading = false;
 }
 
 // A tiny history router.
 export const route = $state({ path: location.pathname });
 function swapTo(path: string, top: boolean) {
-  const swap = () => flushSync(() => { route.path = path; if (top) window.scrollTo(0, 0); });
+  const swap = () => flushSync(() => { oops.now = null; route.path = path; if (top) window.scrollTo(0, 0); });
   if (document.startViewTransition && !reduced()) document.startViewTransition(swap);
   else swap();
 }
 /** `from`: the thing on this page that becomes the envelope on the next one. */
 export function go(path: string, from?: HTMLElement | null) {
-  if (path === route.path) return;
+  if (path === route.path && !oops.now) return;
   if (!demo.on) history.pushState(null, '', path);
   if (from && path.startsWith('/r/')) from.style.viewTransitionName = 'packet';
   swapTo(path, true);

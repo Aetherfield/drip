@@ -1,7 +1,7 @@
 <script lang="ts">
   import { t } from './lib/i18n.svelte';
   import { onMount } from 'svelte';
-  import { route, session, refreshMe } from './lib/state.svelte';
+  import { oops, route, session, refreshMe } from './lib/state.svelte';
   import { embedded, loginUrl } from './lib/api';
   import Amount from './lib/Amount.svelte';
   import Home from './pages/Home.svelte';
@@ -16,16 +16,19 @@
   import Pointer from './lib/Pointer.svelte';
   import { pointer } from './lib/snap.svelte';
   import Admin from './pages/Admin.svelte';
+  import Oops from './lib/Oops.svelte';
   import UserMenu from './lib/UserMenu.svelte';
 
   onMount(refreshMe);
 
   const code = $derived(/^\/r\/([a-z0-9]{4,16})\/?$/.exec(route.path)?.[1] ?? null);
   const payId = $derived(/^\/pay\/(drip_p_[0-9a-f]{32})\/?$/.exec(route.path)?.[1] ?? null);
+  // Pages that begin with who you are cannot begin. The first page, a 红包 and a payment speak for themselves.
+  const failed = $derived(oops.now ?? (session.down && !session.me?.user && route.path !== '/' && !code && !payId ? session.down : null));
   const alert = $derived(!!(session.me?.notices?.length || session.me?.claims?.length));
   // The 红包 page names itself once it has loaded.
   const TITLES: Record<string, string> = { '/': t('Drip 红包'), '/square': t('广场 · Drip'), '/send': t('发红包 · Drip'), '/wallet': t('雨额 · Drip'), '/mine': t('我的红包 · Drip'), '/merchant': t('LDC 商户 · Drip'), '/connect': t('接入 · Drip'), '/admin': t('管理后台 · Drip') };
-  $effect(() => { if (!code) document.title = payId ? t('付款 · Drip') : TITLES[route.path] ?? t('Drip 红包'); });
+  $effect(() => { if (!code && !failed) { const name = payId ? t('付款 · Drip') : TITLES[route.path]; if (name) document.title = name; } });
   const TABS = [['/square', t('广场')], ['/send', t('发红包')], ['/mine', t('我的红包')], ['/connect', t('接入')]] as const;
   let scrolled = $state(false);
   onMount(() => {
@@ -53,7 +56,9 @@
   {/if}
 </header>
 
-{#if route.path === '/'}
+{#if failed}
+  {#key failed}<Oops oops={failed} />{/key}
+{:else if route.path === '/'}
   <Home />
 {:else if route.path === '/square'}
   <Square />
@@ -74,7 +79,7 @@
 {:else if code}
   {#key code}<PacketPage {code} />{/key}
 {:else}
-  <main class="page"><h1 class="large-title">{t('找不到这个页面')}</h1><p><a href="/" style="color: var(--blue)">{t('回首页')}</a></p></main>
+  <Oops oops={{ kind: 'page' }} />
 {/if}
 
 {#if pointer.on && pointer.possible}<Pointer />{/if}

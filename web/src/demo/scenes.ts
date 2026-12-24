@@ -1,10 +1,13 @@
 import { t } from '../lib/i18n.svelte';
+import { oops } from '../lib/state.svelte';
+import type { Oops } from '../lib/oops';
 import { CLAIM, CODE, NOTICE, PASSWORD, PAY_ID, PEOPLE, ago, later, packet, type World } from './world';
 
 export type Scene = { id: string; name: string; path: string; set?: (w: World) => void; /** Clicked in turn once the page is there. */ click?: string[] };
 export type Group = { name: string; scenes: Scene[] };
 
 const out = (w: World) => { w.user = { user: null }; };
+const fail = (o: Oops) => (w: World) => { if (o.kind !== 'offline' && o.kind !== 'server') w.user = { user: null }; oops.now = o; };
 const boss = (w: World) => { w.user.isAdmin = true; w.user.disputes = 1; };
 const mineSender = { isSender: true, sender: PEOPLE.me };
 const R = `/r/${CODE}`, P = `/pay/${PAY_ID}`;
@@ -19,7 +22,6 @@ export const groups = (): Group[] => [
     { id: 'menu-out', name: t('设置，没登录'), path: '/', set: out, click: ['button.me'] },
     { id: 'square', name: t('广场'), path: '/square' },
     { id: 'square-empty', name: t('广场，空的'), path: '/square', set: (w) => { w.square = []; } },
-    { id: 'lost', name: t('找不到页面'), path: '/nowhere' },
   ] },
   { name: t('红包'), scenes: [
     { id: 'packet', name: t('能抢，有人在抢'), path: R, set: (w) => { w.live = true; } },
@@ -70,6 +72,16 @@ export const groups = (): Group[] => [
     { id: 'secret', name: t('只显示一次的密钥'), path: '/connect', click: ['form .btn-dark'] },
     { id: 'merchant', name: t('LDC 商户，没填'), path: '/merchant' },
     { id: 'merchant-set', name: t('LDC 商户，填好了'), path: '/merchant', set: (w) => { w.merchant.pid = 'demo-client-id'; } },
+  ] },
+  { name: t('出错'), scenes: [
+    { id: 'lost', name: t('404，找不到页面'), path: '/nowhere' },
+    { id: 'err-login', name: t('400，没登录上'), path: '/', set: fail({ kind: 'login' }) },
+    { id: 'err-pay', name: t('400，付款参数不对'), path: '/', set: fail({ kind: 'pay', detail: '签名不对' }) },
+    { id: 'err-cancel', name: t('401，没同意登录'), path: '/', set: fail({ kind: 'cancel' }) },
+    { id: 'err-admin', name: t('403，不是站长'), path: '/', set: fail({ kind: 'admin' }) },
+    { id: 'err-server', name: t('500，服务器出错'), path: '/', set: fail({ kind: 'server', detail: '9a1f3c5e7b2d4680-NRT' }) },
+    { id: 'err-connect', name: t('502，LINUX DO 没回应'), path: '/', set: fail({ kind: 'connect' }) },
+    { id: 'err-offline', name: t('没连上'), path: '/', set: fail({ kind: 'offline' }) },
   ] },
   { name: t('管理后台'), scenes: [
     { id: 'admin', name: t('总览'), path: '/admin', set: boss },

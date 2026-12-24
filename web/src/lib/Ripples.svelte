@@ -3,6 +3,8 @@
   import { onMount } from 'svelte';
   import { reduced } from './motion';
   import { page } from './visible.svelte';
+  /** More drops, sooner. */
+  let { fast = false }: { fast?: boolean } = $props();
   type R = { id: number; x: number; y: number; s: number; fall: boolean };
   let list = $state<R[]>([]);
   let id = 0;
@@ -16,7 +18,7 @@
     let t: ReturnType<typeof setTimeout>;
     const next = () => {
       if (page.visible) add(6 + Math.random() * 88, 62 + Math.random() * 34, true);
-      t = setTimeout(next, 900 + Math.random() * 1500);
+      t = setTimeout(next, (900 + Math.random() * 1500) / (fast ? 5 : 1));
     };
     t = setTimeout(next, 700);
     const tap = (e: PointerEvent) => {

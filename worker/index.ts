@@ -81,7 +81,7 @@ async function epayParams(c: C): Promise<Record<string, string>> {
 for (const path of ['/epay/pay/submit.php', '/epay/submit.php']) {
   app.on(['GET', 'POST'], path, async (c) => {
     const r = await submitOrder(c.get('sql'), opener(c.env), await epayParams(c), c.env.APP_ORIGIN);
-    if (!r.ok) return c.json({ error_msg: r.msg, data: null }, 400);
+    if (!r.ok) return isPage(c) ? oops(c, 400, 'pay', { detail: r.msg }) : c.json({ error_msg: r.msg, data: null }, 400);
     return c.redirect(`${c.env.APP_ORIGIN}/pay/${r.id}`, 303);
   });
 }
@@ -140,6 +140,18 @@ const needUser = (c: C) => {
   if (!uid) throw new HttpError(401, 'login');
   return uid;
 };
+/** The browser itself came here, not a program or a script on a page: somebody will look at the answer. */
+const isPage = (c: C) => (c.req.header('Accept') ?? '').includes('text/html') && c.req.header('Authorization') === undefined;
+/** The app, told what went wrong (web/src/lib/oops.ts). It is a plain file, so it works even when the database does not. */
+async function oops(c: C, status: number, kind: string, more: { detail?: string; back?: string } = {}) {
+  const page = await c.env.ASSETS.fetch(new URL('/', c.req.url));
+  const out = new HTMLRewriter()
+    .on('head', { element: (el) => { el.append(`<meta name="drip-oops" content="${esc(JSON.stringify({ kind, ...more }))}">`, { html: true }); } })
+    .transform(page);
+  const headers = new Headers(out.headers);
+  headers.set('Cache-Control', 'no-store'); headers.delete('ETag');
+  return new Response(out.body, { status, headers });
+}
 /** The JSON object sent, {} for anything else. Postgres cannot store a NUL, so one anywhere is refused here. */
 async function body(c: C): Promise<object> {
   const raw = await c.req.text();
@@ -150,10 +162,11 @@ class HttpError extends Error {
   constructor(public status: 400 | 401 | 403 | 404 | 409 | 502, public code: string) { super(code); }
 }
 app.onError((e, c) => {
-  if (e instanceof HttpError) return c.json({ error: e.code }, e.status);
+  if (e instanceof HttpError) return isPage(c) ? oops(c, e.status, e.status === 502 ? 'connect' : 'page') : c.json({ error: e.code }, e.status);
   console.error(c.req.method, new URL(c.req.url).pathname, e instanceof Error ? `${e.name}: ${e.message}\n${e.stack}` : e);
-  return c.json({ error: 'server' }, 500);
+  return isPage(c) ? oops(c, 500, 'server', { detail: c.req.header('cf-ray') }) : c.json({ error: 'server' }, 500);
 });
+app.notFound((c) => (isPage(c) ? oops(c, 404, 'page') : c.json({ error: 'not_found' }, 404)));
 
 // ---------- login with LINUX DO Connect ----------
 app.get('/api/auth/login', async (c) => {
@@ -177,7 +190,9 @@ app.get('/api/auth/callback', async (c) => {
   const code = c.req.query('code');
   // Connect would not give the mail address: log in without it.
   if (saved && c.req.query('error') === 'invalid_scope') return c.redirect(`/api/auth/login?plain=1&back=${encodeURIComponent(saved.back)}`);
-  if (!saved || !code || c.req.query('state') !== saved.state) return c.redirect('/?login=failed');
+  const back = saved?.back;
+  if (c.req.query('error') === 'access_denied') return oops(c, 401, 'cancel', { back });
+  if (!saved || !code || c.req.query('state') !== saved.state) return oops(c, 400, 'login', { back });
 
   const tok = await fetch(CONNECT.token, {
     method: 'POST',
@@ -190,18 +205,18 @@ app.get('/api/auth/callback', async (c) => {
   });
   if (!tok.ok) {
     console.error('connect token', tok.status, (await tok.text()).slice(0, 300));
-    return c.redirect('/?login=failed');
+    return oops(c, 502, 'connect', { back });
   }
   const { access_token } = (await tok.json()) as { access_token?: string };
   const prof = await fetch(CONNECT.user, { headers: { Authorization: `Bearer ${access_token}`, Accept: 'application/json' } });
   if (!prof.ok) {
     console.error('connect user', prof.status, (await prof.text()).slice(0, 300));
-    return c.redirect('/?login=failed');
+    return oops(c, 502, 'connect', { back });
   }
   const p = (await prof.json()) as any;
   const id = Number(p.id);
   if (!Number.isSafeInteger(id) || id <= 0 || p.active !== true || typeof p.username !== 'string') {
-    return c.redirect('/?login=failed');
+    return oops(c, 403, 'inactive');
   }
   await upsertUser(c.get('sql'), {
     id,
@@ -1079,13 +1094,15 @@ app.get('/api/square', async (c) => {
   });
 });
 
-app.all('/api/*', (c) => c.json({ error: 'not_found' }, 404));
+app.all('/api/*', (c) => c.notFound());
+// The page finds out by itself whether there is such an order or scene.
+for (const p of ['/pay/*', '/ui/*']) app.get(p, (c) => c.env.ASSETS.fetch(new URL('/', c.req.url)));
 
 // ---------- /r/:code: the SPA page, with link-preview tags for the forum's Onebox ----------
 const esc = (s: string) => s.replace(/[&<>"]/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[ch]!);
 app.get('/r/:code', async (c) => {
   const page = await c.env.ASSETS.fetch(new URL('/', c.req.url));
-  let title = 'Drip 红包', desc = '来抢个红包';
+  let title = 'Drip 红包', desc = '来抢个红包', status = 200;
   const sql = db(c.env);
   try {
     const [p] = await sql`
@@ -1095,17 +1112,18 @@ app.get('/r/:code', async (c) => {
     if (p) {
       title = `${p.title} · ${p.username} 的红包`;
       desc = `${formatAmount(p.total)} ${p.currency === 'ldc' ? 'LDC' : '💧'}，${p.count} 份，还剩 ${p.left} 份`;
-    }
+    } else status = 404;
   } catch (e) {
     console.error('preview', e); // only the preview is lost; the page itself loads its own data
   } finally {
     c.executionCtx.waitUntil(sql.end());
   }
   const tags = `<meta property="og:site_name" content="Drip"><meta property="og:title" content="${esc(title)}"><meta property="og:description" content="${esc(desc)}"><meta property="og:image" content="${c.env.APP_ORIGIN}/icon-512.png">`;
-  return new HTMLRewriter()
+  const out = new HTMLRewriter()
     .on('head', { element: (el) => { el.append(tags, { html: true }); } })
     .on('title', { element: (el) => { el.setInnerContent(title); } })
     .transform(page);
+  return new Response(out.body, { status, headers: out.headers });
 });
 
 export default {

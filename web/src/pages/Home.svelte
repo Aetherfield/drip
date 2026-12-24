@@ -9,6 +9,7 @@
   import { shake } from '../lib/motion';
   import { page } from '../lib/visible.svelte';
   import Amount from '../lib/Amount.svelte';
+  import { onMount } from 'svelte';
   import { api, type SquareItem } from '../lib/api';
   import { go, session } from '../lib/state.svelte';
 
@@ -27,6 +28,16 @@
     const t = setInterval(() => (mode = (mode + 1) % MODES.length), 3200);
     return () => clearInterval(t);
   });
+
+  // While we ask who this is, go by the last answer, so neither a member nor a newcomer sees the other's page flash by.
+  const KNOWN = 'drip.known';
+  const known = (() => { try { return localStorage.getItem(KNOWN) === '1'; } catch { return false; } })();
+  const member = $derived(session.loading ? known : !!session.me?.user);
+  $effect(() => { if (!session.loading) try { session.me?.user ? localStorage.setItem(KNOWN, '1') : localStorage.removeItem(KNOWN); } catch {} });
+
+  // What can be grabbed right now.
+  let live = $state<SquareItem[]>([]);
+  onMount(async () => { try { live = (await api<{ items: SquareItem[] }>('/square')).items.filter((x) => x.left > 0 && Date.parse(x.openAt) <= Date.now()).slice(0, 3); } catch {} });
 
   const COMMANDS = $derived([
     { cmd: '/square', title: t('红包广场'), sub: t('大家公开发的红包'), to: '/square' },
@@ -108,6 +119,13 @@
 <div class="bg lake-photo" aria-hidden="true"></div>
 <Ripples />
 <main>
+  <!-- The box stays at one height on the screen, whatever stands above or appears below it. -->
+  <div class="top">
+    {#if !member && !session.loading}
+      <h1 class="rise">{t('LINUX DO 的红包站')}</h1>
+      <p class="rise" style="--i:1">{t('抢到的是雨额，1 雨额 = 1 LDC。能接着发红包，也能转到 LINUX DO Credit。')}</p>
+    {/if}
+  </div>
   <form class="search rise" onsubmit={submit}>
     <label class="field glass" bind:this={field}>
       <span class="lead">
@@ -151,12 +169,26 @@
     {/if}
   </form>
 
+  {#if member}
   <nav class="actions" aria-label={t('快捷入口')}>
     <a href="/square" class="rise" style="--i:2"><span class="circle glass" data-snap><Icon icon="grid" size={22} /></span>{t('广场')}</a>
     <a href="/send" class="rise" style="--i:3"><span class="circle glass" data-snap><Icon icon="plus" size={22} /></span>{t('发红包')}</a>
     <a href="/wallet" class="rise" style="--i:4"><span class="circle glass" data-snap><Icon icon="drop" size={22} /></span>{t('雨额')}</a>
     <a href="/wallet" class="rise" style="--i:5"><span class="circle glass" data-snap><Icon icon="history" size={22} /></span>{t('记录')}</a>
   </nav>
+  {/if}
+
+  {#if live.length}
+    <section class="live glass rise" style="--i:3" aria-label={t('正在发的红包')}>
+      <a class="lhead" href="/square"><span class="dot"></span><span>{t('正在发')}</span><span class="all">{t('去广场')}</span></a>
+      {#each live as it (it.code)}
+        <a class="lrow" href="/r/{it.code}">
+          <span class="txt"><span class="headline">{it.title}</span><span class="footnote">{it.sender} · {t('还剩 {0} / {1} 份', it.left, it.count)}{it.hasPassword ? t(' · 要口令') : ''}</span></span>
+          <Amount value={it.total} unit={it.currency} />
+        </a>
+      {/each}
+    </section>
+  {/if}
 </main>
 
 <style>
@@ -169,8 +201,20 @@
   .bg::after { content: ''; position: absolute; inset: 0; background: linear-gradient(180deg, var(--deep, #6fa3cf), transparent 26%, transparent 50%, var(--deep, #6fa3cf) 97%); }
   @media (prefers-color-scheme: dark) { :global(html:not([data-theme='light']):has(.lake-photo)) { --deep: #16324f; } }
   :global(html[data-theme='dark']:has(.lake-photo)) { --deep: #16324f; }
-  main { min-height: 100svh; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 96px 16px 64px; gap: 40px; }
-  @media (max-height: 480px) { main { padding: 76px 16px 16px; gap: 22px; } }
+  main { min-height: 100svh; display: flex; flex-direction: column; align-items: center; padding: 0 16px 40px; }
+  .top { width: min(620px, 100%); height: 36svh; min-height: 220px; padding: 80px 4px 22px; display: flex; flex-direction: column; justify-content: flex-end; text-align: center; }
+  h1 { margin: 0; font-size: 34px; line-height: 1.2; font-weight: 700; text-wrap: balance; }
+  .top p { margin: 8px 0 0; font-size: 17px; line-height: 1.45; text-wrap: balance; }
+  .live { width: min(620px, 100%); margin-top: 32px; padding: 4px 6px 6px; border-radius: 24px; }
+  .lhead { display: flex; align-items: center; gap: 8px; height: 40px; padding: 0 12px; font-size: 13px; font-weight: 600; }
+  .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--green); animation: pulse 2s ease-in-out infinite; }
+  @keyframes pulse { 50% { opacity: 0.3; } }
+  .all { margin-left: auto; color: var(--blue); }
+  .lrow { display: flex; align-items: center; gap: 14px; min-height: 56px; padding: 6px 12px; border-radius: 18px; background: color-mix(in srgb, var(--card) 72%, transparent); }
+  .lrow + .lrow { margin-top: 4px; }
+  .lrow .headline { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  @media (max-height: 640px) { .lrow:nth-of-type(n + 4) { display: none; } }
+  @media (max-height: 480px) { .top { min-height: 0; height: 130px; padding: 66px 0 12px; } .top p { display: none; } h1 { font-size: 26px; } .live { margin-top: 18px; } }
   .search { position: relative; width: min(620px, 100%); z-index: 2; }
   .field { display: flex; align-items: center; gap: 12px; height: 60px; padding: 0 8px 0 20px; border-radius: 30px; background: color-mix(in srgb, var(--card) 72%, transparent); }
   .field { transition: background 0.25s ease, box-shadow 0.35s ease; }
@@ -196,7 +240,7 @@
   .recent { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 14px; }
   .chip { height: 32px; padding: 0 14px; border-radius: 16px; background: color-mix(in srgb, var(--card) 55%, transparent); font-size: 15px; }
   .chip.ghost { background: transparent; color: var(--label2); }
-  .actions { display: flex; gap: 8px 10px; flex-wrap: wrap; justify-content: center; }
+  .actions { margin-top: 40px; display: flex; gap: 8px 10px; flex-wrap: wrap; justify-content: center; }
   .actions a { display: flex; flex-direction: column; align-items: center; gap: 8px; width: 74px; font-size: 13px; font-weight: 500; }
   .circle { width: 60px; height: 60px; border-radius: 30px; display: inline-flex; align-items: center; justify-content: center; transition: transform 0.4s cubic-bezier(0.3, 1.7, 0.4, 1); }
   @media (hover: hover) { :global(html:not(.ipad-pointer)) .actions a:hover .circle { transform: translateY(-4px); } }

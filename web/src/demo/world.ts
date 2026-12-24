@@ -66,7 +66,7 @@ export const fresh = () => ({
     ledger: [{ id: 5, user: 'doudou', delta: '6.05', after: '16.60', kind: 'grab', ref: CODE, at: ago(4) }, { id: 4, user: 'mori', delta: '-20.00', after: '320.15', kind: 'send', ref: CODE, at: ago(5) }, { id: 3, user: 'kite', delta: '86.00', after: '88.80', kind: 'deposit', ref: null, at: ago(140) }, { id: 2, user: 'nanfeng', delta: '-12.75', after: '0.00', kind: 'dispute', ref: null, at: ago(600) }],
     disputes: [{ userId: 6, username: 'nanfeng', gross: '100.00', owed: '3.20', at: ago(2000), released: false, crumbs: '0.08' as string | null, cut: false, more: 0, holders: [{ username: 'yuki', here: '6.05', gone: '0.00', held: '6.05' as string | null, path: ['doudou', 'yuki'] }, { username: 'kite', here: '3.18', gone: '1.40', held: '3.18', path: ['kite'] }] }],
     letters: { ready: true, daily: 50, used: 3, waiting: 1, reachable: 41, users: 109, items: [{ id: 2, to: 'yuki', title: '有 6.05 雨额被冻结了', status: 'waiting', note: null, at: ago(3) }, { id: 1, to: 'lan_tian', title: '有人对「一个月会员」发起了争议', status: 'sent', note: null, at: ago(90) }] },
-    merchant: { pid: 'demo-client-id', hasSecret: true, feeIn: 14, feeOut: 14, dailyOut: '1200.00', min: '1.00', depositOn: true, withdrawOn: true, usedToday: '213.50', pendingOut: 0, blocked: null as 'mint_on' | 'minted' | null },
+    merchant: { pid: 'demo-client-id', hasSecret: true, feeIn: 14, feeOut: 14, dailyOut: '1200.00', min: '1.00', depositOn: true, withdrawOn: true, usedToday: '213.50', pendingOut: 0, stuck: [{ id: 'drip_out_5f0c2a7e', user: 'kite', amount: '20.00', at: ago(2100), pid: 'demo-client-id' }], blocked: null as 'mint_on' | 'minted' | null },
   },
 });
 
@@ -109,6 +109,7 @@ const RULES: Rule[] = [
   ['POST', /^\/credit\/check\/\w+$/, async (w) => { await new Promise((ok) => setTimeout(ok, 900)); w.user.balance = add(w.user.balance, 43); return { status: 'done' }; }],
   ['POST', /^\/credit\/deposit$/, () => no('off')],
   ['POST', /^\/letters$/, () => ({})],
+  ['GET', /^\/users$/, (w, m) => { const q = new URLSearchParams(m.input.split('?')[1]).get('q') ?? ''; return { items: [mori, lan, kite, dou, nan].filter((u) => u.username.startsWith(q) && !w.blocks.some((x) => x.id === u.id)) }; }],
   ['GET', /^\/blocks$/, (w) => ({ items: w.blocks })],
   ['POST', /^\/blocks$/, (w, _, b) => { const u = [mori, lan, kite, dou, nan].find((x) => x.username === b.username.replace(/^@/, '')) ?? no('missing', 404); if (!w.blocks.some((x) => x.id === u.id)) w.blocks.unshift({ id: u.id, username: u.username, avatar: u.avatar }); return {}; }],
   ['DELETE', /^\/blocks\/(\d+)$/, (w, m) => { w.blocks = w.blocks.filter((x) => String(x.id) !== m[1]); return {}; }],
@@ -142,6 +143,7 @@ const RULES: Rule[] = [
   ['POST', /^\/admin\/disputes\/(\w+)$/, (w, m) => { if (m[1] === 'rejected') w.admin.disputes = []; else w.admin.disputes[0].released = !w.admin.disputes[0].released; return {}; }],
   ['GET', /^\/admin\/merchant$/, (w) => w.admin.merchant],
   ['POST', /^\/admin\/merchant$/, (w, _, b) => { const { secret: _s, ...m } = b; return Object.assign(w.admin.merchant, m); }],
+  ['POST', /^\/admin\/withdraw\/\w+$/, (w) => { w.admin.merchant.stuck = []; return w.admin.merchant; }],
   ['POST', /^\/admin\/merchant\/test$/, () => ({ ok: true, why: null })],
 ];
 

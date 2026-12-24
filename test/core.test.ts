@@ -194,7 +194,7 @@ test('争议: takes back the full price, owes the rest, freezes, and undoes itse
   await db`update merchant set fee_in = 12, fee_out = 14`;
   await upsertUser(db, user(70)); await upsertUser(db, user(71));
   const before = await reserve(db);
-  const d = await createDeposit(db, await getMerchant(db), 'SEC', 70, 100_00, 'https://x');
+  const d = (await createDeposit(db, await getMerchant(db), 'SEC', 70, 100_00, 'https://x'))!;
   await settleDeposit(db, d.id, 100_00, 't');
   assert.equal(await balanceOf(db, 70), 88_00);
   assert.equal((await reserve(db)).total - before.total, 88_00);
@@ -229,7 +229,7 @@ test('转入: credits the net once, and only for the exact amount', { skip: !sql
   const { createDeposit, getMerchant, settleDeposit } = await import('../worker/credit.ts');
   await merchantOn(db);
   await upsertUser(db, user(30));
-  const d = await createDeposit(db, await getMerchant(db), 'SEC', 30, 100_00, 'https://x');
+  const d = (await createDeposit(db, await getMerchant(db), 'SEC', 30, 100_00, 'https://x'))!;
   assert.equal(d.fields.money, '100.00');
   assert.equal(await settleDeposit(db, d.id, 1_00, 't'), false);
   const r = await Promise.all(Array.from({ length: 8 }, () => settleDeposit(db, d.id, 100_00, 't')));
@@ -500,7 +500,7 @@ test('争议追踪: the 💧 is frozen in whoever holds it, all of it, everywher
   await db`update merchant set pid = 'p', secret_enc = 'x', deposit_on = true, withdraw_on = true, daily_out = 100000000, fee_in = 12`;
   for (let i = 400; i < 480; i++) await upsertUser(db, user(i));
   const m = await getMerchant(db);
-  const deposit = async (uid: number, gross: number) => { const d = await createDeposit(db, m, 's', uid, gross, 'https://x'); assert.ok(await settleDeposit(db, d.id, gross, 't')); return d.id; };
+  const deposit = async (uid: number, gross: number) => { const d = (await createDeposit(db, m, 's', uid, gross, 'https://x'))!; assert.ok(await settleDeposit(db, d.id, gross, 't')); return d.id; };
   const keys = new Map<number, string>(); let n = 0;
   const keyOf = async (u: number) => keys.get(u) ?? keys.set(u, (await createKey(db, u, 'k', null))!).get(u)!;
   const pay = async (from: number, to: number, amount: number) =>
@@ -738,7 +738,7 @@ test('unpaid 转入 cannot delay looking up a 转出, and each order is asked of
   const s = await startWithdraw(db, 710, 10_00); assert.ok(s.ok);
   await db`update credit_orders set created_at = now() - interval '6 minutes' where id = ${s.id}`;
   const m = await getMerchant(db);
-  const d = await createDeposit(db, m, 'x', 710, 100_00, 'https://x'); assert.ok(await settleDeposit(db, d.id, 100_00, 't'));
+  const d = (await createDeposit(db, m, 'x', 710, 100_00, 'https://x'))!; assert.ok(await settleDeposit(db, d.id, 100_00, 't'));
   assert.equal(await unpaidDeposits(db, 711), 0); // only the last hour counts
   // Another app takes over.
   await db`update merchant set pid = 'p2', secret_enc = 'y'`; await rememberApp(db);
@@ -882,4 +882,55 @@ test('黑名单 and 封禁: kept out of 💧 and LDC 红包, cannot send or use 
   await ban(db, B, null);
   assert.equal((await grab(db, other.code, B)).ok, true);
   assert.ok(await pk(B));
+});
+
+test('one taker Credit refuses does not stop an LDC 红包, a settled payout is not sent again, and nobody fills the queues', { skip: !sql }, async () => {
+  const db = sql!;
+  const { createLdcPacket, grabLdc, payShare, retryPayouts } = await import('../worker/ldc.ts');
+  const { getMerchant, createDeposit, startWithdraw, takeBack, settleDeposit, giveBack, queryOrder } = await import('../worker/credit.ts');
+  for (let i = 9801; i <= 9812; i++) await upsertUser(db, user(i));
+  await db`insert into user_merchants (user_id, pid, secret_enc) values (9801, 'p', 's')`;
+  const p = (await createLdcPacket(db, { kind: 'equal', title: 'x', passwords: [], public: false, openAt: null, ttlHours: 1, senderId: 9801, total: 4_00, count: 4 }))!;
+  const refuse = new Set([9802]), sent: number[] = [];
+  let during: (() => Promise<unknown>) | null = null;
+  const credit = (async (u: any, i: any) => {
+    if (i?.method !== 'POST') return reply(404, { code: -1, msg: 'x' });
+    const b = JSON.parse(i.body);
+    const f = during; during = null; await f?.();
+    if (refuse.has(b.user_id)) return reply(400, { error_msg: '收款账户不可用', data: null });
+    sent.push(b.user_id);
+    return reply(200, { error_msg: '', data: { trade_no: '7', out_trade_no: b.out_trade_no } });
+  }) as typeof fetch;
+  const take = async (uid: number) => {
+    const g = await grabLdc(db, p.code, uid);
+    return g.ok ? (await payShare(db, g.pid, 's', { id: g.payout, userId: uid, username: `u${uid}`, amount: g.amount }, credit)).status : g.reason;
+  };
+  assert.equal(await take(9802), 'failed');
+  assert.equal(await take(9803), 'done'); // one odd refusal is about that taker
+  refuse.add(9804);
+  assert.equal(await take(9804), 'failed');
+  assert.equal(await take(9805), 'paused'); // two look like the sender
+
+  // While the first of the list is being paid, another run settles the second: it must be skipped.
+  refuse.clear();
+  await db`update payouts set tried_at = now() - interval '1 hour' where packet_id = ${p.id}`;
+  during = () => db`update payouts set status = 'void' where packet_id = ${p.id} and status = 'failed' and id <> (select id from payouts where packet_id = ${p.id} and status = 'failed' order by tried_at desc limit 1)`;
+  await retryPayouts(db, async () => 's', { packetId: p.id, limit: 9, waitSeconds: 40 }, credit);
+  assert.equal(sent.filter((u) => u === 9802 || u === 9804).length, 1);
+
+  // A burst opens no more than the limit; a 转出 for an app that was switched meanwhile does not start.
+  const m = await getMerchant(db);
+  const many = await Promise.all(Array.from({ length: 30 }, () => createDeposit(db, m, 'x', 9806, 10_00, 'https://x')));
+  assert.equal(many.filter(Boolean).length, 5);
+  await mint(db, 9806, 10_00);
+  assert.deepEqual(await startWithdraw(db, 9806, 5_00, 0, 'another'), { ok: false, reason: 'retry' });
+  assert.equal(await balanceOf(db, 9806), 10_00);
+
+  // Once the 站长 has refused a dispute, a late "unpaid" does not take the 💧 back again.
+  const d = (await createDeposit(db, m, 'x', 9807, 10_00, 'https://x'))!;
+  assert.ok(await settleDeposit(db, d.id, 10_00, 't')); assert.ok(await takeBack(db, d.id)); assert.ok(await giveBack(db, d.id, true));
+  assert.equal(await takeBack(db, d.id), false);
+  const answer = (x: object) => queryOrder('p', 's', 'o', (async () => reply(200, { code: 1, out_trade_no: 'o', ...x })) as unknown as typeof fetch);
+  assert.equal((await answer({})).state, 'unknown');
+  assert.equal((await answer({ status: 0 })).state, 'unpaid');
 });

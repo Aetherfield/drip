@@ -14,8 +14,17 @@
   const load = async () => { items = (await api<{ items: B[] }>('/blocks')).items; };
   onMount(() => { load().catch(() => {}); });
 
-  async function add(e: SubmitEvent) {
-    e.preventDefault();
+  // Who it could be, while typing.
+  let hits = $state<B[]>([]);
+  $effect(() => {
+    const q = name.trim().replace(/^@/, '');
+    if ([...q].length < 2) { hits = []; return; }
+    const h = setTimeout(async () => { try { const r = await api<{ items: B[] }>(`/users?q=${encodeURIComponent(q)}`); if (name.trim().replace(/^@/, '') === q) hits = r.items; } catch {} }, 200);
+    return () => clearTimeout(h);
+  });
+
+  async function add(e?: SubmitEvent) {
+    e?.preventDefault();
     if (busy || !name.trim()) return;
     busy = true; msg = '';
     try { await api('/blocks', { body: { username: name.trim() } }); name = ''; await load(); }
@@ -42,9 +51,15 @@
       </div>
     {/each}
     <form class="row line" onsubmit={add}>
-      <input bind:value={name} maxlength="60" placeholder={t('LINUX DO 用户名')} aria-label={t('LINUX DO 用户名')} autocomplete="off" autocapitalize="off" spellcheck="false" />
+      <input bind:value={name} maxlength="60" placeholder={t('搜用户名')} aria-label={t('LINUX DO 用户名')} autocomplete="off" autocapitalize="off" spellcheck="false" />
       <button class="small" disabled={busy || !name.trim()}>{t('拉黑')}</button>
     </form>
+    {#each hits as h (h.id)}
+      <button class="row line hit" disabled={busy} onclick={() => { name = h.username; hits = []; add(); }}>
+        {#if avatar(h.avatar, 64)}<img class="av" src={avatar(h.avatar, 64)} alt="" />{:else}<span class="av"></span>{/if}
+        <span class="grow">{h.username}</span><span class="do">{t('拉黑')}</span>
+      </button>
+    {/each}
   </div>
   <p class="footnote under" role="status">{msg || t('他们抢不了你的红包，页面上只会说「抢不了」。')}</p>
 {/if}
@@ -54,6 +69,8 @@
   .grow { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   form input { flex: 1; min-width: 0; min-height: 40px; border: 0; outline: none; background: transparent; font-size: 17px; }
   .small { min-height: 34px; padding: 0 13px; border-radius: 17px; background: var(--fill); font-size: 14px; font-weight: 600; flex: none; }
+  .hit { width: 100%; text-align: left; }
+  .do { color: var(--red); font-size: 15px; font-weight: 600; }
   .small:disabled { opacity: 0.4; }
   .line:not(:first-child) { box-shadow: inset 0 0.5px 0 var(--sep); }
   .under { margin: 8px 16px 0; }

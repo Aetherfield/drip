@@ -71,10 +71,19 @@ export async function rememberApp(sql: Sql) {
 const newOrderId = (dir: 'in' | 'out') => `drip_${dir}_${crypto.randomUUID().replaceAll('-', '')}`;
 
 // ---------- 转入 ----------
+/** null = too many unpaid ones open. */
 export async function createDeposit(sql: Sql, m: Merchant, secret: string, userId: number, gross: number, origin: string) {
   const id = newOrderId('in');
   const net = gross - feeOf(gross, m.feeIn);
-  await sql`insert into credit_orders (id, user_id, dir, gross, net, pid) values (${id}, ${userId}, 'in', ${gross}, ${net}, ${m.pid})`;
+  // Counted while the person's row is held, so a burst cannot open more than the limit.
+  const ok = await sql.begin(async (tx) => {
+    const t = tx as unknown as Sql;
+    await t`select 1 from users where id = ${userId} for update`;
+    if (await unpaidDeposits(t, userId) >= MAX_UNPAID) return false;
+    await t`insert into credit_orders (id, user_id, dir, gross, net, pid) values (${id}, ${userId}, 'in', ${gross}, ${net}, ${m.pid})`;
+    return true;
+  });
+  if (!ok) return null;
   const fields: Record<string, string> = {
     pid: m.pid!, type: 'epay', out_trade_no: id, name: 'Drip 雨额转入', money: formatAmount(gross),
     notify_url: `${origin}/api/credit/notify`, return_url: `${origin}/wallet`,
@@ -122,25 +131,29 @@ export async function withdrawnToday(sql: Sql): Promise<number> {
   return Number(r.n);
 }
 
-export type WithdrawStart = { ok: true; id: string; net: number } | { ok: false; reason: 'off' | 'min' | 'daily' | 'balance' | 'frozen' | 'held' };
+export type WithdrawStart = { ok: true; id: string; net: number } | { ok: false; reason: 'off' | 'min' | 'daily' | 'balance' | 'frozen' | 'held' | 'retry' };
 
 /** Take the 💧 and record the order. Locking the merchant row makes the daily cap exact. */
-/** `held`: 💧 from someone else's disputed 转入, which must stay in the wallet (trace.ts). */
-export async function startWithdraw(sql: Sql, userId: number, gross: number, held = 0): Promise<WithdrawStart> {
+/**
+ * `held`: 💧 from someone else's disputed 转入, which must stay in the wallet (trace.ts).
+ * `pid`: the app that will pay. If the owner has switched since, nothing starts: an order must be looked up at the app that paid it.
+ */
+export async function startWithdraw(sql: Sql, userId: number, gross: number, held = 0, pid?: string): Promise<WithdrawStart> {
   const id = newOrderId('out');
   return sql.begin(async (tx) => {
     const t = tx as unknown as Sql;
     const [m] = await t`select pid, fee_out, daily_out, min_amount, withdraw_on from merchant for update`;
     if (!m.withdraw_on) return { ok: false, reason: 'off' } as const;
+    if (pid !== undefined && m.pid !== pid) return { ok: false, reason: 'retry' } as const;
     const net = gross - feeOf(gross, m.fee_out);
     if (gross < Number(m.min_amount) || net < 1) return { ok: false, reason: 'min' } as const;
     if (await withdrawnToday(t) + gross > Number(m.daily_out)) return { ok: false, reason: 'daily' } as const;
     const [debt] = await t`select 1 from wallets where user_id = ${userId} and owed > 0`;
     if (debt) return { ok: false, reason: 'frozen' } as const;
-    const [w] = await t`update wallets set balance = balance - ${gross} where user_id = ${userId} and balance >= ${gross + held} returning balance`;
+    const [w] = await t`update wallets set balance = balance - ${gross} where user_id = ${userId} and balance >= ${gross + held} and owed = 0 returning balance`;
     if (!w) {
-      const [b] = await t`select balance >= ${gross} as enough from wallets where user_id = ${userId}`;
-      return { ok: false, reason: b?.enough ? 'held' : 'balance' } as const;
+      const [b] = await t`select balance >= ${gross} as enough, owed > 0 as owes from wallets where user_id = ${userId}`;
+      return { ok: false, reason: b?.owes ? 'frozen' : b?.enough ? 'held' : 'balance' } as const;
     }
     await t`insert into credit_orders (id, user_id, dir, gross, net, pid) values (${id}, ${userId}, 'out', ${gross}, ${net}, ${m.pid})`;
     await t`insert into ledger (user_id, delta, balance_after, kind, ref) values (${userId}, ${-gross}, ${w.balance}, 'withdraw', ${id})`;
@@ -176,7 +189,7 @@ export async function takeBack(sql: Sql, id: string): Promise<boolean> {
     const t = tx as unknown as Sql;
     const [o] = await t`
       update credit_orders set status = 'disputed', disputed_at = now(), checked_at = now()
-      where id = ${id} and dir = 'in' and status = 'done' returning user_id, gross`;
+      where id = ${id} and dir = 'in' and status = 'done' and rejected_at is null returning user_id, gross`;
     if (!o) return false;
     const [w] = await t`select balance from wallets where user_id = ${o.user_id} for update`;
     const gross = Number(o.gross), take = Math.min(Number(w.balance), gross);
@@ -260,7 +273,9 @@ export async function queryOrder(pid: string, secret: string, id: string, f: typ
     const d = (await r.json().catch(() => null)) as any;
     if (r.status === 404 && d?.code === -1) return { state: 'missing' };
     if (r.status !== 200 || d?.code !== 1 || d.out_trade_no !== id) return { state: 'unknown', why: `HTTP ${r.status} ${typeof d?.msg === 'string' ? d.msg : ''}`.trim() };
-    if (Number(d.status) !== 1) return { state: 'unpaid' };
+    // Taking 💧 back hangs on this: only a plain 0 means not paid.
+    if (String(d.status) === '0') return { state: 'unpaid' };
+    if (String(d.status) !== '1') return { state: 'unknown', why: 'bad status' };
     const money = parseAmount(String(d.money));
     return money ? { state: 'paid', money, tradeNo: String(d.trade_no) } : { state: 'unknown', why: 'bad money' };
   } catch (e) {
@@ -310,7 +325,8 @@ export async function reconcile(sql: Sql, open: Open, f: typeof fetch = fetch) {
     select o.id, o.dir, a.pid, a.secret_enc from credit_orders o join ${appOfOrder(sql)}
     where o.status = 'pending' and o.dir = ${dir} and o.created_at < now() - interval '5 minutes'
       and (o.dir = 'out' or o.created_at > now() - interval '1 day')
-    order by o.checked_at nulls first, o.created_at limit ${limit}`;
+    -- one of each person's before a second of anybody's, so nobody can fill the queue
+    order by row_number() over (partition by o.user_id order by o.checked_at nulls first, o.created_at desc), o.checked_at nulls first, o.created_at limit ${limit}`;
   const out = await stuck('out', 7);
   for (const o of [...out, ...await stuck('in', 10 - out.length)]) {
     const q = await queryOrder(o.pid, await open(o.secret_enc), o.id, f);

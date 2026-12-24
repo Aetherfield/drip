@@ -5,7 +5,7 @@
   import { api, ApiError } from './api';
   import { shake, unfold } from './motion';
 
-  type M = { pid: string; hasSecret: boolean; feeIn: number; feeOut: number; dailyOut: string; min: string; depositOn: boolean; withdrawOn: boolean; usedToday: string; pendingOut: number; blocked: 'mint_on' | 'minted' | null };
+  type M = { pid: string; hasSecret: boolean; feeIn: number; feeOut: number; dailyOut: string; min: string; depositOn: boolean; withdrawOn: boolean; usedToday: string; pendingOut: number; stuck: { id: string; user: string; amount: string; at: string; pid: string | null }[]; blocked: 'mint_on' | 'minted' | null };
   let m = $state<M | null>(null);
   let secret = $state('');
   let busy = $state(false);
@@ -32,6 +32,13 @@
     } catch (e) { say(e instanceof ApiError ? (ERR[e.code] ?? e.code) : t('没存上'), true); }
     finally { busy = false; }
   }
+  let sure = $state('');
+  async function settle(id: string, paid: boolean) {
+    const k = id + paid;
+    if (sure !== k) { sure = k; setTimeout(() => { if (sure === k) sure = ''; }, 4000); return; }
+    busy = true; sure = '';
+    try { m = await api<M>(`/admin/withdraw/${id}`, { body: { paid } }); } catch { say(t('没存上'), true); } finally { busy = false; }
+  }
   async function test() {
     busy = true; msg = '';
     try {
@@ -47,6 +54,17 @@
 {:else}
   <form onsubmit={(e) => { e.preventDefault(); save(); }}>
     {#if m.blocked}<p class="warn" transition:slide={unfold()}>{BLOCK[m.blocked]}</p>{/if}
+    {#if m.stuck.length}
+      <h2 class="section-head">{t('一天还没查清的转出')}</h2>
+      <div class="group">
+        {#each m.stuck as o (o.id)}
+          <div class="row"><span class="grow st"><span>{o.user} · {o.amount} LDC</span><span class="footnote copy whole">{o.id}</span></span>
+            <button type="button" class="small" disabled={busy} onclick={() => settle(o.id, true)}>{sure === o.id + true ? t('确认付过了') : t('付过了')}</button>
+            <button type="button" class="small" disabled={busy} onclick={() => settle(o.id, false)}>{sure === o.id + false ? t('确认退回') : t('退回')}</button></div>
+        {/each}
+      </div>
+      <p class="footnote under">{t('先去 Credit 用订单号查一下有没有付出去。付过了却点退回，这笔就亏了。')}</p>
+    {/if}
     <h2 class="section-head">{t('Credit 集市应用')}</h2>
     <div class="group">
       <label class="row"><span class="k">Client ID</span><input bind:value={m.pid} autocomplete="off" spellcheck="false" placeholder={t('还没填')} /></label>
@@ -76,6 +94,8 @@
 {/if}
 
 <style>
+  .st { display: flex; flex-direction: column; min-width: 0; overflow-wrap: anywhere; }
+  .small { min-height: 34px; padding: 0 13px; border-radius: 17px; background: var(--fill); font-size: 14px; font-weight: 600; flex: none; }
   form { max-width: 560px; }
   .section-head:first-of-type { margin-top: 12px; }
   .warn { margin: 0 0 8px; padding: 14px 16px; border-radius: var(--r-card); background: color-mix(in srgb, #ff9500 16%, var(--card)); font-size: 15px; }

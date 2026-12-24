@@ -4,7 +4,7 @@ import { getCookie, setCookie, deleteCookie } from 'hono/cookie';
 import postgres from 'postgres';
 import { addPasswords, adjust, balanceOf, closePacket, grab, kings, MAX_PASSWORDS, type King, mint, refundExpired, upsertUser } from './core.ts';
 import { ban, banOf, block, blocksOf, unblock } from './blocks.ts';
-import { createDeposit, epayVerify, feeOf, getMerchant, openSecret, payOut, queryOrder, reconcile, reserve, sealSecret, settleDeposit, startWithdraw, watchDeposits, collectOwed, giveBack, withdrawnToday, orderApp, rememberApp, unpaidDeposits, MAX_UNPAID, type Merchant } from './credit.ts';
+import { failWithdraw, finishWithdraw, createDeposit, epayVerify, feeOf, getMerchant, openSecret, payOut, queryOrder, reconcile, reserve, sealSecret, settleDeposit, startWithdraw, watchDeposits, collectOwed, giveBack, withdrawnToday, orderApp, rememberApp, type Merchant } from './credit.ts';
 import { createLdcPacket, forgetSecrets, grabLdc, payShare, retryPayouts } from './ldc.ts';
 import { appOf, createKey, newPid, newSecret, MAX_APPS, openDispute, withdrawDispute, refuseDispute, refundSilent, DISPUTE_DAYS, payOrder, pointsBalance, pointsQuery, pointsTransfer, readUrl, refundOrder, sendNotifies, submitOrder, wayBack } from './open.ts';
 import { heldFor, namesOf, noticesFor, traceDisputes } from './trace.ts';
@@ -338,8 +338,9 @@ app.post('/api/credit/deposit', async (c) => {
   const m = await getMerchant(c.get('sql'));
   if (!m.depositOn) throw new HttpError(409, 'off');
   if (!gross || gross < m.minAmount || gross - feeOf(gross, m.feeIn) < 1) throw new HttpError(400, 'min');
-  if (await unpaidDeposits(c.get('sql'), uid) >= MAX_UNPAID) throw new HttpError(409, 'unpaid');
-  return c.json(await createDeposit(c.get('sql'), m, await secretOf(c.env, m), uid, gross, c.env.APP_ORIGIN));
+  const d = await createDeposit(c.get('sql'), m, await secretOf(c.env, m), uid, gross, c.env.APP_ORIGIN);
+  if (!d) throw new HttpError(409, 'unpaid');
+  return c.json(d);
 });
 
 /** Back from Credit's cashier: ask Credit ourselves instead of waiting for the callback. */
@@ -385,7 +386,7 @@ app.post('/api/credit/withdraw', async (c) => {
   const [u] = await sql`select username from users where id = ${uid}`;
   // Their own 转入 must still stand before anything leaves.
   await watchDeposits(sql, opener(c.env), { userId: uid, limit: 10 });
-  const s = await startWithdraw(sql, uid, gross, await heldFor(sql, uid));
+  const s = await startWithdraw(sql, uid, gross, await heldFor(sql, uid), m.pid!);
   if (!s.ok) throw new HttpError(s.reason === 'min' ? 400 : 409, s.reason);
   const r = await payOut(sql, m.pid!, secret, { id: s.id, userId: uid, username: u.username, gross });
   return c.json({ status: r.status, note: r.note ?? null, net: formatAmount(s.net), balance: formatAmount(await balanceOf(sql, uid)) });
@@ -404,6 +405,17 @@ app.post('/api/blocks', async (c) => {
   const r = await block(c.get('sql'), uid, name);
   if (r !== 'ok') throw new HttpError(r === 'missing' ? 404 : 409, r);
   return c.json({ ok: true });
+});
+/** Names while typing, for the 黑名单. Two letters at least; the start of the name. */
+app.get('/api/users', async (c) => {
+  const uid = needUser(c);
+  const q = (c.req.query('q') ?? '').trim().replace(/^@/, '').slice(0, 50);
+  if ([...q].length < 2) return c.json({ items: [] });
+  const rows = await c.get('sql')`
+    select id, username, avatar from users where username ilike ${q.replace(/[\\%_]/g, (m) => '\\' + m) + '%'} and id <> ${uid}
+      and not exists (select 1 from blocks where owner_id = ${uid} and user_id = users.id)
+    order by length(username), username limit 5`;
+  return c.json({ items: rows.map((u) => ({ id: Number(u.id), username: u.username, avatar: u.avatar })) });
 });
 app.delete('/api/blocks/:id', async (c) => {
   const uid = needUser(c), id = Number(c.req.param('id'));
@@ -738,11 +750,16 @@ async function merchantView(sql: postgres.Sql, env: Env) {
   const m = await getMerchant(sql);
   const [r] = await sql`select
     exists (select 1 from ledger where kind = 'mint') as minted,
-    (select count(*)::int from credit_orders where status = 'pending' and dir = 'out') as pending_out`;
+    (select count(*)::int from credit_orders where status = 'pending' and dir = 'out' and created_at > now() - interval '1 day') as pending_out`;
+  const stuck = await sql`
+    select o.id, o.gross, o.created_at, o.pid, u.username from credit_orders o join users u on u.id = o.user_id
+    where o.status = 'pending' and o.dir = 'out' and o.created_at <= now() - interval '1 day' order by o.created_at limit 20`;
   return {
     pid: m.pid ?? '', hasSecret: !!m.secretEnc, feeIn: m.feeIn, feeOut: m.feeOut,
     dailyOut: formatAmount(m.dailyOut), min: formatAmount(m.minAmount), depositOn: m.depositOn, withdrawOn: m.withdrawOn,
     usedToday: formatAmount(await withdrawnToday(sql)), pendingOut: r.pending_out as number,
+    /** Credit gave no clear answer for a day: the owner looks there and says how it ended. */
+    stuck: stuck.map((o) => ({ id: o.id as string, user: o.username as string, amount: formatAmount(o.gross), at: o.created_at as string, pid: o.pid as string | null })),
     /** Made-up 💧 must never meet real LDC. */
     blocked: env.ALLOW_MINT === '1' ? 'mint_on' : r.minted ? 'minted' : null,
   };
@@ -779,6 +796,16 @@ app.post('/api/admin/merchant', async (c) => {
 });
 
 /** Are the pid and secret right? Looks up an order that cannot exist: 404 means Credit knew the app. */
+app.post('/api/admin/withdraw/:id', async (c) => {
+  needAdmin(c);
+  const b = (await c.req.json().catch(() => ({}))) as { paid?: unknown };
+  const sql = c.get('sql'), id = c.req.param('id');
+  if (typeof b.paid !== 'boolean') throw new HttpError(400, 'bad_input');
+  const [o] = await sql`select 1 from credit_orders where id = ${id} and dir = 'out' and status = 'pending' and created_at <= now() - interval '1 day'`;
+  if (!o) throw new HttpError(404, 'missing');
+  b.paid ? await finishWithdraw(sql, id, '') : await failWithdraw(sql, id, '站长核对过，没付出去');
+  return c.json(await merchantView(sql, c.env));
+});
 app.post('/api/admin/merchant/test', async (c) => {
   needAdmin(c);
   const m = await getMerchant(c.get('sql'));

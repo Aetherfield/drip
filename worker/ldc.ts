@@ -42,6 +42,7 @@ export async function grabLdc(sql: Sql, code: string, userId: number, passwordHa
         where code = ${code} and currency = 'ldc' and paused is null and secret_enc is not null and sender_id <> ${userId}
           and refunded_at is null and open_at <= now() and expires_at > now()
           and (passwords is null or ${passwordHash}::text = any(passwords)) and ${letIn(sql, userId, tokenId)}
+        for key share -- so forgetSecrets cannot erase the key under a grab that is still finishing
       ), s as (
         select sh.packet_id, sh.idx from shares sh, p
         where sh.packet_id = p.id and sh.taker_id is null
@@ -89,6 +90,9 @@ export async function grabLdc(sql: Sql, code: string, userId: number, passwordHa
   return { ok: false, reason: 'gone' };
 }
 
+/** Refusals that are about the sender, so nobody else can be paid either. Any other may be about that one taker. */
+const SENDER_SIDE = '余额不足|每日限额|认证失败';
+
 export type Pay = { id: string; userId: number; username: string; amount: number };
 export type PayStatus = 'done' | 'pending' | 'failed' | 'void';
 
@@ -101,6 +105,7 @@ const done = async (sql: Sql, id: string, tradeNo: string) => {
  * Pay one share. Calling it again for the same payout is safe: Credit takes each out_trade_no once.
  *  - The taker has no Credit account: void the payout and put the share back.
  *  - The sender cannot pay (balance, daily limit, bad key): keep the promise, pause the 红包.
+ *  - Refused for another reason: keep the promise, and pause only once a second taker is refused as well.
  *  - No clear answer: stay pending; the cron looks it up.
  */
 export async function payShare(sql: Sql, pid: string, secret: string, o: Pay, f: typeof fetch = fetch): Promise<{ status: PayStatus; note?: string }> {
@@ -121,33 +126,40 @@ export async function payShare(sql: Sql, pid: string, secret: string, o: Pay, f:
   }
   await sql`
     with o as (
-      update payouts set status = 'failed', note = ${r.msg.slice(0, 200)} where id = ${o.id} and status in ('pending', 'failed') returning packet_id
+      update payouts set status = 'failed', note = ${r.msg.slice(0, 200)} where id = ${o.id} and status in ('pending', 'failed') returning id, packet_id
     )
-    update packets p set paused = ${r.msg.slice(0, 200)} from o where p.id = o.packet_id and p.paused is null`;
+    update packets p set paused = ${r.msg.slice(0, 200)} from o where p.id = o.packet_id and p.paused is null
+      and (${r.msg} ~ ${SENDER_SIDE} or exists (select 1 from payouts x where x.packet_id = o.packet_id and x.id <> o.id and x.status = 'failed'))`;
   return { status: 'failed', note: r.msg };
 }
 
 /**
  * Pay what is still owed on LDC 红包, oldest try first; a 红包 whose promises are all kept opens again.
- * Claiming a row by moving tried_at keeps two runs from sending the same one side by side.
+ * Claiming a row by moving tried_at keeps two runs from sending the same one side by side. The list takes a while to
+ * work through, so each row is claimed once more right before it is sent: another run may have settled it meanwhile.
  */
 export async function retryPayouts(sql: Sql, open: (sealed: string) => Promise<string>, opt: { packetId?: string; limit: number; waitSeconds: number }, f: typeof fetch = fetch): Promise<{ tried: number; done: number; note: string | null }> {
   const rows = await sql`
     with c as (
-      select o.id from payouts o join packets p on p.id = o.packet_id
-      where o.status in ('pending', 'failed') and p.secret_enc is not null
-        and o.tried_at < now() - make_interval(secs => ${opt.waitSeconds})
-        and o.created_at > now() - interval '14 days'
-        and (${opt.packetId ?? null}::uuid is null or o.packet_id = ${opt.packetId ?? null}::uuid)
-      order by o.tried_at limit ${opt.limit} for update of o skip locked
+      select y.id from payouts y where y.status in ('pending', 'failed') and y.tried_at < now() - make_interval(secs => ${opt.waitSeconds}) and y.id in (
+        select o.id from payouts o join packets p on p.id = o.packet_id
+        where o.status in ('pending', 'failed') and p.secret_enc is not null
+          and o.tried_at < now() - make_interval(secs => ${opt.waitSeconds})
+          and o.created_at > now() - interval '14 days'
+          and (${opt.packetId ?? null}::uuid is null or o.packet_id = ${opt.packetId ?? null}::uuid)
+        -- one of each sender's before a second of anybody's
+        order by row_number() over (partition by p.sender_id order by o.tried_at), o.tried_at limit ${opt.limit})
+      for update skip locked
     )
     update payouts o set tried_at = now() from c, packets p, users u
     where o.id = c.id and p.id = o.packet_id and u.id = o.user_id
-    returning o.id, o.user_id, o.amount, o.packet_id, p.pid, p.secret_enc, u.username`;
+    returning o.id, o.user_id, o.amount, o.packet_id, o.tried_at::text as claimed, p.pid, p.secret_enc, u.username`;
   let ok = 0, note: string | null = null;
   const stuck = new Set<string>();
   for (const r of rows) {
     if (stuck.has(r.packet_id)) continue; // the sender still cannot pay: no use asking again for the next one
+    const mine = await sql`update payouts set tried_at = clock_timestamp() where id = ${r.id} and status in ('pending', 'failed') and tried_at::text = ${r.claimed} returning id`;
+    if (!mine.length) continue;
     const x = await payShare(sql, r.pid, await open(r.secret_enc), { id: r.id, userId: Number(r.user_id), username: r.username, amount: Number(r.amount) }, f);
     if (x.status === 'done') ok++;
     else note = x.note ?? null;
@@ -155,7 +167,8 @@ export async function retryPayouts(sql: Sql, open: (sealed: string) => Promise<s
   }
   await sql`
     update packets p set paused = null
-    where p.paused is not null and not exists (select 1 from payouts o where o.packet_id = p.id and o.status = 'failed')`;
+    where p.paused is not null and not exists (select 1 from payouts o where o.packet_id = p.id and o.status = 'failed' and o.note ~ ${SENDER_SIDE})
+      and (select count(*) from payouts o where o.packet_id = p.id and o.status = 'failed') < 2`;
   return { tried: rows.length, done: ok, note };
 }
 

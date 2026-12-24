@@ -1,6 +1,8 @@
 <script lang="ts">
   import { t, locale } from '../lib/i18n.svelte';
   import { onMount } from 'svelte';
+  import { slide } from 'svelte/transition';
+  import { unfold } from '../lib/motion';
   import Icon from '../lib/Icon.svelte';
   import Seg from '../lib/Seg.svelte';
   import Disputes from '../lib/Disputes.svelte';
@@ -105,16 +107,14 @@
       <div class="which"><Seg small label={t('用户')} bind:value={which} options={[['all', t('全部')], ['banned', t('封了的')]]} /></div>
       <div class="group">
         {#each users as u, i (u.id)}
-          <button class={["row rise", { sel: picked?.id === u.id }]} style="--i:{Math.min(i, 12)}" onclick={() => { picked = u; msg = ''; }}>
+          <button class={["row rise", { sel: picked?.id === u.id }]} style="--i:{Math.min(i, 12)}" aria-expanded={picked?.id === u.id} onclick={() => { picked = picked?.id === u.id ? null : u; msg = ''; why = ''; amount = ''; reason = ''; }}>
             {#if avatar(u.avatar, 64)}<img class="av" src={avatar(u.avatar, 64)} alt="" />{:else}<span class="av"></span>{/if}
             <span class="grow"><span>{u.username} <span class="footnote">L{u.trust} · #<span class="copy whole">{u.id}</span>{u.owed ? t(' · 欠 {0}', u.owed) : ''}</span>{#if u.banned}<span class="ban">{t('已封')}</span>{/if}</span><span class="footnote">{u.banned ? `${u.banned.reason} · ` : ''}{t('最近 {0}', when(u.seenAt))}</span></span>
             <Amount value={u.balance} />
           </button>
-        {/each}
-      </div>
-      {#if picked}
-        <h2 class="section-head">{t('给 {0} 调雨额', picked.username)}</h2>
-        <div class="group">
+          {#if picked?.id === u.id}<div class="tools" transition:slide={unfold()}>
+        <h3 class="sub">{t('给 {0} 调雨额', picked.username)}</h3>
+        <div class="inner">
           <label class="row"><span class="k">{t('金额')}</span><input class="num" inputmode="decimal" bind:value={amount} placeholder="0.00" /><span class="drop"></span></label>
           <label class="row"><span class="k">{t('理由')}</span><input bind:value={reason} maxlength="100" placeholder={t('会写进流水，对方看得到')} /></label>
         </div>
@@ -122,16 +122,18 @@
           <button class="btn btn-dark" disabled={!valid} onclick={() => apply(1)}>{t('加')}</button>
           <button class="btn btn-plain danger" disabled={!valid} onclick={() => apply(-1)}>{t('扣')}</button>
         </div>
-        <h2 class="section-head">{picked.banned ? t('{0} 被封了', picked.username) : t('封 {0}', picked.username)}</h2>
+        <h3 class="sub">{picked.banned ? t('{0} 被封了', picked.username) : t('封 {0}', picked.username)}</h3>
         {#if picked.banned}
           <button class="btn btn-plain lift" onclick={() => ban(null)}>{t('解封')}</button>
         {:else}
-          <div class="group"><label class="row"><span class="k">{t('理由')}</span><input bind:value={why} maxlength="100" placeholder={t('对方看得到')} /></label></div>
+          <div class="inner"><label class="row"><span class="k">{t('理由')}</span><input bind:value={why} maxlength="100" placeholder={t('对方看得到')} /></label></div>
           <button class="btn btn-plain danger lift" disabled={!why.trim()} onclick={() => ban(why.trim())}>{t('封禁')}</button>
           <p class="footnote">{t('不能抢、不能发，密钥也转不出去。余额还在，能转出到 Credit。')}</p>
         {/if}
         {#if msg}<p class="footnote" role="status">{msg}</p>{/if}
-      {/if}
+          </div>{/if}
+        {/each}
+      </div>
     {/if}
 
     {#if tab === 'ledger'}
@@ -158,6 +160,9 @@
   dd { margin: 0; }
   .tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 12px; }
   @media (min-width: 880px) { .tiles { grid-template-columns: repeat(3, 1fr); } }
+  .tools { padding: 4px 16px 16px; background: color-mix(in srgb, var(--fill) 45%, transparent); }
+  .sub { margin: 14px 0 8px; font-size: 13px; font-weight: 600; color: var(--label2); }
+  .inner { border-radius: 16px; background: var(--card); overflow: hidden; }
   .which { width: fit-content; margin: 12px 0; }
   .ban { margin-left: 6px; padding: 1px 7px; border-radius: 8px; font-size: 12px; font-weight: 600; color: var(--red); background: color-mix(in srgb, var(--red) 14%, transparent); }
   .lift { width: 100%; margin-top: 12px; }

@@ -2,6 +2,7 @@ import './app.css';
 import { mount, unmount, type Component } from 'svelte';
 import App from './App.svelte';
 import './lib/slide';
+import './lib/press';
 import { useLang } from './lib/i18n.svelte';
 
 // Drip was updated while this page was open and a part it asks for is gone: start over, once.

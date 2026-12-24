@@ -7,6 +7,7 @@
   import Pointer from '../lib/Pointer.svelte';
   import RollText from '../lib/RollText.svelte';
   import Secret from '../lib/Secret.svelte';
+  import Slider from '../lib/Slider.svelte';
   import Seg from '../lib/Seg.svelte';
   import Settings from '../lib/Settings.svelte';
   import SplitDemo from '../lib/SplitDemo.svelte';
@@ -101,7 +102,7 @@
       <div class="group pad col"><span class="large-title">{t('大标题')}</span><span class="title2">{t('标题')}</span><span class="headline">{t('小标题')}</span><span>{t('正文')}</span><span class="subhead">{t('说明')}</span><span class="footnote">{t('注脚')}</span><span class="code">0O1lI drip_pat_…</span></div></section>
     <section><h3 class="section-head">{t('颜色')}</h3>
       <div class="group pad swatches">{#each COLORS as c}<span><i style="background: var({c})"></i><span class="footnote code">{c}</span></span>{/each}</div></section>
-    <section><h3 class="section-head">{t('滑块')}</h3><div class="group pad col"><input type="range" class="range" min="0" max="100" bind:value={level} style="--v:{level / 100}" aria-label={t('滑块')} /></div></section>
+    <section><h3 class="section-head">{t('滑块')}</h3><div class="group pad col"><Slider bind:value={level} label={t('滑块')} /></div></section>
     <section><h3 class="section-head">{t('拼手气算法')}</h3><div class="group pad col"><SplitDemo kind="lucky" rule="double" spread={20} cents={2000} count={8} /></div></section>
     <section><h3 class="section-head">{t('口令')}</h3><div class="group"><Passwords bind:values={codes} /></div></section>
     <section><h3 class="section-head">{t('只显示一次的密钥')}</h3>

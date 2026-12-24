@@ -6,6 +6,7 @@
   import Menu from '../lib/Menu.svelte';
   import Tile from '../lib/Tile.svelte';
   import Stepper from '../lib/Stepper.svelte';
+  import Slider from '../lib/Slider.svelte';
   import { onMount } from 'svelte';
   import { slide } from 'svelte/transition';
   import { shake, unfold } from '../lib/motion';
@@ -117,12 +118,12 @@
     <div class="col main">
       <div class="group">
         <div class="row"><Tile icon="people" tint="#0a84ff" /><span class="k">{t('份数')}</span>
-          <input class="num" inputmode="numeric" aria-label={t('份数')} value={count} oninput={(e) => step(Number((e.target as HTMLInputElement).value || 1) - count)} />
-          <Stepper less={t('少一份')} more={t('多一份')} onstep={step} atMin={count <= 1} /></div>
+          <span class="grow"></span><Stepper less={t('少一份')} more={t('多一份')} onstep={step} atMin={count <= 1}>
+            <input class="num count" inputmode="numeric" aria-label={t('份数')} value={count} style="width:{Math.max(2, String(count).length) + 0.6}ch" oninput={(e) => step(Number((e.target as HTMLInputElement).value || 1) - count)} /></Stepper></div>
         <div class="row"><Tile icon="sliders" tint="#ff9500" /><span class="k">{t('怎么分')}</span>
           <Menu label={t('怎么分')} bind:value={() => way, setWay} options={WAYS} /></div>
         {#if way === 'band'}<label class="row" transition:slide={unfold()}><span class="k num">±{spread}%</span>
-          <input type="range" class="range" style="--v:{(spread - 1) / 99}" min="1" max="100" bind:value={spread} aria-label={t('上下浮动百分比')} /></label>{/if}
+          <Slider min={1} max={100} bind:value={spread} label={t('上下浮动百分比')} /></label>{/if}
         <div class="row"><Tile icon="card" tint="#34c759" /><span class="k grow">{t('用什么发')}{#if ldc}<span class="footnote sub">{#if hasMerchant === false}{t('要先')}<a href="/merchant" class="go">{t('填好自己的 Credit 应用')}</a>{:else}{t('从你的 Credit 直接付，对方到账要扣手续费')}{/if}</span>{/if}</span>
           <Menu label={t('用什么发')} bind:value={currency} options={[['drip', t('雨额')], ['ldc', 'LDC']]} /></div>
       </div>
@@ -174,6 +175,7 @@
   .grow { flex: 1; min-width: 0; display: flex; flex-direction: column; }
   .sub { margin-top: 2px; }
   .row input:not([type=checkbox], [type=range]) { flex: 1; min-width: 0; border: 0; outline: none; background: transparent; font-size: 17px; text-align: right; padding: 6px 0; }
+  .row input.count { flex: none; text-align: center; padding: 0; }
   .when { border-radius: 17px; position: relative; display: inline-flex; gap: 6px; }
   .when b { padding: 6px 12px; border-radius: 17px; background: var(--fill); font-size: 17px; line-height: 22px; font-weight: 400; }
   .row .when input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }

@@ -18,7 +18,7 @@ const REACH = 7;
 const MAX_W = 700, MAX_H = 84;
 const IDLE_MS = 2600;
 const CONTROL = 'button, a[href], input[type="checkbox"], [role="menuitem"], [role="radio"], summary, label:has(input[type="checkbox"]), .when';
-/** Things a finger can hold and slide: once one moves with the mouse, it stands in for the pointer. */
+/** Things a finger can hold and slide. Held, they stand in for the pointer, and so do buttons. */
 const SLIDES = '.seg, .switch, .range';
 const TEXT = 'input:not([type="datetime-local"]):not([type="checkbox"]):not([type="range"]):not([type="radio"]), textarea, .copy, label:has(input:not([type="checkbox"]):not([type="range"]))';
 
@@ -27,7 +27,7 @@ type Box = { x: number; y: number; w: number; h: number; r: number; b: number };
 
 export function startPointer(dot: HTMLElement): () => void {
   const root = document.documentElement;
-  let mx = 0, my = 0, shown = false, down = false, slides = false, grip = false, last = 0, moved = 0, raf = 0;
+  let mx = 0, my = 0, shown = false, down = false, grip = false, last = 0, moved = 0, raf = 0;
   let snap: HTMLElement | null = null, text: Element | null = null;
   let pull = { x: 0, y: 0 };                       // what the snapped control has been moved by
   let off = { x: 0, y: 0 };                        // how far the drawn pointer still is from where it belongs
@@ -128,18 +128,17 @@ export function startPointer(dot: HTMLElement): () => void {
 
   const move = (e: PointerEvent) => {
     if (e.pointerType !== 'mouse') return hide();
-    if (down && slides && Math.abs(e.clientX - mx) > 0) grip = true;
     mx = e.clientX; my = e.clientY; moved = performance.now();
     if (!shown) { shown = true; cur.x = mx; cur.y = my; off = { x: 0, y: 0 }; root.classList.add('ipad-pointer'); }
     change(look);
   };
-  const press = (e: PointerEvent) => { if (e.pointerType !== 'mouse') return hide(); down = true; slides = !!(e.target as Element | null)?.closest?.(SLIDES); moved = performance.now(); wake(); };
-  const release = () => { down = grip = slides = false; moved = performance.now(); change(look); };
+  const press = (e: PointerEvent) => { if (e.pointerType !== 'mouse') return hide(); down = true; const on = e.target as Element | null; grip = !!on?.closest?.(`${SLIDES}, .btn`); moved = performance.now(); wake(); };
+  const release = () => { down = grip = false; moved = performance.now(); change(look); setTimeout(() => { if (shown) change(look); }, 90); }; // what the click opened may lie over it now
   // Typing: the pointer steps aside until the mouse moves again.
   const typed = (e: KeyboardEvent) => { if (shown && (e.key.length === 1 || e.key === 'Backspace' || e.key === 'Process') && (e.target as Element | null)?.matches?.('input, textarea')) hide(true); };
   const scroll = () => { if (shown) change(look); };
   /** `quiet`: keep the system arrow away too. */
-  function hide(quiet: unknown = false) { shown = down = grip = slides = false; letGo(); text = null; if (quiet !== true) root.classList.remove('ipad-pointer'); wake(); }
+  function hide(quiet: unknown = false) { shown = down = grip = false; letGo(); text = null; if (quiet !== true) root.classList.remove('ipad-pointer'); wake(); }
   // A framed page draws its own pointer.
   const over = (e: PointerEvent) => { if (e.target instanceof HTMLIFrameElement) hide(); };
   const out = (e: PointerEvent) => { if (!e.relatedTarget) hide(); };

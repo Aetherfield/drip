@@ -1,13 +1,20 @@
 // A switch can be flicked with the finger that holds it, not only tapped. The box itself stays a plain checkbox.
+import { lens } from './lens';
+import { reduced } from './motion';
 const RUN = 21; // how far the knob travels, as in app.css
 let held: { el: HTMLInputElement; x: number; from: number; at: number; moved: boolean } | null = null;
 let skip = 0;
+let drop: ReturnType<typeof setTimeout>;
+/** The knob lifts off as glass, and is set down again a moment later. */
+function lift(el: HTMLElement) { if (reduced()) return; clearTimeout(drop); document.querySelectorAll('.switch.lift').forEach((o) => { if (o !== el) o.classList.remove('lift'); }); el.style.setProperty('--lens', lens(37, 24, 6, 7, 1.12)); el.classList.add('lift'); }
+const lower = (el: HTMLElement, ms: number) => { clearTimeout(drop); drop = setTimeout(() => el.classList.remove('lift'), ms); };
+addEventListener('change', (e) => { const el = e.target; if (el instanceof HTMLInputElement && el.matches('.switch')) { lift(el); lower(el, 200); } });
 
 addEventListener('pointerdown', (e) => {
   const el = e.target;
   if (!(el instanceof HTMLInputElement) || !el.matches('.switch:not(:disabled)') || e.button) return;
   held = { el, x: e.clientX, from: el.checked ? RUN : 0, at: 0, moved: false };
-  el.setPointerCapture(e.pointerId);
+  el.setPointerCapture(e.pointerId); lift(el);
 });
 addEventListener('pointermove', (e) => {
   if (!held) return;
@@ -22,6 +29,7 @@ function end() {
   if (!held) return;
   const { el, moved, at } = held;
   held = null;
+  lower(el, moved ? 0 : 200);
   if (!moved) return; // a tap: the browser's own click does it
   el.classList.remove('sliding'); el.style.removeProperty('--x');
   skip = performance.now() + 80;

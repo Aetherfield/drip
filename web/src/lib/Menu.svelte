@@ -12,7 +12,7 @@
   async function show() {
     if (open) { open = false; return; }
     const r = box!.getBoundingClientRect();
-    up = innerHeight - r.bottom < options.length * 48 + 40 && r.top > innerHeight - r.bottom;
+    up = innerHeight - r.top < options.length * 48 + 40 && r.bottom > innerHeight - r.top;
     open = true;
     await tick();
     list?.querySelector<HTMLElement>('[aria-checked=true]')?.focus({ preventScroll: true });
@@ -27,7 +27,14 @@
     const all = [...list!.querySelectorAll<HTMLElement>('[role=menuitemradio]')];
     all[(all.indexOf(document.activeElement as HTMLElement) + by + all.length) % all.length].focus();
   }
-  const pop = (_: Element, { out = false } = {}) => ({ duration: dur(out ? 160 : 340), css: (k: number) => { const e = out ? k : 1 + 2.2 * (k - 1) ** 3 + 1.2 * (k - 1) ** 2; return `opacity:${Math.min(1, k * 2)}; transform: scale(${0.4 + 0.6 * e})`; } });
+  // It grows out of the value itself: starts as big as that, and in its place. The words come once there is room for them.
+  function pop(el: HTMLElement, { out = false } = {}) {
+    const from = box!.querySelector('button')!, w = Math.min(1, (from.offsetWidth + 16) / el.offsetWidth), h = Math.min(1, from.offsetHeight / el.offsetHeight);
+    return { duration: dur(out ? 220 : 420), css: (k: number) => {
+      const e = out ? k ** 1.6 : 1 - Math.exp(-7 * k) * Math.cos(7.2 * k) * (1 - k), sx = w + (1 - w) * e, sy = h + (1 - h) * e;
+      return `opacity:${Math.min(1, k * 5)}; transform: scale(${sx}, ${sy}); border-radius: ${28 / sx}px / ${28 / sy}px; --words: ${Math.max(0, Math.min(1, (k - 0.25) * 3))}`;
+    } };
+  }
 </script>
 
 <svelte:window onpointerdown={(e) => { if (open && !box?.contains(e.target as Node)) open = false; }} onkeydown={key} />
@@ -49,12 +56,13 @@
 <style>
   .menu { position: relative; flex: none; margin-left: auto; }
   .now { display: inline-flex; align-items: center; gap: 6px; min-height: 34px; padding: 0 2px; color: var(--label2); font-size: 17px; transition: opacity 0.25s ease; }
-  .now:active, .now[aria-expanded='true'] { opacity: 0.45; }
-  .list { position: absolute; z-index: 20; right: -8px; top: calc(100% + 4px); min-width: 230px; max-width: min(320px, 80vw); display: flex; flex-direction: column; padding: 8px; border-radius: 28px; transform-origin: calc(100% - 30px) 0;
+  .now:active { opacity: 0.45; }
+  .now[aria-expanded='true'] { opacity: 0; }
+  .list { position: absolute; z-index: 20; right: -8px; top: -6px; min-width: 230px; max-width: min(320px, 80vw); display: flex; flex-direction: column; padding: 8px; border-radius: 28px; transform-origin: 100% 0;
     background: color-mix(in srgb, var(--pop) 78%, transparent); -webkit-backdrop-filter: blur(30px) saturate(190%); backdrop-filter: blur(30px) saturate(190%);
     box-shadow: 0 18px 60px rgba(0, 0, 0, 0.32), 0 0 0 0.5px var(--sep), inset 0 0.75px 0 var(--shine); }
-  .list.up { top: auto; bottom: calc(100% + 4px); transform-origin: calc(100% - 30px) 100%; }
-  .list button { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 7px 14px 7px 10px; border-radius: 20px; text-align: left; font-size: 17px; white-space: nowrap; }
+  .list.up { top: auto; bottom: -6px; transform-origin: 100% 100%; }
+  .list button { opacity: var(--words, 1); display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 7px 14px 7px 10px; border-radius: 20px; text-align: left; font-size: 17px; white-space: nowrap; }
   .list button:active, .list button:focus-visible { background: var(--fill); outline: none; }
   @media (hover: hover) { :global(html:not(.ipad-pointer)) .list button:hover { background: var(--fill); } }
   .tick { width: 20px; display: inline-flex; justify-content: center; flex: none; }

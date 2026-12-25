@@ -45,8 +45,10 @@ const STATE_COOKIE = '__Host-drip-state';
 
 const app = new Hono<{ Bindings: Env; Variables: Vars }>();
 
+/** One connection a request: Hyperdrive has some 20 to the database for everybody, and with more a crowd got dropped ones. Queries sent together go down it in a row.
+    So inside a transaction only `tx` may be asked: `sql` would wait for it for ever. */
 const db = (env: Env) =>
-  postgres(env.HYPERDRIVE.connectionString, { max: 5, fetch_types: false, onnotice: () => {} });
+  postgres(env.HYPERDRIVE.connectionString, { max: 1, fetch_types: false, onnotice: () => {} });
 
 const seenAs = (c: C): Seen => {
   const cf = c.req.raw.cf as { country?: string; city?: string } | undefined;

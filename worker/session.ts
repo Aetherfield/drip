@@ -35,3 +35,11 @@ export async function verify<T extends { exp: number }>(secret: string, token: s
     return null;
   }
 }
+
+/** Where to go after login: a path on this site, or the front page. Browsers drop tabs and newlines from an address, so "/<tab>/evil.example" is another site: judge what they make of it, not what was sent. */
+export function safeBack(back: string | undefined): string {
+  try {
+    const here = 'https://here.invalid', u = new URL(back ?? '/', here), path = u.pathname + u.search + u.hash;
+    return u.origin === here && !path.startsWith('//') ? path : '/';
+  } catch { return '/'; }
+}

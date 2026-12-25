@@ -12,7 +12,7 @@ import { DAILY, RELAY, sendLetters, writeLetters } from './letters.ts';
 import { MAX_TOTAL, type Rule, formatAmount, hashPassword, parseAmount } from './money.ts';
 import { allowed, createToken, readToken, sendPacket, sentToday, type Token } from './tokens.ts';
 import { allPassed, askService, capChallenge, capSolved, checksOn, goodPass, KINDS, makePass, readChecks, type Kind, type Outside } from './human.ts';
-import { sign, verify } from './session.ts';
+import { safeBack, sign, verify } from './session.ts';
 export { PacketRoom } from './room.ts';
 
 type Env = {
@@ -172,8 +172,7 @@ app.notFound((c) => (isPage(c) ? oops(c, 404, 'page') : c.json({ error: 'not_fou
 // ---------- login with LINUX DO Connect ----------
 app.get('/api/auth/login', async (c) => {
   const state = crypto.randomUUID();
-  const back = c.req.query('back') ?? '/';
-  setCookie(c, STATE_COOKIE, await sign(c.env.SESSION_SECRET, { state, back: /^\/(?![/\\])/.test(back) ? back : '/', exp: Date.now() / 1000 + 600 }), {
+  setCookie(c, STATE_COOKIE, await sign(c.env.SESSION_SECRET, { state, back: safeBack(c.req.query('back')), exp: Date.now() / 1000 + 600 }), {
     path: '/', secure: true, httpOnly: true, sameSite: 'Lax', maxAge: 600,
   });
   const u = new URL(CONNECT.authorize);

@@ -1073,3 +1073,9 @@ test('人机验证: a pass is good for one person, one 红包, one kind, and is 
   const pp = (answer: unknown, key = 'mine') => askService('prosopo', 's', key, 't', 'drip.abnt.it', says(answer));
   assert.deepEqual([(await pp({ status: 'ok', verified: true, hostname: 'drip.abnt.it' })).ok, (await pp({ status: 'ok', verified: false })).ok, (await pp({ verified: true, hostname: 'evil.example' })).ok, (await pp({ verified: true, testKey: true })).ok], [true, false, false, false]);
 });
+
+test('login sends nobody to another site', async () => {
+  const { safeBack } = await import('../worker/session.ts');
+  for (const bad of ['//evil.example', '/\\evil.example', '/\t/evil.example', '/\n/evil.example', '\t//evil.example', '/./\t/evil.example', '/x/..//evil.example', 'https://evil.example', 'javascript:alert(1)', 'https://', undefined, '']) assert.equal(safeBack(bad), '/', JSON.stringify(bad));
+  for (const good of ['/', '/r/abcd1234', '/pay/drip_p_1?x=1#y']) assert.equal(safeBack(good), good);
+});

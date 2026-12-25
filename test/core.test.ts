@@ -1228,10 +1228,11 @@ test('随机立减: only at picked shops, once a day for a person, out of one pu
   const dh = await device(h, { fp: `f${people[30]}` }, 'iPhone'); await device(people[30], {}, 'iPhone');
   assert.ok((await buy(people[30], (await db`select id from devices where user_id = ${people[30]}`)[0].id)).off > 0);
   assert.ok((await buy(h, dh)).off > 0);
-  // Buying at each other's; no real browser; a new account.
+  // Buying at each other's; no real browser; level 0 at LINUX DO. Their first day here is fine.
   await buy(SHOP2, await device(SHOP2)); assert.equal((await buy(SHOP, await device(SHOP), 'q2')).why, 'swap');
   assert.equal((await buy(people[8], 'nothing')).why, 'blank'); assert.equal((await buy(people[9], null)).off, 0);
-  await db`update users set created_at = now() where id = ${people[10]}`; assert.equal((await buy(people[10], await device(people[10]))).off, 0);
+  await db`update users set trust_level = 0 where id = ${people[10]}`; assert.equal((await buy(people[10], await device(people[10]))).off, 0);
+  await db`update users set created_at = now() where id = ${people[11]}`; assert.ok((await buy(people[11], await device(people[11]))).off > 0);
 
   // A refund takes it back, and the day's turn stays used.
   const before = await balanceOf(db, BOSS);

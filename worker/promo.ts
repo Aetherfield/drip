@@ -4,7 +4,7 @@ import type { Sql } from 'postgres';
 import { pgArray } from './core.ts';
 import { today } from './credit.ts';
 
-/** Accounts and shops younger than this get nothing: neither is worth making for one discount. */
+/** Days. Buyers newer than this get nothing: an account is not worth making for one discount. Shops need no wait, the 站长 picked them. */
 const YOUNG = 3;
 export type Promo = { payer_id: string | null; days: number[]; min_off: string; max_off: string; min_order: string; day_total: string; shop_total: string; today: boolean };
 
@@ -27,7 +27,7 @@ export async function room(sql: Sql, p: Promo, o: { pid: string; owner: number; 
         -- Elsewhere too, for computers. Phones of one model all look alike, so for them it takes the network.
         union select d.user_id from devices d join mine m on d.fp = m.fp and d.city = m.city and m.system in ('Windows', 'Mac', 'Linux')),
       day as (select o.payer_id, o.off, a.owner_id from pay_orders o join pay_apps a on a.pid = o.pid where o.off > 0 and o.paid_at >= ${today(sql)})
-    select a.promo or s.promo as promo, a.created_at > now() - make_interval(days => ${YOUNG}) as young_shop,
+    select a.promo or s.promo as promo,
       u.created_at > now() - make_interval(days => ${YOUNG}) or u.trust_level < 1 as young,
       u.banned_at is not null or s.banned_at is not null as banned,
       exists (select 1 from me where id = a.owner_id) as own,
@@ -44,7 +44,7 @@ export async function room(sql: Sql, p: Promo, o: { pid: string; owner: number; 
   if (r.had) return { ok: false, why: 'again' };   // a second account of somebody who had theirs today
   if (r.swap) return { ok: false, why: 'swap' };   // two people buy at each other's shops
   if (r.blank) return { ok: false, why: 'blank' }; // no real browser behind it, or one that hides
-  if (r.young || r.young_shop) return { ok: false };
+  if (r.young) return { ok: false };
   // Never more than half the price, nor than what is left for today.
   const max = Math.min(Number(p.max_off), Math.floor(o.amount / 2), Number(p.day_total) - Number(r.spent), Number(p.shop_total) - Number(r.shop));
   return max >= Number(p.min_off) ? { ok: true, max } : { ok: false };

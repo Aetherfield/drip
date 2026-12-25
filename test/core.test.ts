@@ -1215,6 +1215,7 @@ test('随机立减: only at picked shops, once a day for a person, out of one pu
   const half = await buy(b, db_, 'q1', 1_00); assert.ok(half.off >= 1 && half.off <= 50);
   // All of somebody's shops at once.
   await db`update users set promo = true where id = ${SHOP}`;
+  await db`update pay_apps set created_at = now() where pid = 'q3'`; // opened just now: he picked its owner, so no wait
   assert.ok((await buy(c, await device(c), 'q3')).off > 0);
 
   // The same person again: another account in the same browser, another profile, another browser on that computer; and the owner's own.

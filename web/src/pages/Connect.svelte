@@ -3,6 +3,7 @@
   import { onMount } from 'svelte';
   import { slide } from 'svelte/transition';
   import Amount from '../lib/Amount.svelte';
+  import { mark } from '../lib/mark';
   import Icon from '../lib/Icon.svelte';
   import Intro from '../lib/Intro.svelte';
   import Tile from '../lib/Tile.svelte';
@@ -39,7 +40,7 @@
   let told = $state('');
 
   const load = async () => { d = await api('/connect'); };
-  onMount(async () => { if (session.loading) await refreshMe(); if (session.me?.user) load(); });
+  onMount(async () => { if (session.loading) await refreshMe(); if (session.me?.user) { load(); mark(); } });
   const when = (s: string) => new Date(s).toLocaleString(locale(), { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
   const ERR: Record<string, string> = { bad_input: t('有格子没填对'), too_many: t('数量到上限了，先删掉不用的'), missing: t('已经不在了，刷新看看') };
 

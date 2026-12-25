@@ -1173,3 +1173,91 @@ test('the checks answered here, and those asked elsewhere', async () => {
   assert.deepEqual([JSON.parse(String(sent!.init.body)).UserIp, /^TC3-HMAC-SHA256 Credential=id\/\d{4}-\d\d-\d\d\/captcha\/tc3_request, /.test((sent!.init.headers as Record<string, string>).Authorization)], ['1.2.3.4', true]);
   assert.deepEqual([await ok('tencent', {}, JSON.stringify({ ticket: 'trerror_1001_x', randstr: 'a' }), three, '123'), await ok('tencent', {}, ticket, 'only-one', '123'), await ok('tencent', {}, 'null', three, '123')], ['ticket', 'secret', 'ticket']);
 });
+
+test('随机立减: only at picked shops, once a day for a person, out of one purse, and back with a refund', { skip: !sql }, async () => {
+  const db = sql!;
+  const { payOrder, refundOrder } = await import('../worker/open.ts');
+  const { draw, readPromo, room } = await import('../worker/promo.ts');
+  const { markDevice, netOf } = await import('../worker/devices.ts');
+  const BOSS = 900, SHOP = 901, SHOP2 = 902;
+  const people = Array.from({ length: 40 }, (_, i) => 910 + i);
+  for (const i of [BOSS, SHOP, SHOP2, ...people]) { await upsertUser(db, user(i)); await mint(db, i, 100_00); }
+  await db`update users set created_at = now() - interval '30 days' where id >= 900 and id < 1000`;
+  for (const [pid, o] of [['q1', SHOP], ['q2', SHOP2], ['q3', SHOP]] as const)
+    await db`insert into pay_apps (pid, owner_id, name, home_url, notify_url, return_url, secret_enc, created_at) values (${pid}, ${o}, '店', 'https://s.test/', 'https://s.test/n', 'https://s.test/b', 'x', now() - interval '30 days')`;
+  await db`update pay_apps set promo = true where pid in ('q1', 'q2')`;
+  await db`update promo set payer_id = ${BOSS}, days = '{1,2,3,4,5,6,7}', min_off = 1, max_off = 200, min_order = 100, day_total = 100000, shop_total = 100000`;
+  // One device each, all different, unless told otherwise.
+  const device = async (uid: number, m: Partial<{ browser: string; fp: string; hw: string; net: string }> = {}, system = 'Windows') => {
+    const id = `dev${uid}_${Math.random()}`;
+    await db`insert into devices (id, user_id, system, city, expires_at) values (${id}, ${uid}, ${system}, 'Shanghai', now() + interval '1 day')`;
+    await markDevice(db, id, { browser: `b${uid}`, fp: `f${uid}`, hw: `h${uid}`, net: `n${uid}`, ...m });
+    return id;
+  };
+  let n = 0;
+  const buy = async (uid: number, dev: string | null, pid = 'q1', amount = 10_00) => {
+    const id = `drip_p_t${n++}`;
+    await db`insert into pay_orders (id, pid, out_trade_no, name, amount, notify_url, return_url, expires_at) values (${id}, ${pid}, ${id}, 'x', ${amount}, 'https://s.test/n', 'https://s.test/b', now() + interval '1 hour')`;
+    assert.equal(await payOrder(db, id, uid, dev), 'ok');
+    const [o] = await db`select off, off_why from pay_orders where id = ${id}`;
+    return { id, off: Number(o.off), why: o.off_why };
+  };
+  await device(SHOP);
+  const [a, b, c, d, e, f, g, h] = people, da = await device(a);
+  const one = await buy(a, da);
+  assert.ok(one.off >= 1 && one.off <= 2_00);
+  assert.equal(await balanceOf(db, a), 90_00 + one.off); assert.equal(await balanceOf(db, SHOP), 110_00, 'the shop gets the full price'); assert.equal(await balanceOf(db, BOSS), 100_00 - one.off);
+  assert.deepEqual((await buy(a, da)).off, 0, 'once a day');
+
+  // Not picked, too small, never more than half.
+  const db_ = await device(b);
+  assert.equal((await buy(b, db_, 'q3')).off, 0); assert.equal((await buy(b, db_, 'q1', 99)).off, 0);
+  const half = await buy(b, db_, 'q1', 1_00); assert.ok(half.off >= 1 && half.off <= 50);
+  // All of somebody's shops at once.
+  await db`update users set promo = true where id = ${SHOP}`;
+  assert.ok((await buy(c, await device(c), 'q3')).off > 0);
+
+  // The same person again: another account in the same browser, another profile, another browser on that computer; and the owner's own.
+  assert.equal((await buy(d, await device(d, { browser: `b${a}` }))).why, 'again');
+  assert.equal((await buy(e, await device(e, { fp: `f${a}` }))).why, 'again', 'another profile: draws the same, in the same city');
+  assert.equal((await buy(f, await device(f, { hw: `h${a}`, net: `n${a}` }))).why, 'again', 'another browser: same machine, same network');
+  assert.equal((await buy(g, await device(g, { fp: `f${SHOP}` }))).why, 'own');
+  assert.equal((await buy(SHOP, await device(SHOP))).off, 0, 'at one\'s own shop');
+  // Two people with the same phone in one city are two people.
+  const dh = await device(h, { fp: `f${people[30]}` }, 'iPhone'); await device(people[30], {}, 'iPhone');
+  assert.ok((await buy(people[30], (await db`select id from devices where user_id = ${people[30]}`)[0].id)).off > 0);
+  assert.ok((await buy(h, dh)).off > 0);
+  // Buying at each other's; no real browser; a new account.
+  await buy(SHOP2, await device(SHOP2)); assert.equal((await buy(SHOP, await device(SHOP), 'q2')).why, 'swap');
+  assert.equal((await buy(people[8], 'nothing')).why, 'blank'); assert.equal((await buy(people[9], null)).off, 0);
+  await db`update users set created_at = now() where id = ${people[10]}`; assert.equal((await buy(people[10], await device(people[10]))).off, 0);
+
+  // A refund takes it back, and the day's turn stays used.
+  const before = await balanceOf(db, BOSS);
+  assert.deepEqual(await Promise.all([1, 2].map(() => refundOrder(db, 'q1', one.id, 10_00))), ['ok', 'ok']);
+  assert.equal(await balanceOf(db, BOSS), before + one.off); assert.equal(await balanceOf(db, a), 90_00);
+  assert.equal((await buy(a, da)).off, 0);
+
+  // A crowd cannot get past the day's sum, nor one shop's.
+  const [{ spent }] = await db`select sum(off)::int as spent from pay_orders where off > 0`;
+  await db`update promo set day_total = ${spent + 300}, max_off = 200, min_off = 100`;
+  const crowd = people.slice(12, 28), devs = await Promise.all(crowd.map((u) => device(u)));
+  const got = await Promise.all(crowd.map((u, i) => buy(u, devs[i])));
+  const sum = got.reduce((x, y) => x + y.off, 0);
+  assert.ok(sum <= 300 && sum > 200, `${sum}`);
+  // The purse is empty: paying still works.
+  await db`update promo set day_total = 100000, min_off = 1`;
+  const left = await balanceOf(db, BOSS);
+  await db`with w as (update wallets set balance = 0 where user_id = ${BOSS} returning balance) insert into ledger (user_id, delta, balance_after, kind) select ${BOSS}, ${-left}, balance, 'adjust' from w`;
+  assert.equal((await buy(people[29], await device(people[29]))).off, 0);
+  // Not today.
+  await db`update promo set days = array[(extract(isodow from now() at time zone 'Asia/Shanghai')::int % 7) + 1]`;
+  assert.equal((await readPromo(db)).today, false);
+  assert.equal((await room(db, await readPromo(db), { pid: 'q1', owner: SHOP, amount: 1000 }, people[31], await device(people[31]))).ok, false);
+  await db`update promo set payer_id = null`;
+  await ledgerOk(db);
+
+  assert.equal(draw(1, 200, 0), 1); assert.equal(draw(1, 200, 0.9999999), 200);
+  assert.equal(netOf('s', '1.2.3.4'), netOf('s', '1.2.3.200')); assert.notEqual(netOf('s', '1.2.3.4'), netOf('s', '1.2.4.4'));
+  assert.equal(netOf('s', '2408:8207:1:2:3:4:5:6'), netOf('s', '2408:8207:0001:2::9')); assert.notEqual(netOf('s', '2408:8207:1:2::1'), netOf('s', '2408:8207:1:3::1'));
+});

@@ -61,6 +61,8 @@ export const groups = (): Group[] => [
   ] },
   { name: t('付款'), scenes: [
     { id: 'pay', name: t('确认付款'), path: P },
+    { id: 'pay-promo', name: t('今天有立减'), path: P, set: (w) => { w.pay.promo = '2.00'; } },
+    { id: 'pay-off', name: t('立减了'), path: P, set: (w) => { Object.assign(w.pay, { status: 'paid', mine: true, off: '0.88', back: `${location.origin}/ui/pay-off#` }); } },
     { id: 'pay-short', name: t('雨额不够'), path: P, set: (w) => { w.user.balance = '1.20'; } },
     { id: 'pay-done', name: t('付好了'), path: P, set: (w) => { Object.assign(w.pay, { status: 'paid', mine: true, canDispute: true, back: `${location.origin}/ui/pay-done#` }); } },
     { id: 'pay-dispute', name: t('争议中'), path: P, set: (w) => { Object.assign(w.pay, { status: 'paid', mine: true, dispute: { reason: '付了没到账', end: null, reply: null, due: later(6 * 1440) } }); } },
@@ -93,6 +95,7 @@ export const groups = (): Group[] => [
     { id: 'admin-merchant', name: t('商户'), path: '/admin', set: boss, click: [tab(5)] },
     { id: 'devices', name: t('登录过的设备'), path: '/devices' },
     { id: 'check', name: t('试试人机验证'), path: '/check' },
+    { id: 'admin-promo', name: t('立减'), path: '/admin', set: boss, click: [tab(7)] },
     { id: 'admin-human', name: t('验证##tab'), path: '/admin', set: boss, click: [tab(6)] },
   ] },
 ];

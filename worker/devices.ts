@@ -1,5 +1,6 @@
 // Where somebody is logged in. The cookie is signed, but it counts only while its device is not ended: so logging out
 // ends it for good, copies included, and any device can end any other.
+import { createHmac } from 'node:crypto';
 import type { Sql } from 'postgres';
 
 export const SESSION_DAYS = 30;
@@ -21,6 +22,21 @@ export async function openDevice(sql: Sql, uid: number, s: Seen): Promise<string
   await sql`insert into devices (id, user_id, browser, system, country, city, expires_at)
     values (${id}, ${uid}, ${s.browser}, ${s.system}, ${s.country}, ${s.city}, now() + make_interval(days => ${SESSION_DAYS}))`;
   return id;
+}
+
+export type Mark = { browser: string; fp: string; hw: string; net: string };
+/** What promo.ts tells people apart by. */
+export const markDevice = (sql: Sql, id: string, m: Mark) => sql`
+  update devices set browser_id = ${m.browser}, fp = ${m.fp}, hw = ${m.hw}, net = ${m.net}
+  where id = ${id} and (browser_id, fp, hw, net) is distinct from (${m.browser}, ${m.fp}, ${m.hw}, ${m.net})`;
+/** A home or office: the first three numbers of an IPv4 address, the first four groups of an IPv6 one. Only its keyed hash is kept. */
+export function netOf(secret: string, ip: string): string {
+  let part = ip.split('.').slice(0, 3).join('.');
+  if (ip.includes(':')) {
+    const [a, b] = ip.toLowerCase().split('::'), x = a ? a.split(':') : [], y = b ? b.split(':') : [];
+    part = [...x, ...(b === undefined ? [] : Array(Math.max(0, 8 - x.length - y.length)).fill('0')), ...y].slice(0, 4).map((g) => g.replace(/^0+(?=.)/, '')).join(':');
+  }
+  return createHmac('sha256', `net:${secret}`).update(part).digest('hex').slice(0, 32);
 }
 
 /** The device behind a cookie whose signature is good. null = it was ended. `stale`: worth writing down that it was here. */

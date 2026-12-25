@@ -6,6 +6,7 @@ import type { Sql } from 'postgres';
 import { epaySign, epayVerify, today } from './credit.ts';
 import { formatAmount, parseAmount } from './money.ts';
 import { heldFor } from './trace.ts';
+import { draw, lockWallets, readPromo, room } from './promo.ts';
 
 const hex = () => crypto.randomUUID().replaceAll('-', '');
 const sha256 = (s: string) => createHash('sha256').update(s).digest('hex');
@@ -18,7 +19,7 @@ async function settled<T>(sql: Sql, f: (t: Sql) => Promise<T>): Promise<T> {
   }
 }
 
-type Move = { from: number; to: number; amount: number; via: 'points' | 'pay' | 'refund'; remark: string; keyId?: string; outTradeNo?: string; /** The transfer this one gives back. */ undoes?: string };
+type Move = { from: number; to: number; amount: number; via: 'points' | 'pay' | 'refund' | 'promo'; remark: string; keyId?: string; outTradeNo?: string; /** The transfer this one gives back. */ undoes?: string };
 /** Move 💧 inside a transaction: wallets in id order, two ledger rows, one transfer. To oneself: the record alone. */
 async function move(t: Sql, m: Move): Promise<{ ok: true; id: string } | { ok: false; reason: 'balance' | 'held' | 'frozen' | 'no_recipient' }> {
   const ws = await t`select user_id, balance, owed from wallets where user_id = ${m.from} or user_id = ${m.to} order by user_id for update`;
@@ -168,17 +169,29 @@ export async function submitOrder(sql: Sql, open: Open, q: Record<string, string
 }
 
 export type PayResult = 'ok' | 'missing' | 'expired' | 'done' | 'balance' | 'held' | 'frozen';
-export async function payOrder(sql: Sql, id: string, payer: number): Promise<PayResult> {
+/** `device`: where the payer is logged in. Without one there is no 随机立减. */
+export async function payOrder(sql: Sql, id: string, payer: number, device: string | null = null, pick: typeof draw = draw): Promise<PayResult> {
   return settled(sql, async (t) => {
     const [o] = await t`
-      select o.status, o.name, o.amount, o.expires_at <= now() as expired, a.owner_id, a.name as app, a.closed_at
+      select o.status, o.name, o.amount, o.expires_at <= now() as expired, o.pid, a.owner_id, a.name as app, a.closed_at
       from pay_orders o join pay_apps a on a.pid = o.pid where o.id = ${id} for update of o`;
     if (!o || o.closed_at) return 'missing';
     if (o.status !== 'unpaid') return 'done';
     if (o.expired) return 'expired';
+    // 随机立减: its row stays locked until the end, so that the day's sum cannot be passed by two at once.
+    let promo = device ? await readPromo(t) : null;
+    if (promo?.payer_id && promo.today) promo = await readPromo(t, true); else promo = null;
+    const may = promo ? await room(t, promo, { pid: o.pid, owner: Number(o.owner_id), amount: Number(o.amount) }, payer, device) : null;
+    if (may?.ok) await lockWallets(t, [payer, Number(o.owner_id), Number(promo!.payer_id)]);
     const m = await move(t, { from: payer, to: Number(o.owner_id), amount: Number(o.amount), via: 'pay', remark: `${o.app} · ${o.name}` });
     if (!m.ok) return m.reason === 'no_recipient' ? 'missing' : m.reason;
-    await t`update pay_orders set status = 'paid', payer_id = ${payer}, transfer_id = ${m.id}, paid_at = now(), notify_next = now() where id = ${id}`;
+    await t`update pay_orders set status = 'paid', payer_id = ${payer}, transfer_id = ${m.id}, paid_at = now(), notify_next = now(), off_why = ${may && !may.ok ? may.why ?? null : null} where id = ${id}`;
+    if (may?.ok) {
+      const off = pick(Number(promo!.min_off), may.max);
+      // The 站长 has too little: the payment stands, only without it.
+      const g = await move(t, { from: Number(promo!.payer_id), to: payer, amount: off, via: 'promo', remark: `随机立减 · ${o.app}` });
+      if (g.ok) await t`update pay_orders set off = ${off}, off_transfer_id = ${g.id} where id = ${id}`;
+    }
     return 'ok';
   });
 }
@@ -187,13 +200,16 @@ export async function payOrder(sql: Sql, id: string, payer: number): Promise<Pay
 export async function refundOrder(sql: Sql, pid: string, tradeNo: string, amount: number | null, silent = false): Promise<'ok' | 'missing' | 'amount' | 'balance'> {
   return settled(sql, async (t) => {
     const [o] = await t`
-      select o.status, o.name, o.amount, o.payer_id, o.transfer_id, a.owner_id, o.dispute_end is null and o.dispute_at <= now() - make_interval(days => ${DISPUTE_DAYS}) as due, a.name as app from pay_orders o join pay_apps a on a.pid = o.pid
+      select o.status, o.name, o.amount, o.payer_id, o.transfer_id, o.off, o.off_transfer_id, a.owner_id, (select from_id from transfers where id = o.off_transfer_id) as sponsor, o.dispute_end is null and o.dispute_at <= now() - make_interval(days => ${DISPUTE_DAYS}) as due, a.name as app from pay_orders o join pay_apps a on a.pid = o.pid
       where o.id = ${tradeNo} and o.pid = ${pid} for update of o`;
     if (!o || o.status === 'unpaid' || (silent && !o.due)) return 'missing';
     if (amount !== Number(o.amount)) return 'amount';
     if (o.status === 'refunded') return 'ok';
+    if (Number(o.off)) await lockWallets(t, [Number(o.owner_id), Number(o.payer_id), Number(o.sponsor)]);
     const m = await move(t, { from: Number(o.owner_id), to: Number(o.payer_id), amount, via: 'refund', remark: `${o.app} 退款 · ${o.name}`, undoes: o.transfer_id });
     if (!m.ok) return 'balance';
+    // What was taken off goes back too: the buyer ends with what they really paid. In debt, they keep it; the refund counts more.
+    if (Number(o.off)) await move(t, { from: Number(o.payer_id), to: Number(o.sponsor), amount: Number(o.off), via: 'refund', remark: `收回随机立减 · ${o.app}`, undoes: o.off_transfer_id });
     await t`update pay_orders set status = 'refunded', refunded_at = now(), notify_next = null,
       dispute_end = case when dispute_at is not null then 'refunded' end where id = ${tradeNo}`;
     return 'ok';

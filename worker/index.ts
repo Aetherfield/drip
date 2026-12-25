@@ -2,12 +2,13 @@ import { connect } from 'cloudflare:sockets';
 import { Hono, type Context } from 'hono';
 import { getCookie, setCookie, deleteCookie } from 'hono/cookie';
 import postgres from 'postgres';
-import { addPasswords, adjust, balanceOf, closePacket, grab, kings, MAX_PASSWORDS, type King, mint, refundExpired, upsertUser } from './core.ts';
-import { describe, deviceOf, devicesOf, endDevice, endDevices, forgetDevices, openDevice, SESSION_DAYS, touchDevice, type Seen, type Session } from './devices.ts';
+import { addPasswords, adjust, balanceOf, closePacket, grab, kings, MAX_PASSWORDS, type King, mint, pgArray, refundExpired, upsertUser } from './core.ts';
+import { describe, deviceOf, devicesOf, endDevice, endDevices, forgetDevices, openDevice, SESSION_DAYS, markDevice, netOf, touchDevice, type Seen, type Session } from './devices.ts';
 import { ban, banOf, block, blocksOf, unblock } from './blocks.ts';
-import { failWithdraw, finishWithdraw, createDeposit, epayVerify, feeOf, getMerchant, openSecret, payOut, queryOrder, reconcile, reserve, sealSecret, settleDeposit, startWithdraw, watchDeposits, collectOwed, giveBack, withdrawnToday, orderApp, rememberApp, type Merchant } from './credit.ts';
+import { failWithdraw, finishWithdraw, createDeposit, epayVerify, feeOf, getMerchant, openSecret, payOut, queryOrder, reconcile, reserve, sealSecret, settleDeposit, startWithdraw, watchDeposits, collectOwed, giveBack, withdrawnToday, orderApp, rememberApp, today, type Merchant } from './credit.ts';
 import { createLdcPacket, forgetSecrets, grabLdc, payShare, retryPayouts } from './ldc.ts';
 import { appOf, createKey, newPid, newSecret, MAX_APPS, openDispute, withdrawDispute, refuseDispute, refundSilent, DISPUTE_DAYS, payOrder, pointsBalance, pointsQuery, pointsTransfer, readUrl, refundOrder, sendNotifies, submitOrder, wayBack } from './open.ts';
+import { readPromo, room } from './promo.ts';
 import { heldFor, namesOf, noticesFor, traceDisputes } from './trace.ts';
 import { DAILY, RELAY, sendLetters, writeLetters } from './letters.ts';
 import { MAX_TOTAL, type Rule, formatAmount, hashPassword, parseAmount } from './money.ts';
@@ -42,6 +43,8 @@ const CONNECT = {
 };
 const SESSION_COOKIE = '__Host-drip';
 const STATE_COOKIE = '__Host-drip-state';
+/** Outlives a logout: two accounts in one browser are one person to 随机立减. */
+const BROWSER_COOKIE = '__Host-drip-browser';
 
 const app = new Hono<{ Bindings: Env; Variables: Vars }>();
 
@@ -265,6 +268,18 @@ app.post('/api/devices/out', async (c) => {
   const uid = needUser(c), here = ((await body(c)) as { here?: unknown }).here === true;
   await endDevices(c.get('sql'), uid, here ? null : c.get('device'));
   if (here) deleteCookie(c, SESSION_COOKIE, { path: '/', secure: true });
+  return c.json({ ok: true });
+});
+/** The pay page and shop owners' page say what browser this is, for 随机立减. */
+app.post('/api/devices/mark', async (c) => {
+  needUser(c);
+  const id = c.get('device'), b = (await body(c)) as { fp?: unknown; hw?: unknown };
+  const hash = (v: unknown) => (typeof v === 'string' && /^[0-9a-f]{32}$/.test(v) ? v : null);
+  const fp = hash(b.fp), hw = hash(b.hw);
+  if (!id || !fp || !hw) throw new HttpError(400, 'bad_input');
+  const old = hash(getCookie(c, BROWSER_COOKIE)), browser = old ?? crypto.randomUUID().replaceAll('-', '');
+  if (!old) setCookie(c, BROWSER_COOKIE, browser, { path: '/', secure: true, httpOnly: true, sameSite: 'Lax', maxAge: 400 * 86400 });
+  await markDevice(c.get('sql'), id, { browser, fp, hw, net: netOf(c.env.SESSION_SECRET, c.req.header('CF-Connecting-IP') ?? '') });
   return c.json({ ok: true });
 });
 app.delete('/api/devices/:id', async (c) => {
@@ -637,13 +652,19 @@ app.get('/api/pay/:id', async (c) => {
   const sql = c.get('sql');
   const id = c.req.param('id');
   const [o] = await sql`
-    select o.name, o.amount, o.status, o.payer_id, o.paid_at, o.dispute_at, o.dispute_reason, o.dispute_end, o.dispute_reply, o.expires_at, o.expires_at <= now() as expired, a.name as app, a.home_url, a.owner_id, a.closed_at, u.username, u.avatar
+    select o.name, o.amount, o.status, o.payer_id, o.paid_at, o.dispute_at, o.dispute_reason, o.dispute_end, o.dispute_reply, o.expires_at, o.pid, o.off, o.expires_at <= now() as expired, a.name as app, a.home_url, a.owner_id, a.closed_at, u.username, u.avatar
     from pay_orders o join pay_apps a on a.pid = o.pid join users u on u.id = a.owner_id where o.id = ${id}`;
   if (!o || (o.closed_at && o.status === 'unpaid')) throw new HttpError(404, 'missing');
   const mine = uid !== null && Number(o.payer_id) === uid;
+  let promo: string | null = null;
+  if (uid && o.status === 'unpaid' && !o.expired) {
+    const p = await readPromo(sql);
+    const may = p.payer_id && p.today ? await room(sql, p, { pid: o.pid, owner: Number(o.owner_id), amount: Number(o.amount) }, uid, c.get('device')) : null;
+    if (may?.ok) promo = formatAmount(may.max);
+  }
   return c.json({
     name: o.name, amount: formatAmount(o.amount), app: o.app, site: new URL(o.home_url).host, owner: { username: o.username, avatar: o.avatar },
-    status: o.status, expired: o.expired, expiresAt: o.expires_at, mine, own: Number(o.owner_id) === uid,
+    status: o.status, expired: o.expired, expiresAt: o.expires_at, mine, /** 随机立减: at most this much, if paid now; and what it was. */ promo, off: mine && Number(o.off) ? formatAmount(o.off) : null, own: Number(o.owner_id) === uid,
     // Between buyer and seller only.
     dispute: (mine || Number(o.owner_id) === uid) && o.dispute_at
       ? { reason: o.dispute_reason, end: o.dispute_end, reply: o.dispute_reply, due: new Date(+new Date(o.dispute_at) + DISPUTE_DAYS * 86400_000) } : null,
@@ -668,14 +689,15 @@ app.post('/api/pay/:id', async (c) => {
   const uid = needUser(c);
   const sql = c.get('sql');
   const id = c.req.param('id');
-  const r = await payOrder(sql, id, uid);
+  const r = await payOrder(sql, id, uid, c.get('device'));
   if (r !== 'ok') throw new HttpError(r === 'missing' ? 404 : 409, r);
   // The site hears it now if it can; the cron tries again otherwise. Its own connection: this one closes with the reply.
   c.executionCtx.waitUntil((async () => {
     const s = db(c.env);
     try { await sendNotifies(s, opener(c.env), { id, limit: 1 }); } finally { await s.end(); }
   })());
-  return c.json({ back: await wayBack(sql, opener(c.env), id, uid), balance: formatAmount(await balanceOf(sql, uid)) });
+  const [{ off }] = await sql`select off from pay_orders where id = ${id}`;
+  return c.json({ back: await wayBack(sql, opener(c.env), id, uid), off: Number(off) ? formatAmount(off) : null, balance: formatAmount(await balanceOf(sql, uid)) });
 });
 
 // ---------- admin ----------
@@ -849,6 +871,45 @@ app.post('/api/admin/human', async (c) => {
   await sql`update human set kinds = case when ${on} then array_append(array_remove(kinds, ${kind}), ${kind}) else array_remove(kinds, ${kind}) end, updated_at = now()`;
   return c.json(await humanView(sql));
 });
+// ---------- 随机立减 ----------
+async function promoView(sql: postgres.Sql, uid: number) {
+  const p = await readPromo(sql);
+  const [d] = await sql`select count(*)::int as n, coalesce(sum(off), 0)::bigint as spent from pay_orders where off > 0 and paid_at >= ${today(sql)}`;
+  const apps = await sql`
+    select a.pid, a.name, a.home_url, a.promo, a.owner_id, u.username, u.avatar, u.promo as all from pay_apps a join users u on u.id = a.owner_id
+    where a.closed_at is null order by u.promo or a.promo desc, u.username, a.created_at desc limit 200`;
+  const recent = await sql`
+    select o.id, o.off, o.off_why, o.amount, o.status, o.paid_at, a.name, u.username, s.username as owner from pay_orders o join pay_apps a on a.pid = o.pid join users u on u.id = o.payer_id join users s on s.id = a.owner_id
+    where o.off > 0 or o.off_why is not null order by o.paid_at desc limit 30`;
+  return {
+    on: p.payer_id !== null, mine: Number(p.payer_id) === uid, balance: formatAmount(await balanceOf(sql, uid)), today: p.today, days: p.days,
+    minOff: formatAmount(Number(p.min_off)), maxOff: formatAmount(Number(p.max_off)), minOrder: formatAmount(Number(p.min_order)), dayTotal: formatAmount(Number(p.day_total)), shopTotal: formatAmount(Number(p.shop_total)),
+    count: d.n, spent: formatAmount(d.spent),
+    apps: apps.map((a) => ({ pid: a.pid, name: a.name, site: new URL(a.home_url).host, owner: a.username, avatar: a.avatar, ownerId: Number(a.owner_id), all: a.all, on: a.promo })),
+    recent: recent.map((o) => ({ id: o.id, off: Number(o.off) ? formatAmount(o.off) : null, why: o.off_why, amount: formatAmount(o.amount), refunded: o.status === 'refunded', at: o.paid_at, app: o.name, owner: o.owner, buyer: o.username })),
+  };
+}
+app.get('/api/admin/promo', async (c) => c.json(await promoView(c.get('sql'), needAdmin(c))));
+app.post('/api/admin/promo', async (c) => {
+  const uid = needAdmin(c), sql = c.get('sql');
+  const b = (await body(c)) as Record<string, unknown>;
+  const cents = (k: string) => (typeof b[k] === 'string' ? parseAmount(b[k] as string) : null);
+  const [min, max, order, day, shop] = ['minOff', 'maxOff', 'minOrder', 'dayTotal', 'shopTotal'].map(cents);
+  const days = Array.isArray(b.days) ? [...new Set(b.days)] : [];
+  if (!min || !max || !order || !day || !shop || min > max || max > 100_00 || !days.length || days.some((d) => !Number.isInteger(d) || (d as number) < 1 || (d as number) > 7)) throw new HttpError(400, 'bad_input');
+  // Whoever turns it on pays for it.
+  await sql`update promo set payer_id = ${b.on === true ? uid : null}, days = ${pgArray(days as number[])}::int[], min_off = ${min}, max_off = ${max}, min_order = ${order}, day_total = ${day}, shop_total = ${shop}, updated_at = now()`;
+  return c.json(await promoView(sql, uid));
+});
+app.post('/api/admin/promo/app', async (c) => {
+  const uid = needAdmin(c), sql = c.get('sql');
+  const b = (await body(c)) as { pid?: unknown; owner?: unknown; on?: unknown };
+  if (Number.isSafeInteger(b.owner)) await sql`update users set promo = ${b.on === true} where id = ${b.owner as number}`; // all their shops, later ones too
+  else if (typeof b.pid === 'string') await sql`update pay_apps set promo = ${b.on === true} where pid = ${b.pid} and closed_at is null`;
+  else throw new HttpError(400, 'bad_input');
+  return c.json(await promoView(sql, uid));
+});
+
 /** Store the keys of one. It goes off until it has been passed again. */
 app.post('/api/admin/human/keys', async (c) => {
   needAdmin(c);

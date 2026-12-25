@@ -7,6 +7,7 @@
   import Icon from '../lib/Icon.svelte';
   import Seg from '../lib/Seg.svelte';
   import Disputes from '../lib/Disputes.svelte';
+  import PromoPanel from '../lib/PromoPanel.svelte';
   import HumanPanel from '../lib/HumanPanel.svelte';
   import Merchant from '../lib/Merchant.svelte';
   import Amount from '../lib/Amount.svelte';
@@ -17,7 +18,7 @@
   type U = { id: number; username: string; name: string | null; avatar: string | null; trust: number; seenAt: string; balance: string; owed: string | null; banned: { reason: string } | null };
   type L = { id: number; user: string; delta: string; after: string; kind: string; ref: string | null; at: string };
 
-  let tab = $state<'overview' | 'users' | 'ledger' | 'disputes' | 'merchant' | 'human'>('overview');
+  let tab = $state<'overview' | 'users' | 'ledger' | 'disputes' | 'merchant' | 'human' | 'promo'>('overview');
   let ov = $state<Overview | null>(null);
   let users = $state<U[]>([]);
   let ledger = $state<L[]>([]);
@@ -76,9 +77,10 @@
 {:else}
 <main class="page broad">
   <h1 class="large-title">{t('管理后台')}</h1>
-    <div class="tabs"><Seg label={t('栏目')} bind:value={tab} options={[['overview', t('总览')], ['users', t('用户')], ['ledger', t('流水')], ['disputes', live ? t('争议 {0}', live) : t('争议##tab')], ['merchant', t('商户')], ['human', t('验证##tab')]]} /></div>
+    <div class="tabs"><Seg label={t('栏目')} bind:value={tab} options={[['overview', t('总览')], ['users', t('用户')], ['ledger', t('流水')], ['disputes', live ? t('争议 {0}', live) : t('争议##tab')], ['merchant', t('商户')], ['human', t('验证##tab')], ['promo', t('立减')]]} /></div>
     {#if tab === 'merchant'}<Merchant />{/if}
     {#if tab === 'human'}<HumanPanel />{/if}
+    {#if tab === 'promo'}<PromoPanel />{/if}
     {#if tab === 'disputes'}<Disputes />{/if}
 
     {#if tab === 'overview' && ov}

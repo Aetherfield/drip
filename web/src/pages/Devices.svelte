@@ -68,6 +68,7 @@
       <button class="row act" disabled={busy} onclick={everywhere}>{sure === 'all' ? t('再点一次，这台也会退出') : t('退出所有设备')}</button>
     </div>
     <p class="footnote under" role="status">{msg || t('地方是按网络猜的，挂了代理就是代理在的地方。有不认识的就把它退出。')}</p>
+    <p class="footnote under">{t('付款和开店时会记下浏览器的指纹和网络的哈希，只用来防人开小号薅立减。不存 IP，登录记录删掉时一起删。')}</p>
     <p class="footnote under">{t('令牌和密钥不是设备，这里退不掉。')} <a href="/connect">{t('去「接入」里吊销')}</a></p>
     {#if past.length}
       <h2 class="section-head">{t('以前登录过')}</h2>

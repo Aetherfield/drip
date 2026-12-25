@@ -54,6 +54,23 @@ export function startPointer(dot: HTMLElement): () => void {
     return null;
   }
 
+  /** The box that scrolls what is in it, such as a long menu. */
+  function scroller(el: HTMLElement | null): HTMLElement | null {
+    for (let p = el?.parentElement; p && p !== document.body; p = p.parentElement) {
+      if ((p.scrollHeight > p.clientHeight + 1 || p.scrollWidth > p.clientWidth + 1) && /auto|scroll/.test(getComputedStyle(p).overflow)) return p;
+    }
+    return null;
+  }
+  let within: HTMLElement | null = null;
+  /** Half scrolled away, a control only lights up as far as it can be seen. */
+  function seen(t: Box): Box {
+    if (!within) return t;
+    const g = within.getBoundingClientRect(), pad = parseFloat(getComputedStyle(within).paddingTop) || 0;
+    const left = Math.max(t.x - t.w / 2, g.left), right = Math.min(t.x + t.w / 2, g.right), top = Math.max(t.y - t.h / 2, g.top + pad), bottom = Math.min(t.y + t.h / 2, g.bottom - pad);
+    const w = Math.max(DISC, right - left), h = Math.max(4, bottom - top);
+    return { x: (left + right) / 2, y: (top + bottom) / 2, w, h, r: Math.min(t.r, h / 2), b: Math.min(t.b, h / 2) };
+  }
+
   function letGo() {
     if (!snap) return;
     if (pull.x || pull.y) snap.animate([{ translate: `${pull.x}px ${pull.y}px` }, { translate: '0px 0px' }], { duration: 380, easing: 'cubic-bezier(0.2, 1.5, 0.4, 1)' });
@@ -63,7 +80,7 @@ export function startPointer(dot: HTMLElement): () => void {
 
   function look() {
     const el = shown && !grip ? control(mx, my) : null;
-    if (el !== snap) { letGo(); snap = el; }
+    if (el !== snap) { letGo(); snap = el; within = scroller(el); }
     text = snap || grip ? null : document.elementFromPoint(mx, my)?.closest(TEXT) ?? null;
   }
 
@@ -86,7 +103,7 @@ export function startPointer(dot: HTMLElement): () => void {
       const own = css.includes('%') ? (raw / 100) * Math.min(w, h) : raw;
       const pad = own > 0 ? 0 : 6;      // bare text and icons get some air around them
       const H = h + pad * 2, round = Math.min(H / 2, own > 0 ? own : 12);
-      return { x: cx + pull.x * 1.5, y: cy + pull.y * 1.5, w: w + pad * 2, h: H, r: round, b: round };
+      return seen({ x: cx + pull.x * 1.5, y: cy + pull.y * 1.5, w: w + pad * 2, h: H, r: round, b: round });
     }
     if (text) { const s = parseFloat(getComputedStyle(text).fontSize) || 17; return { x: mx, y: my, w: 3, h: Math.round(s * 1.35), r: 1.5, b: 1.5 }; }
     const d = down ? DISC * 0.78 : DISC;

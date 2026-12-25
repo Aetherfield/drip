@@ -114,6 +114,7 @@ input.num { font-weight: 400; }
 .row:has(> .tile.round)::before { left: calc(var(--pad) + 52px); }
 .row:has(> .av)::before { left: calc(var(--pad) + 44px); }
 .group > :first-child, .inner > :first-child { margin-top: -1px; }
+button.row { width: 100%; text-align: left; }
 /* A row that does something greys at once under the finger and lets go slowly. */
 :is(a, button).row { transition: background-color 0.45s ease; }
 :is(a, button).row:active { background-color: var(--fill); transition-duration: 0s; }

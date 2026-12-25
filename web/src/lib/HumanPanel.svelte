@@ -50,7 +50,7 @@
       say(off ? t('{0} 关了，选了它的红包也不再要它', NAMES[k]) : t('你通过了，发红包时能选 {0} 了', NAMES[k]));
     } catch (e) {
       const why = e instanceof ApiError ? (e.data as { why?: string } | undefined)?.why ?? e.code : e instanceof Error ? e.message : String(e);
-      say(t('没通过，所以没打开：{0}', why), true); v = { ...v };
+      say(/^not captcha$/.test(why) ? t('极验说没有这个 ID，看看 captcha_id 和 captcha_key 是不是填反了') : t('没通过，所以没打开：{0}', why), true); v = { ...v };
     } finally { busy = null; how = null; }
   }
 </script>
@@ -66,8 +66,8 @@
         <input type="checkbox" class="switch" aria-label={NAMES[k]} checked={v.kinds.includes(k)} disabled={!!busy} onclick={(e) => { e.preventDefault(); use(k); }} /></div>
       {#if open === k}
         <form transition:slide={unfold()} onsubmit={(e) => { e.preventDefault(); save(); }}>
-          <label class="row"><span class="k">Site Key</span><input bind:value={key} autocomplete="off" spellcheck="false" autocapitalize="off" /></label>
-          <label class="row"><span class="k">{t('密钥')}</span><input type="text" class="masked" data-1p-ignore data-lpignore="true" data-bwignore spellcheck="false" autocapitalize="off" autocomplete="off" bind:value={secret} placeholder={v.keys[k as Outside].hasSecret ? t('已存好，要换才填') : 'Secret Key'} /></label>
+          <label class="row"><span class="k">{k === 'geetest' ? 'captcha_id' : 'Site Key'}</span><input bind:value={key} autocomplete="off" spellcheck="false" autocapitalize="off" /></label>
+          <label class="row"><span class="k">{k === 'geetest' ? 'captcha_key' : t('密钥')}</span><input type="text" class="masked" data-1p-ignore data-lpignore="true" data-bwignore spellcheck="false" autocapitalize="off" autocomplete="off" bind:value={secret} placeholder={v.keys[k as Outside].hasSecret ? t('已存好，要换才填') : k === 'geetest' ? 'captcha_key' : 'Secret Key'} /></label>
           <div class="row"><a class="footnote go grow" target="_blank" rel="noopener" href={where}>{t('去拿密钥')}</a><button class="small" disabled={!!busy || !key.trim()}>{t('保存')}</button></div>
         </form>
       {/if}

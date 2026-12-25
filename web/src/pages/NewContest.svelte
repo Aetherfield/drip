@@ -1,7 +1,7 @@
 <script lang="ts">
   // 比代码, for the one who sets it: the task, its tests, and what the best get.
   import { t } from '../lib/i18n.svelte';
-  import { onMount } from 'svelte';
+  import { onMount, untrack } from 'svelte';
   import { fade, slide } from 'svelte/transition';
   import Amount from '../lib/Amount.svelte';
   import Icon from '../lib/Icon.svelte';
@@ -10,15 +10,47 @@
   import Stepper from '../lib/Stepper.svelte';
   import { dur, shake, unfold } from '../lib/motion';
   import { api, ApiError, loginUrl, money, toCents } from '../lib/api';
+  import Seg from '../lib/Seg.svelte';
+  import Md from '../lib/Md.svelte';
   import { bytesOf } from '../lib/contest';
+  import { Bad, MAX_ALL, MAX_TEST, MAX_TESTS, paste, read, type Read, type Test } from '../lib/tests';
   import { session, refreshMe, go } from '../lib/state.svelte';
 
   const KEY = 'drip.newcontest';
-  type Test = { in: string; out: string; show: boolean };
   const was = (() => { try { return JSON.parse(localStorage.getItem(KEY) ?? 'null'); } catch { return null; } })() as { title: string; statement: string; tests: Test[] } | null;
   let title = $state(was?.title ?? ''), statement = $state(was?.statement ?? '');
   let tests = $state<Test[]>(was?.tests ?? [{ in: '', out: '', show: true }, { in: '', out: '', show: false }]);
   $effect(() => { const s = JSON.stringify({ title, statement, tests }); const h = setTimeout(() => { try { localStorage.setItem(KEY, s); } catch {} }, 500); return () => clearTimeout(h); });
+  let view = $state<'write' | 'look'>('write');
+  // Open for typing. What was imported stays folded, or a hundred of them would be a mile of boxes.
+  let unfolded = $state.raw(untrack(() => new Set<Test>(tests.length <= 4 ? tests : [])));
+  const fold = (x: Test) => { const s = new Set(unfolded); s.has(x) ? s.delete(x) : s.add(x); unfolded = s; };
+  const blank = (x: Test) => !x.in.trim() && !x.out.trim();
+  const short = (s: string) => { const l = s.trimStart().slice(0, 60).split('\n')[0]; return l + (s.trim().length > l.length ? '…' : ''); };
+
+  let importing = $state(false), pasted = $state(''), said = $state(''), wrong = $state(false), over = $state(false), many = $state(false);
+  let picker = $state<HTMLInputElement>();
+  const say = (s: string, bad = false) => { said = s; wrong = bad; };
+  function take({ tests: found, odd }: Read) {
+    const fits = found.filter((x) => bytesOf(x.in) <= MAX_TEST && bytesOf(x.out) <= MAX_TEST && x.out.trim()), had = tests.filter((x) => !blank(x));
+    const add = fits.slice(0, MAX_TESTS - had.length), notes: string[] = [];
+    if (!add.length && !found.length) { say(odd.length ? t('没有配成对的文件。要像 1.in 和 1.out 这样') : t('里面没有用例'), true); return; }
+    // Somebody has to see one, or nobody knows what the input looks like.
+    if (add.length && ![...had, ...add].some((x) => x.show)) add[0].show = true;
+    many = true; tests = [...had, ...add]; setTimeout(() => (many = false));
+    unfolded = new Set(); pasted = '';
+    if (found.length > fits.length) notes.push(t('{0} 个太大或者没有输出，没要', found.length - fits.length));
+    if (fits.length > add.length) notes.push(t('最多 {0} 个，后面 {1} 个没要', MAX_TESTS, fits.length - add.length));
+    if (odd.length) notes.push(t('{0} 个文件没配上：{1}', odd.length, odd.slice(0, 3).join(' ') + (odd.length > 3 ? '…' : '')));
+    say([t('导入了 {0} 个', add.length), ...notes].join(' · '), notes.length > 0);
+  }
+  async function files(list: Iterable<File> | null | undefined) {
+    if (!list) return;
+    try { take(await read(list)); }
+    catch (x) { say(x instanceof Bad ? { zip: t('这个 zip 打不开'), big: t('文件太大了，解压后最多 8 MB'), json: t('这个 JSON 认不出来') }[x.code] : t('文件没读出来，再试一次'), true); }
+  }
+  const typed = () => { const r = paste(pasted); r ? take({ tests: r, odd: [] }) : say(t('认不出来，看看格式'), true); };
+
   let score = $state<'short' | 'fuel'>('short');
   let total = $state('10'), count = $state(3), split = $state<'steps' | 'even'>('steps');
   let ttl = $state<'1' | '6' | '24' | '72' | '168'>('24'), level = $state<'0' | '1' | '2' | '3'>('0'), pub = $state(true), topic = $state('');
@@ -39,7 +71,8 @@
     : !title.trim() ? t('起个名字')
     : !statement.trim() ? t('写一下题目')
     : tests.some((x) => !x.out.trim()) ? t('每个用例都要有输出')
-    : size > 262144 ? t('用例加起来最多 256 KB')
+    : size > MAX_ALL ? t('用例加起来最多 512 KB')
+    : tests.some((x) => bytesOf(x.in) > MAX_TEST || bytesOf(x.out) > MAX_TEST) ? t('一个输入或输出最多 64 KB')
     : !(cents > 0) ? t('先填个总额')
     : cents < count ? t('每名至少 0.01')
     : cents > bal ? t('雨额不够，还差 {0}', money(cents - bal))
@@ -75,17 +108,31 @@
     <div class="col">
       <div class="group">
         <label class="row"><span class="k">{t('名字')}</span><input bind:value={title} maxlength="40" placeholder={t('比如：最短的回文判断')} /></label>
-        <textarea rows="7" bind:value={statement} maxlength="8000" aria-label={t('题目')} placeholder={t('题目：输入是什么，要输出什么，数据有多大')}></textarea>
+        <div class="row"><span class="k grow">{t('题目')}</span><Seg small label={t('题目')} bind:value={view} options={[['write', t('写')], ['look', t('看效果')]]} /></div>
+        {#if view === 'write'}<textarea rows="9" bind:value={statement} maxlength="8000" aria-label={t('题目')} placeholder={t('输入是什么，要输出什么，数据有多大。\n\n可以用 Markdown，图片写 ![](https://…)')}></textarea>
+        {:else}<div class="look">{#if statement.trim()}<Md text={statement} />{:else}<span class="footnote">{t('还没写')}</span>{/if}</div>{/if}
       </div>
-      <h2 class="section-head">{t('用例')}</h2>
+      <div class="head"><h2 class="section-head">{t('用例')} <span class="footnote num">{tests.length}</span></h2><span class="grow"></span>
+        {#if tests.length > 4}<button type="button" class="small" onclick={() => { many = true; tests = [{ in: '', out: '', show: true }]; unfolded = new Set(tests); say(''); setTimeout(() => (many = false)); }}>{t('清空')}</button>{/if}
+        <button type="button" class="small" aria-expanded={importing} onclick={() => (importing = !importing)}>{t('批量导入')}</button></div>
+      {#if importing}
+        <!-- svelte-ignore a11y_no_static_element_interactions -->
+        <div class={['group drops', { over }]} transition:slide={unfold()} ondragover={(e) => { e.preventDefault(); over = true; }} ondragleave={() => (over = false)} ondrop={(e) => { e.preventDefault(); over = false; files(e.dataTransfer?.files); }}>
+          <button type="button" class="row" onclick={() => picker!.click()}><Tile icon="plus" tint="#007aff" /><span class="grow two"><span>{t('选文件，或者拖进来')}</span><span class="footnote">{t('一堆 1.in 1.out，或者 zip、JSON')}</span></span></button>
+          <input type="file" multiple hidden bind:this={picker} onchange={(e) => { files([...(e.currentTarget.files ?? [])]); e.currentTarget.value = ''; }} />
+          <textarea class="code" rows="10" bind:value={pasted} aria-label={t('粘贴用例')} placeholder={t('或者粘贴：\n\n1 2\n---\n3\n===\n5 6\n---\n11')} spellcheck="false" autocapitalize="off"></textarea>
+          {#if pasted.trim()}<div class="row" transition:slide={unfold()}><span class="grow"></span><button type="button" class="small go" onclick={typed}>{t('导入')}</button></div>{/if}
+        </div>
+      {/if}
+      {#if said}<p class={['footnote under tight', { bad: wrong }]} role="status">{said}</p>{/if}
       {#each tests as x, i (x)}
-        <div class="group test" transition:slide={unfold()}>
-          <div class="row"><span class="grow num">{t('第 {0} 个', i + 1)}</span><label class="pub"><span class="footnote">{x.show ? t('公开') : t('不公开')}</span><input type="checkbox" class="switch" bind:checked={x.show} aria-label={t('公开')} /></label>
+        <div class="group test" transition:slide={many ? { duration: 0 } : unfold()}>
+          <div class="row"><button type="button" class="open" aria-expanded={unfolded.has(x)} onclick={() => fold(x)}><span class="num">{t('第 {0} 个', i + 1)}</span>{#if !unfolded.has(x)}<span class="footnote code">{short(x.in) || t('（空）')} → {short(x.out) || '?'}</span>{/if}</button><label class="pub"><span class="footnote">{x.show ? t('公开') : t('不公开')}</span><input type="checkbox" class="switch" bind:checked={x.show} aria-label={t('公开')} /></label>
             {#if tests.length > 1}<button type="button" class="del" aria-label={t('删掉')} onclick={() => (tests = tests.filter((y) => y !== x))}><Icon icon="xmark" size={14} /></button>{/if}</div>
-          <div class="io"><textarea class="code" rows="3" bind:value={x.in} aria-label={t('输入')} placeholder={t('输入')} spellcheck="false" autocapitalize="off"></textarea><textarea class="code" rows="3" bind:value={x.out} aria-label={t('输出')} placeholder={t('应该输出')} spellcheck="false" autocapitalize="off"></textarea></div>
+          {#if unfolded.has(x)}<div class="io" transition:slide={many ? { duration: 0 } : unfold()}><textarea class="code" rows="3" bind:value={x.in} aria-label={t('输入')} placeholder={t('输入')} spellcheck="false" autocapitalize="off"></textarea><textarea class="code" rows="3" bind:value={x.out} aria-label={t('输出')} placeholder={t('应该输出')} spellcheck="false" autocapitalize="off"></textarea></div>{/if}
         </div>
       {/each}
-      {#if tests.length < 20}<button type="button" class="btn btn-plain add" onclick={() => tests.push({ in: '', out: '', show: false })}><Icon icon="plus" size={14} /> {t('加一个')}</button>{/if}
+      {#if tests.length < MAX_TESTS}<button type="button" class="btn btn-plain add" onclick={() => { tests.push({ in: '', out: '', show: false }); fold(tests.at(-1)!); }}><Icon icon="plus" size={14} /> {t('加一个')}</button>{/if}
       <p class="footnote under">{t('行尾的空格和最后的空行不算错。')}</p>
     </div>
     <div class="col">
@@ -128,6 +175,19 @@
   .del { width: 34px; height: 34px; margin-right: -8px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; color: var(--label2); background: var(--fill); }
   .add { width: 100%; gap: 8px; }
   .under { margin: 8px 16px 20px; }
+  .tight { margin-bottom: 12px; }
+  .look { min-height: 120px; padding: 16px; border-top: 0.5px solid var(--sep); }
+  .head { display: flex; align-items: flex-end; gap: 8px; padding-right: 4px; }
+  .head .small { margin-bottom: 6px; }
+  .small { flex: none; min-height: 32px; padding: 0 13px; border-radius: 16px; background: var(--fill); font-size: 14px; font-weight: 600; }
+  .go { color: #fff; background: var(--blue); }
+  .drops { margin-bottom: 12px; transition: box-shadow 0.2s ease; }
+  .drops.over { box-shadow: 0 0 0 3px var(--blue); }
+  .drops button.row { width: 100%; text-align: left; }
+  .two { display: flex; flex-direction: column; }
+  .open { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 10px; min-height: 40px; align-items: center; text-align: left; }
+  .open .num { flex: none; }
+  .open .code { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .bars { display: flex; align-items: flex-end; justify-content: center; gap: 8px; padding: 6px 16px 14px; }
   .bars span { display: flex; flex-direction: column; align-items: center; gap: 4px; font-size: 12px; color: var(--label2); }
   .bars i { display: block; width: 22px; border-radius: 6px; background: linear-gradient(180deg, #ffd35c, #e0900b); transition: height 0.4s cubic-bezier(0.3, 1.5, 0.4, 1); }

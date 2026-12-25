@@ -41,7 +41,7 @@ export const done = (both = false): Partial<Packet> => ({
   unluckiest: both ? king(kite, '1.46', 61200) : king(lan, '0.31', 1840), slowest: king(nan, '1.46', 247000), twins: ['nanfeng', 'kite'],
 });
 const race = (over: Partial<Contest> = {}): Contest => ({
-  statement: '给你一行字，判断它是不是回文。\n\n只看字母和数字，不分大小写。是就输出 yes，不是就输出 no。\n\n最长 100000 个字符。', score: 'short', tests: 8,
+  statement: '给你一行字，判断它是不是**回文**。\n\n- 只看字母和数字，不分大小写\n- 是就输出 `yes`，不是就输出 `no`\n\n| 用例 | 最长 |\n|---|---|\n| 前 4 个 | 100 |\n| 后 4 个 | 100000 |', score: 'short', tests: 8,
   samples: [{ in: 'A man, a plan, a canal: Panama', out: 'yes' }, { in: 'drip', out: 'no' }], prizes: ['15.00', '10.00', '5.00'], settled: false, waiting: 1, people: 7, judge: true, left: 47,
   board: [
     { id: 'e1', place: 1, username: kite.username, avatar: kite.avatar, lang: 'js', points: 61, at: ago(12), amount: '15.00' }, { id: 'e2', place: 2, username: me.username, avatar: me.avatar, lang: 'js', points: 74, at: ago(9), amount: '10.00' },

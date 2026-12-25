@@ -9,6 +9,7 @@
   import Tile from '../lib/Tile.svelte';
   import Amount from '../lib/Amount.svelte';
   import Menu from '../lib/Menu.svelte';
+  import Md from '../lib/Md.svelte';
   import Code from '../lib/Code.svelte';
   import { dur, shake, unfold } from '../lib/motion';
   import { api, ApiError, avatar, loginUrl, type Packet } from '../lib/api';
@@ -29,7 +30,7 @@
   let last = 0;
   async function load() {
     const n = ++last;
-    try { const r = await api<Contest>(`/contests/${p.code}`); if (n !== last) return; const paid = r.settled && c && !c.settled; c = r; bad = false; if (paid) { reload(); refreshMe(); } } catch { bad = !c; }
+    try { const r = { ...c, ...(await api<Contest>(`/contests/${p.code}${c ? '?brief=1' : ''}`)) }; if (n !== last) return; const paid = r.settled && c && !c.settled; c = r; bad = false; if (paid) { reload(); refreshMe(); } } catch { bad = !c; }
   }
   $effect(() => { void tick; load(); });
   const ended = $derived(p.over || now >= +new Date(p.expiresAt));
@@ -98,7 +99,7 @@
 
     {#if c}
       <h2 class="section-head">{t('题目')}</h2>
-      <div class="group text copy">{c.statement}</div>
+      <div class="group text"><Md text={c.statement} /></div>
       {#each c.samples as s, i}
         <h2 class="section-head">{c.samples.length > 1 ? t('例子 {0}', i + 1) : t('例子')}</h2>
         <div class="group io"><div><span class="footnote">{t('输入')}</span><pre class="code copy">{s.in || t('（空）')}</pre></div><div><span class="footnote">{t('输出')}</span><pre class="code copy">{s.out}</pre></div></div>
@@ -173,7 +174,7 @@
   .prizes li { display: flex; align-items: center; gap: 6px; height: 28px; padding: 0 11px 0 4px; border-radius: 14px; font-size: 14px; font-weight: 600; background: rgba(255, 255, 255, 0.2); }
   .prizes li span { width: 20px; height: 20px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; font-size: 12px; color: #b3241a; background: #fff; }
   .prizes .rest { padding-left: 11px; }
-  .text { padding: 16px; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.55; }
+  .text { padding: 16px; }
   .io { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); }
   .io > div { min-width: 0; padding: 12px 16px; }
   pre { margin: 6px 0 0; font-size: 14px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 420px; overflow: auto; }

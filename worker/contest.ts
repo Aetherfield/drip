@@ -10,9 +10,9 @@ export type Lang = (typeof LANGS)[number];
 export type Test = { in: string; out: string; show: boolean };
 export type Score = 'short' | 'fuel';
 export type Contest = { statement: string; tests: Test[]; score: Score };
-export const MAX_SOURCE = 65536, MAX_TESTS = 20, MAX_ENTRIES = 50;
+export const MAX_SOURCE = 65536, MAX_TESTS = 100, MAX_ENTRIES = 50;
 /** One test's input or output, and all of them. */
-const MAX_TEST = 65536, MAX_ALL = 262144;
+const MAX_TEST = 65536, MAX_ALL = 524288;
 const size = (s: string) => new TextEncoder().encode(s).length;
 
 export function readContest(v: any): Contest | null {

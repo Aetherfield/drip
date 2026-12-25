@@ -1119,10 +1119,11 @@ app.post('/api/contests', async (c) => {
   return c.json({ code: made.code });
 });
 app.get('/api/contests/:code', async (c) => {
-  const uid = c.get('uid'), sql = c.get('sql'), code = c.req.param('code');
+  // What cannot change is left out for a page that has it already.
+  const uid = c.get('uid'), sql = c.get('sql'), code = c.req.param('code'), brief = c.req.query('brief') === '1';
   const get = async () => (await sql`
-    select p.id, p.expires_at <= now() as ended, p.refunded_at is not null as settled, p.sender_id, c.statement, c.score, jsonb_array_length(c.tests) as total,
-      (select coalesce(jsonb_agg(jsonb_build_object('in', x.t -> 'in', 'out', x.t -> 'out') order by x.n) filter (where (x.t ->> 'show')::boolean), '[]') from jsonb_array_elements(c.tests) with ordinality x(t, n)) as samples,
+    select p.id, p.expires_at <= now() as ended, p.refunded_at is not null as settled, p.sender_id, c.score, jsonb_array_length(c.tests) as total,
+      ${brief ? sql`null as statement, null` : sql`c.statement, (select coalesce(jsonb_agg(jsonb_build_object('in', x.t -> 'in', 'out', x.t -> 'out') order by x.n) filter (where (x.t ->> 'show')::boolean), '[]') from jsonb_array_elements(c.tests) with ordinality x(t, n))`} as samples,
       (select to_json(array_agg(amount order by idx)) from (select amount, idx from shares where packet_id = p.id order by idx limit 100) s) as prizes,
       (select count(*)::int from entries where packet_id = p.id and state <> 'done') as waiting, (select count(distinct user_id)::int from entries where packet_id = p.id) as people
     from packets p join contests c on c.packet_id = p.id where p.code = ${code}`)[0];
@@ -1139,7 +1140,7 @@ app.get('/api/contests/:code', async (c) => {
       case when e.state = 'queued' then (select count(*)::int from entries q where q.state <> 'done' and q.created_at < e.created_at) end as ahead
     from entries e where e.packet_id = ${p.id} and e.user_id = ${uid} order by e.created_at desc limit 20` : [];
   return c.json({
-    statement: p.statement, score: p.score, tests: p.total, samples: p.samples, prizes: (p.prizes ?? []).map((x: number) => formatAmount(x)), settled: p.settled, waiting: p.waiting, people: p.people,
+    ...(brief ? {} : { statement: p.statement, samples: p.samples }), score: p.score, tests: p.total, prizes: (p.prizes ?? []).map((x: number) => formatAmount(x)), settled: p.settled, waiting: p.waiting, people: p.people,
     judge: (await judgesOnline(sql)) > 0, left: uid ? MAX_ENTRIES - (await sql`select count(*)::int as n from entries where packet_id = ${p.id} and user_id = ${uid}`)[0].n : null,
     board: board.map((r) => ({ id: r.id, place: Number(r.place), username: r.username, avatar: r.avatar, lang: r.lang, points: Number(r.points), at: r.created_at, amount: r.amount === null ? null : formatAmount(Number(r.amount)) })),
     mine: mine.map((e) => ({ id: e.id, lang: e.lang, bytes: e.bytes, state: e.state, passed: e.passed, total: e.total, fuel: e.fuel === null ? null : Number(e.fuel), why: e.why, detail: e.detail, at: e.created_at, ahead: e.ahead })),

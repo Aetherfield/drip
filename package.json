@@ -10,6 +10,8 @@
     "deploy": "npm run build && wrangler deploy"
   },
   "dependencies": {
+    "@friendlycaptcha/sdk": "1.1.5",
+    "altcha-lib": "2.10.0",
     "capjs-core": "^0.1.26",
     "hono": "^4.11.0",
     "postgres": "^3.4.0"

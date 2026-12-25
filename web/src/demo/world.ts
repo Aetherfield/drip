@@ -4,7 +4,7 @@ import { ApiError, demo, type Claim, type Credit, type Me, type Notice, type Pac
 
 const now = Date.now();
 const none = () => ({ key: null as string | null, hasSecret: false });
-const ALL_CHECKS = ['cap', 'turnstile', 'hcaptcha', 'recaptcha', 'geetest', 'prosopo'];
+const ALL_CHECKS = ['cap', 'altcha', 'drip', 'turnstile', 'hcaptcha', 'recaptcha', 'geetest', 'prosopo', 'friendly', 'yandex', 'mtcaptcha', 'tencent'];
 export const ago = (min: number) => new Date(now - min * 60_000).toISOString();
 export const later = (min: number) => ago(-min);
 const face = (a: string, b: string, c: string) => `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96"><defs><linearGradient id="g" x2="1" y2="1"><stop stop-color="${a}"/><stop offset="1" stop-color="${b}"/></linearGradient></defs><rect width="96" height="96" fill="url(#g)"/><text x="48" y="64" font-family="sans-serif" font-size="46" font-weight="700" fill="#fff" text-anchor="middle">${c}</text></svg>`)}`;
@@ -74,7 +74,7 @@ export const fresh = () => ({
     ledger: [{ id: 5, user: 'doudou', delta: '6.05', after: '16.60', kind: 'grab', ref: CODE, at: ago(4) }, { id: 4, user: 'mori', delta: '-20.00', after: '320.15', kind: 'send', ref: CODE, at: ago(5) }, { id: 3, user: 'kite', delta: '86.00', after: '88.80', kind: 'deposit', ref: null, at: ago(140) }, { id: 2, user: 'nanfeng', delta: '-12.75', after: '0.00', kind: 'dispute', ref: null, at: ago(600) }],
     disputes: [{ userId: 6, username: 'nanfeng', gross: '100.00', owed: '3.20', at: ago(2000), released: false, crumbs: '0.08' as string | null, cut: false, more: 0, holders: [{ username: 'yuki', here: '6.05', gone: '0.00', held: '6.05' as string | null, path: ['doudou', 'yuki'] }, { username: 'kite', here: '3.18', gone: '1.40', held: '3.18', path: ['kite'] }] }],
     letters: { ready: true, daily: 50, used: 3, waiting: 1, reachable: 41, users: 109, items: [{ id: 2, to: 'yuki', title: '有 6.05 雨额被冻结了', status: 'waiting', note: null, at: ago(3) }, { id: 1, to: 'lan_tian', title: '有人对「一个月会员」发起了争议', status: 'sent', note: null, at: ago(90) }] },
-    human: { kinds: ['cap', 'hcaptcha'], keys: { turnstile: none(), hcaptcha: { key: '10000000-ffff-ffff-ffff-000000000001' as string | null, hasSecret: true }, recaptcha: none(), geetest: none(), prosopo: none() } },
+    human: { kinds: ['cap', 'hcaptcha'], keys: { turnstile: none(), hcaptcha: { key: '10000000-ffff-ffff-ffff-000000000001' as string | null, hasSecret: true }, recaptcha: none(), geetest: none(), prosopo: none(), friendly: none(), yandex: none(), mtcaptcha: none(), tencent: none() } },
     merchant: { pid: 'demo-client-id', hasSecret: true, feeIn: 14, feeOut: 14, dailyOut: '1200.00', min: '1.00', depositOn: true, withdrawOn: true, usedToday: '213.50', pendingOut: 0, stuck: [{ id: 'drip_out_5f0c2a7e', user: 'kite', amount: '20.00', at: ago(2100), pid: 'demo-client-id' }], blocked: null as 'mint_on' | 'minted' | null },
   },
 });

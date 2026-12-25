@@ -5,20 +5,20 @@
   import { backOut } from 'svelte/easing';
   import { t } from './i18n.svelte';
   import { dur } from './motion';
-  import { NAMES, type Human, type State } from './human';
+  import { LOOK, nameOf, type Human, type State } from './human';
   import Icon from './Icon.svelte';
   import Tile from './Tile.svelte';
   let { kind, state: s, again, start = false, took }: { kind: Human['kind']; state?: State; again: () => void; /** It waits to be told. */ start?: boolean; /** seconds */ took?: string } = $props();
-  const LOOK = { cap: ['gauge', '#30b0c7'], turnstile: ['globe', '#f6821f'], hcaptcha: ['grid', '#0074bf'], recaptcha: ['swap', '#4285f4'], geetest: ['sliders', '#5e5ce6'], prosopo: ['people', '#1d9a6c'] } as const;
   const known = $derived(s?.at === 'run' && s.p !== undefined);
 </script>
 
-<div class="row"><Tile icon={LOOK[kind][0]} tint={LOOK[kind][1]} /><span class="grow">{NAMES[kind]}</span>
+<div class="row"><Tile icon={LOOK[kind][1]} tint={LOOK[kind][2]} /><span class="grow">{nameOf(kind)}</span>
   <span class="say" role="status">
     {#if s?.at === 'ok'}<span class="ok" in:scale={{ start: 0.4, duration: dur(420), easing: backOut }}><Icon icon="check" size={13} /> {t('通过了')}{#if took}<span class="num">{t('{0} 秒', took)}</span>{/if}</span>
     {:else if s?.at === 'bad'}<button type="button" class="again" onclick={again}>{t('没过，再试')}</button>
     {:else if s?.at === 'tap' && s.open}<button type="button" class="again call" onclick={again}>{t('去验证')}</button>
-    {:else if s?.at === 'tap'}<span class="tap">{t('要你点一下')}</span>
+    {:else if s?.at === 'tap'}<span class="tap">{kind === 'drip' ? t('要你拖一下') : t('要你点一下')}</span>
+    {:else if s?.at === 'wait'}{t('排队中')}
     {:else if s}{t('在验证')}{#if known}<span class="num" aria-hidden="true">{Math.round(s.p! * 100)}%</span>{/if}
     {:else if start}<button type="button" class="again" onclick={again}>{t('试一下')}</button>
     {:else}{t('等一下')}{/if}

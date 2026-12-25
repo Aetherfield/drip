@@ -1045,7 +1045,7 @@ test('人机验证: a pass is good for one person, one 红包, one kind, and is 
     assert.equal(await goodPass(S, p, uid, code, kind), false);
   const { allPassed, readChecks } = await import('../worker/human.ts');
   const hc = (await makePass(S, { uid: 7, code: 'abcd1234', kind: 'hcaptcha' })).pass, all = (p: unknown, k: ('cap' | 'turnstile' | 'hcaptcha')[]) => allPassed(S, p, 7, 'abcd1234', k);
-  assert.deepEqual([await all(undefined, []), await all([hc, pass], ['cap', 'hcaptcha']), await all([pass], ['cap', 'hcaptcha']), await all([pass, pass], ['cap', 'hcaptcha']), await all(pass, ['cap']), await all(Array(7).fill(pass), ['cap'])], [true, true, false, false, false, false]);
+  assert.deepEqual([await all(undefined, []), await all([hc, pass], ['cap', 'hcaptcha']), await all([pass], ['cap', 'hcaptcha']), await all([pass, pass], ['cap', 'hcaptcha']), await all(pass, ['cap']), await all(Array(13).fill(pass), ['cap'])], [true, true, false, false, false, false]);
   assert.deepEqual([readChecks(null), readChecks(['hcaptcha', 'cap', 'cap']), readChecks(['x']), readChecks('cap'), readChecks([])], [[], ['cap', 'hcaptcha'], null, null, []]);
   assert.equal(await verify(S, pass), null); // as a session cookie
   for (const junk of [{}, { token: 'x', solutions: [] }, { token: 1 }, { token: pass, solutions: [1] }]) assert.equal(await capSolved(S, 7, 'abcd1234', junk), false);
@@ -1117,4 +1117,39 @@ test('devices: ended means ended, for old cookies too, and only by their owner',
   assert.equal(ua('Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1'), 'Safari,iPhone');
   assert.equal(ua('Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36 MicroMessenger/8.0'), '微信,Android');
   assert.equal(ua(''), ',');
+});
+
+test('the checks answered here, and those asked elsewhere', async () => {
+  const h = await import('../worker/human.ts');
+  const { solveChallenge } = await import('altcha-lib');
+  const { deriveKey } = await import('altcha-lib/algorithms/web/pbkdf2');
+  const S = 'secret';
+  // ALTCHA: for this person and this 红包 only.
+  const challenge = await h.altchaChallenge(S, 7, 'abcd1234'), solution = await solveChallenge({ challenge, deriveKey });
+  const right = JSON.stringify({ challenge, solution });
+  assert.deepEqual([await h.altchaSolved(S, 7, 'abcd1234', right), await h.altchaSolved(S, 8, 'abcd1234', right), await h.altchaSolved(S, 7, 'other', right), await h.altchaSolved('x', 7, 'abcd1234', right)], [true, false, false, false]);
+  const forged = structuredClone(challenge); forged.parameters.data = { for: '8:abcd1234' };
+  for (const bad of [JSON.stringify({ challenge: forged, solution }), JSON.stringify({ challenge, solution: { ...solution, counter: 1, derivedKey: '00'.repeat(32) } }), JSON.stringify({ challenge }), 'null', '[]', '{', '{"challenge":{"parameters":{"data":{"for":"7:abcd1234"}}}}'])
+    assert.equal(await h.altchaSolved(S, bad.includes('8:') ? 8 : 7, 'abcd1234', bad), false, bad.slice(0, 40));
+
+  // 拖水滴
+  const d = await h.dropChallenge(S, 7, 'abcd1234');
+  const way = (n = 20, f = (k: number) => k + Math.sin(k * 9) / 60) => Array.from({ length: n }, (_, i) => { const k = i / (n - 1), e = i === 0 ? 0 : i === n - 1 ? 1 : f(k); return [0.08 + (d.x - 0.08) * e, d.from + (d.y - d.from) * e, 1000 + i * 16.7 + (i % 3)]; });
+  const go = (trail: unknown, uid = 7, code = 'abcd1234', ticket: unknown = d.ticket) => h.dropped(S, uid, code, JSON.stringify({ ticket, trail }));
+  assert.equal(await go(way()), true);
+  assert.deepEqual(await Promise.all([go(way(), 8), go(way(), 7, 'other'), go(way(), 7, 'abcd1234', 'x.y'), go(way().slice(0, 10)), go(way().reverse()), go(way(4)), go([]), go(null), go(way().map(([x, y]) => [x, y, 0])), go(way(20, (k) => k).map(([x, y], i) => [x, y, i * 20])), go([['a', 1, 2]])]), Array(11).fill(false));
+  assert.equal(await h.goodPass(S, d.ticket, 7, 'abcd1234', 'drip'), false); // the ticket is no pass
+
+  // Elsewhere
+  let sent: { url: string; init: RequestInit } | undefined;
+  const say = (kind: Parameters<typeof h.askService>[0], r: unknown, token = 't', secret = 's', key = 'k') => h.askService(kind, secret, key, token, 'drip.abnt.it', (async (url: string, init: RequestInit) => { sent = { url, init }; return new Response(JSON.stringify(r)); }) as unknown as typeof fetch, '1.2.3.4');
+  const ok = async (...a: Parameters<typeof say>) => { const v = await say(...a); return v.ok ? 'ok' : v.down ? 'down' : v.why; };
+  assert.deepEqual([await ok('friendly', { success: true, data: { challenge: { origin: 'https://drip.abnt.it' } } }), await ok('friendly', { success: true, data: { challenge: { origin: 'https://evil.example:8443' } } }), await ok('friendly', { success: false, error: { error_code: 'auth_invalid' } })], ['ok', 'hostname evil.example', 'auth_invalid']);
+  assert.equal((sent!.init.headers as Record<string, string>)['X-API-Key'], 's');
+  assert.deepEqual([await ok('yandex', { status: 'ok', host: 'drip.abnt.it:443' }), await ok('yandex', { status: 'ok', host: '' }), await ok('yandex', { status: 'failed', message: 'Invalid or expired Token.' })], ['ok', 'down', 'Invalid or expired Token.']);
+  assert.deepEqual([await ok('mtcaptcha', { success: true, tokeninfo: { hostname: 'drip.abnt.it' } }), await ok('mtcaptcha', { success: false, fail_codes: ['token-expired'] })], ['ok', 'token-expired']);
+  const ticket = JSON.stringify({ ticket: 'abc', randstr: '@x' }), three = 'app id cloud';
+  assert.deepEqual([await ok('tencent', { Response: { CaptchaCode: 1 } }, ticket, three, '123'), await ok('tencent', { Response: { CaptchaCode: 9, CaptchaMsg: 'reused' } }, ticket, three, '123'), await ok('tencent', { Response: { Error: { Code: 'AuthFailure.SecretIdNotFound' } } }, ticket, three, '123')], ['ok', '9 reused', 'AuthFailure.SecretIdNotFound']);
+  assert.deepEqual([JSON.parse(String(sent!.init.body)).UserIp, /^TC3-HMAC-SHA256 Credential=id\/\d{4}-\d\d-\d\d\/captcha\/tc3_request, /.test((sent!.init.headers as Record<string, string>).Authorization)], ['1.2.3.4', true]);
+  assert.deepEqual([await ok('tencent', {}, JSON.stringify({ ticket: 'trerror_1001_x', randstr: 'a' }), three, '123'), await ok('tencent', {}, ticket, 'only-one', '123'), await ok('tencent', {}, 'null', three, '123')], ['ticket', 'secret', 'ticket']);
 });

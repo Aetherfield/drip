@@ -12,7 +12,7 @@ import { heldFor, namesOf, noticesFor, traceDisputes } from './trace.ts';
 import { DAILY, RELAY, sendLetters, writeLetters } from './letters.ts';
 import { MAX_TOTAL, type Rule, formatAmount, hashPassword, parseAmount } from './money.ts';
 import { allowed, createToken, readToken, sendPacket, sentToday, type Token } from './tokens.ts';
-import { allPassed, askService, capChallenge, capSolved, checksOn, goodPass, KINDS, makePass, readChecks, type Kind, type Outside } from './human.ts';
+import { allPassed, altchaChallenge, altchaSolved, askService, capChallenge, capSolved, checksOn, dropChallenge, dropped, goodPass, isOutside, KINDS, makePass, OUTSIDE, readChecks, type Kind, type Outside } from './human.ts';
 import { safeBack, sign, verify } from './session.ts';
 export { PacketRoom } from './room.ts';
 
@@ -823,7 +823,6 @@ async function merchantView(sql: postgres.Sql, env: Env) {
     blocked: env.ALLOW_MINT === '1' ? 'mint_on' : r.minted ? 'minted' : null,
   };
 }
-const OUTSIDE = KINDS.filter((k) => k !== 'cap') as Outside[];
 /** Never the secrets themselves, only whether there are any. */
 async function humanView(sql: postgres.Sql) {
   const [h] = await sql`select to_json(kinds) as kinds, to_jsonb(human) as h from human`;
@@ -840,9 +839,8 @@ app.post('/api/admin/human', async (c) => {
   const b = (await body(c)) as { kind?: unknown; on?: unknown; token?: unknown };
   const kind = KINDS.find((k) => k === b.kind), on = b.on === true;
   if (!kind) throw new HttpError(400, 'bad_input');
-  if (on && kind === 'cap' && !(await goodPass(c.env.SESSION_SECRET, b.token, needUser(c), 'test', 'cap'))) return c.json({ error: 'human', why: 'cap' }, 403);
-  if (on && kind !== 'cap') {
-    const r = await solvedOutside(c, kind, b.token);
+  if (on) {
+    const r = await solved(c, kind, 'test', b.token);
     if (!r.ok) return c.json({ error: 'human', why: r.why }, 403);
   }
   await sql`update human set kinds = case when ${on} then array_append(array_remove(kinds, ${kind}), ${kind}) else array_remove(kinds, ${kind}) end, updated_at = now()`;
@@ -855,7 +853,7 @@ app.post('/api/admin/human/keys', async (c) => {
   const b = (await body(c)) as { kind?: unknown; key?: unknown; secret?: unknown };
   const key = typeof b.key === 'string' ? b.key.trim() : '', secret = typeof b.secret === 'string' ? b.secret.trim() : '';
   const kind = OUTSIDE.find((k) => k === b.kind);
-  if (!kind || !key || key.length > 100 || secret.length > 200) throw new HttpError(400, 'bad_input');
+  if (!kind || !key || key.length > 100 || secret.length > 400) throw new HttpError(400, 'bad_input');
   const now = await humanView(sql);
   if (!secret && (!now.keys[kind].hasSecret || now.keys[kind].key !== key)) throw new HttpError(400, 'need_secret');
   const enc = secret ? await sealSecret(c.env.SESSION_SECRET, secret) : null;
@@ -1151,22 +1149,28 @@ app.post('/api/human/:code/redeem', async (c) => {
   const { pass, expires } = await makePass(c.env.SESSION_SECRET, { uid, code, kind: 'cap' });
   return c.json({ success: true, token: pass, expires });
 });
-async function solvedOutside(c: C, kind: Outside, token: unknown) {
-  if (typeof token !== 'string' || !token || token.length > 16000) throw new HttpError(400, 'bad_input');
+app.post('/api/human/:code/altcha', async (c) => c.json(await altchaChallenge(c.env.SESSION_SECRET, needUser(c), readCode(c))));
+app.post('/api/human/:code/drop', async (c) => c.json(await dropChallenge(c.env.SESSION_SECRET, needUser(c), readCode(c))));
+/** Is this answer to one of them good? For Cap it is the pass, which /redeem gave. */
+async function solved(c: C, kind: Kind, code: string, token: unknown): Promise<{ ok: true } | { ok: false; down: boolean; why: string }> {
+  if (typeof token !== 'string' || !token || token.length > 20000) throw new HttpError(400, 'bad_input');
+  const S = c.env.SESSION_SECRET, uid = needUser(c);
+  if (!isOutside(kind)) return (await (kind === 'cap' ? goodPass(S, token, uid, code, kind) : (kind === 'altcha' ? altchaSolved : dropped)(S, uid, code, token))) ? { ok: true } : { ok: false, down: false, why: kind };
   const sql = c.get('sql');
   const [h] = await sql`select ${sql(`${kind}_key`)} as key, ${sql(`${kind}_secret`)} as sealed from human`;
   const { sealed, key } = h ?? {};
   if (!sealed || !key) throw new HttpError(409, 'need_secret');
-  return askService(kind, await openSecret(c.env.SESSION_SECRET, sealed), key, token, new URL(c.env.APP_ORIGIN).hostname);
+  return askService(kind, await openSecret(S, sealed), key, token, new URL(c.env.APP_ORIGIN).hostname, fetch, c.req.header('CF-Connecting-IP') ?? '127.0.0.1');
 }
 app.post('/api/human/:code', async (c) => {
   const uid = needUser(c), code = readCode(c);
   const b = (await body(c)) as { kind?: unknown; token?: unknown };
-  const kind = (await checksOn(c.get('sql'))).find((x) => x.kind === b.kind)?.kind;
-  if (!kind || kind === 'cap') throw new HttpError(409, 'human');
-  const r = await solvedOutside(c, kind, b.token);
+  const kind = KINDS.find((k) => k === b.kind);
+  // Those answered here the 站长 may try before they are on, as Cap.
+  if (!kind || kind === 'cap' || (isOutside(kind) && !(await checksOn(c.get('sql'))).some((x) => x.kind === kind))) throw new HttpError(409, 'human');
+  const r = await solved(c, kind, code, b.token);
   if (!r.ok) {
-    if (r.down || /secret|sitekey/.test(r.why)) console.error('human', kind, r.why);
+    if (r.down || /secret|sitekey|auth|private/i.test(r.why)) console.error('human', kind, r.why);
     return c.json({ error: r.down ? 'human_down' : 'human' }, r.down ? 502 : 403);
   }
   return c.json(await makePass(c.env.SESSION_SECRET, { uid, code, kind }));

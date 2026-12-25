@@ -201,3 +201,5 @@ a[href^='/api/auth/login'] { transition: opacity 0.2s ease; }
 
 /* A preview frame nobody is pointing at (demo/stage.ts): blur is by far the dearest thing on the page. */
 [data-still] .glass { -webkit-backdrop-filter: none; backdrop-filter: none; background: color-mix(in srgb, var(--card) 80%, transparent); }
+/* Without this the browser paints white behind reCAPTCHA's rounded corners in dark mode. */
+iframe[src*="recaptcha"] { color-scheme: light; }

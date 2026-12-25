@@ -100,7 +100,7 @@ LDC 红包返回的是 `{"amount", "left", "pay"}`，`pay`：`done` 付到了，
 | `topicId` | | 关联的 LINUX DO 帖子 |
 | `minLevel` | `0` | 最低信任等级，0–4 |
 | `tokensOk` | `true` | 允许令牌领 |
-| `checks` | `[]` | 网页上抢之前要过的人机验证，可以几个一起：`cap` `turnstile` `hcaptcha` `recaptcha` `geetest` `prosopo`。现在能选哪些看 `GET /api/checks`（不用令牌） |
+| `checks` | `[]` | 网页上抢之前要过的人机验证，可以几个一起：`cap` `turnstile` `hcaptcha` `recaptcha` `geetest` `prosopo` `altcha` `drip`（拖水滴） `friendly` `yandex` `mtcaptcha` `tencent`。现在能选哪些看 `GET /api/checks`（不用令牌） |
 
 `title` 最多 40 字，`count` 1–1000，每份至少 0.01。令牌只能发 💧。每日上限按北京时间算，后来退回的也占额度。
 

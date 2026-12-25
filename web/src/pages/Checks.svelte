@@ -4,7 +4,7 @@
   import { t } from '../lib/i18n.svelte';
   import { api, loginUrl } from '../lib/api';
   import { session } from '../lib/state.svelte';
-  import { guard, type Human, type State } from '../lib/human';
+  import { guard, Line, type Human, type State } from '../lib/human';
   import Check from '../lib/Check.svelte';
 
   type Kind = Human['kind'];
@@ -13,16 +13,21 @@
   let how = $state<Partial<Record<Kind, State>>>({});
   let took = $state<Partial<Record<Kind, string>>>({});
   let box = $state<HTMLElement>();
-  const busy = $derived(Object.values(how).some((s) => s.at === 'run' || s.at === 'tap'));
+  const busy = $derived(Object.values(how).some((s) => s.at === 'run' || s.at === 'tap' || s.at === 'wait'));
   onMount(async () => { try { all = (await api<{ human: Human[] }>('/checks')).human; } catch { bad = true; } });
 
+  const line = new Line();
+  onMount(() => () => line.close());
+
   function run(which: Human[]) {
-    for (const h of which) {
-      const t0 = performance.now();
-      delete took[h.kind];
-      const g = guard([h], 'test', () => box!, (k, s) => { how[k] = s; if (s.at === 'ok') took[k] = ((performance.now() - t0) / 1000).toFixed(1); });
-      g.passes().catch(() => {}); // the row says so
-    }
+    // Each from when it is its turn, not from when it got in line.
+    const from: Partial<Record<Kind, number>> = {};
+    for (const h of which) { from[h.kind] = performance.now(); delete took[h.kind]; }
+    guard(which, 'test', () => box!, (k, s) => {
+      if (how[k]?.at === 'wait' && s.at !== 'wait') from[k] = performance.now();
+      how[k] = s;
+      if (s.at === 'ok') took[k] = ((performance.now() - from[k]!) / 1000).toFixed(1);
+    }, line).passes().catch(() => {}); // the rows say so
   }
   const press = (h: Human) => { const s = how[h.kind]; if (s?.open) s.open(); else run([h]); };
 </script>

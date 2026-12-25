@@ -129,13 +129,14 @@ export function startPointer(dot: HTMLElement): () => void {
 
   // A framed page draws its own pointer. Turnstile hides its frame in a closed shadow root: all one sees is an element
   // of our box for such things.
-  const framed = (t: EventTarget | null) => t instanceof HTMLIFrameElement || (t instanceof Element && !!t.closest('[data-frames] *'));
+  const framed = (t: EventTarget | null) => t instanceof HTMLIFrameElement || (t instanceof Element && !!t.closest('[data-frames] *') && !t.closest('[data-ours]') && !t.querySelector('[data-ours]'));
   // Once the mouse is in a frame of another site this page hears nothing more of it, not even that it left. So when the
   // last thing seen was a step towards one, and then silence, it is in there.
   let gone = 0;
   const headedIn = (vx: number, vy: number) => {
     if (!vx && !vy) return false;
     for (const f of document.querySelectorAll('iframe, [data-frames] > *')) {
+      if (f.querySelector('[data-ours]')) continue; // the drop game: our own page
       const r = f.getBoundingClientRect();
       if (r.width && r.height && getComputedStyle(f).visibility !== 'hidden') for (let k = 0.5; k <= 4; k += 0.5) { const x = mx + vx * k, y = my + vy * k; if (x > r.left && x < r.right && y > r.top && y < r.bottom) return true; }
     }

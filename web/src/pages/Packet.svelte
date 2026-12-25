@@ -12,7 +12,7 @@
   import Oops_ from '../lib/Oops.svelte';
   import { oopsOf, type Oops } from '../lib/oops';
   import { session } from '../lib/state.svelte';
-  import { guard, NAMES, type Human, type State } from '../lib/human';
+  import { guard, Line, nameOf, type Human, type State } from '../lib/human';
   import Check from '../lib/Check.svelte';
   import Tile from '../lib/Tile.svelte';
 
@@ -93,12 +93,14 @@
   // while somebody is looking, and not begun long before a 红包 opens.
   let box = $state<HTMLElement>();
   let how = $state<Partial<Record<Human['kind'], State>>>({});
+  const line = new Line();
+  $effect(() => () => line.close());
   let guarded: { of: string; g: ReturnType<typeof guard> } | null = null;
   const pass = () => {
     const h = p?.human;
     if (!h) return null;
     const of = JSON.stringify(h);
-    if (guarded?.of !== of) { how = {}; guarded = { of, g: guard(h, code, () => box!, (k, s) => (how[k] = s)) }; }
+    if (guarded?.of !== of) { how = {}; guarded = { of, g: guard(h, code, () => box!, (k, s) => (how[k] = s), line) }; }
     return guarded.g;
   };
   /** The ring round the coin: all of them together. null = nothing left to wait for. */
@@ -274,7 +276,7 @@
       </section>
       {#if !final}<div class="row"><Tile icon="clock" tint="#ff9500" /><span class="grow">{t('什么时候结束')}</span><span class="val2">{new Date(p.expiresAt).toLocaleString(locale(), { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</span></div>{/if}
       {#if ready && p.human}{#each p.human as h (h.kind)}<Check kind={h.kind} state={how[h.kind]} again={() => pass()?.again(h.kind)} />{/each}
-      {:else if !final && p.checks.length}<div class="row"><Tile icon="gauge" tint="#30b0c7" /><span class="grow whole">{t('人机验证')}</span><span class="val2 names">{p.checks.map((k) => NAMES[k]).join(t('、'))}</span></div>{/if}
+      {:else if !final && p.checks.length}<div class="row"><Tile icon="gauge" tint="#30b0c7" /><span class="grow whole">{t('人机验证')}</span><span class="val2 names">{p.checks.map((k) => nameOf(k)).join(t('、'))}</span></div>{/if}
       <button class="row" onclick={share}><Tile icon={copied ? 'check' : 'share'} tint={copied ? '#34c759' : '#007aff'} /><span class="grow">{copied ? t('链接已复制') : t('分享链接')}</span></button>
     </div>
     </div><div class="col">

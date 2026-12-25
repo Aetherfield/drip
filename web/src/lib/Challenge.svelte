@@ -3,13 +3,11 @@
   // It stands ready out of sight, and opens when somebody asks for it (human.ts).
   import { t } from './i18n.svelte';
   import Icon from './Icon.svelte';
-  import { pointer } from './snap.svelte';
   let { onclose }: { onclose: () => void } = $props();
   let open = $state(false);
   let slot: HTMLElement;
   export const place = () => slot;
-  // Nearly all of the sheet is another site's page, with the system's arrow. Ours would only come and go around it.
-  export function show(on: boolean) { open = on; pointer.away = on; }
+  export function show(on: boolean) { open = on; }
 </script>
 
 <svelte:window onkeydown={(e) => { if (open && e.key === 'Escape') onclose(); }} />

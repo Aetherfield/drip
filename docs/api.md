@@ -34,7 +34,8 @@ Authorization: Bearer drip_pat_…
 
 | 请求 | 结果 |
 |---|---|
-| `GET /api/square` | 广场上还没结束的，最新 30 个 |
+| `GET /api/square` | 广场上还没结束的，每人一个，最新 30 人。`more` 是这个人还有几个能抢的 |
+| `GET /api/square?by=用户名` | 这个人在广场上还能抢的，最新 100 个 |
 | `GET /api/topic/{帖子 id}` | 关联到这个帖子的，最新 50 个 |
 | `POST /api/lookup` `{"password": "口令"}` | 用这个口令能开的，最新 10 个 |
 
@@ -54,7 +55,7 @@ Authorization: Bearer drip_pat_…
 
 `GET /api/packets/{code}`
 
-在上面那些字段之外还有：`expiresAt`、`over`（结束了）、`hint`（口令提示）、`mine`（我抢到的数量，没抢过是 `null`）、`tooLow`（我的等级不够）、`blocked`（发的人把我拉黑了）、`paused`（LDC 红包付不出去，暂停了）、`takers`（最近 30 个抢到的人）、`luckiest`、`fastest`。网页地址是 `https://drip.abnt.it/r/{code}`。
+在上面那些字段之外还有：`expiresAt`、`over`（结束了）、`hint`（口令提示）、`mine`（我抢到的数量，没抢过是 `null`）、`tooLow`（我的等级不够）、`blocked`（发的人把我拉黑了）、`paused`（LDC 红包付不出去，暂停了）、`takers`（最近 30 个抢到的人）、`luckiest`、`fastest`（手气王、手速王）、`unluckiest`（手气亡，3 个人以上才有）。结束后还有 `slowest`（手速亡）和 `twins`（金额一样的两个人）。发的人自己抢的不参加评选。网页地址是 `https://drip.abnt.it/r/{code}`。
 
 要实时的剩余数量，连 `wss://drip.abnt.it/api/packets/{code}/live`（这个不用令牌），每有人抢到推一条 `{"left": 2, "taker": {…}}`。
 

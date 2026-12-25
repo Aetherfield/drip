@@ -1,7 +1,7 @@
 import { t } from '../lib/i18n.svelte';
 import { oops } from '../lib/state.svelte';
 import type { Oops } from '../lib/oops';
-import { CLAIM, CODE, NOTICE, PASSWORD, PAY_ID, PEOPLE, ago, later, packet, type World } from './world';
+import { done, CLAIM, CODE, NOTICE, PASSWORD, PAY_ID, PEOPLE, ago, later, packet, type World } from './world';
 
 export type Scene = { id: string; name: string; path: string; set?: (w: World) => void; /** Clicked in turn once the page is there. */ click?: string[] };
 export type Group = { name: string; scenes: Scene[] };
@@ -27,9 +27,10 @@ export const groups = (): Group[] => [
     { id: 'packet', name: t('能抢，有人在抢'), path: R, set: (w) => { w.live = true; } },
     { id: 'packet-password', name: t('要口令：{0}', PASSWORD), path: R, set: (w) => { w.packet = packet({ hasPassword: true, hint: '一楼最后一句' }); } },
     { id: 'packet-checks', name: t('人机验证'), path: R, set: (w) => { w.packet = packet({ checks: ['cap', 'turnstile', 'hcaptcha'], human: [{ kind: 'cap', key: null }, { kind: 'turnstile', key: null }, { kind: 'hcaptcha', key: null }] }); } },
-    { id: 'packet-wait', name: t('还没开抢'), path: R, set: (w) => { w.packet = packet({ openAt: later(3), left: 8, takers: [], fastest: null, luckiest: null }); } },
+    { id: 'packet-wait', name: t('还没开抢'), path: R, set: (w) => { w.packet = packet({ openAt: later(3), left: 8, takers: [], fastest: null, luckiest: null, unluckiest: null }); } },
     { id: 'packet-mine', name: t('抢到了'), path: R, set: (w) => { w.packet = packet({ mine: '3.18', left: 4 }); } },
-    { id: 'packet-gone', name: t('抢完了'), path: R, set: (w) => { w.packet = packet({ left: 0 }); } },
+    { id: 'packet-gone', name: t('抢完了'), path: R, set: (w) => { w.packet = packet(done()); } },
+    { id: 'packet-double', name: t('抢完了，双冠王'), path: R, set: (w) => { w.packet = packet(done(true)); } },
     { id: 'packet-over', name: t('过期了'), path: R, set: (w) => { w.packet = packet({ over: true }); } },
     { id: 'packet-level', name: t('等级不够'), path: R, set: (w) => { w.packet = packet({ minLevel: 3, tooLow: true }); } },
     { id: 'packet-blocked', name: t('被发的人拉黑了'), path: R, set: (w) => { w.packet = packet({ blocked: true }); } },

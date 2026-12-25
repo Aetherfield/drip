@@ -1031,7 +1031,7 @@ app.get('/api/packets/:code', async (c) => {
   const [takers, k, on] = await Promise.all([sql`
     select u.username, u.avatar, s.amount, s.taken_at, s.token_id is not null as token from shares s join users u on u.id = s.taker_id
     where s.packet_id = ${p.id} and s.taker_id is not null order by s.taken_at desc limit 30`,
-    kings(sql, p.id, p.kind === 'lucky'), p.checks.length ? checksOn(sql) : []]);
+    kings(sql, p.id, p.kind === 'lucky', over || p.left === 0), p.checks.length ? checksOn(sql) : []]);
   // One the 站长 has turned off since then is not asked for: it could not be passed.
   const checks = on.filter((x) => p.checks.includes(x.kind));
   const king = (x: King | null) => x && { ...x, amount: formatAmount(x.amount) };
@@ -1049,7 +1049,7 @@ app.get('/api/packets/:code', async (c) => {
     sender: { username: p.sender, name: p.sender_name, avatar: p.sender_avatar },
     mine: p.mine === null ? null : formatAmount(p.mine),
     takers: takers.map((t) => ({ username: t.username, avatar: t.avatar, amount: formatAmount(t.amount), at: t.taken_at, token: t.token })),
-    fastest: king(k.fastest), luckiest: king(k.luckiest),
+    fastest: king(k.fastest), luckiest: king(k.luckiest), unluckiest: king(k.unluckiest), slowest: king(k.slowest), twins: k.twins,
   });
 });
 
@@ -1212,15 +1212,21 @@ app.post('/api/lookup', async (c) => {
   return c.json({ items: rows.map(listItem) });
 });
 
+/** One 红包 a person, so that nobody can fill the page: their newest that can still be had, and how many more of those there are. ?by= lists somebody's. */
 app.get('/api/square', async (c) => {
-  const sql = c.get('sql');
-  const rows = await sql`
-    select ${listCols(sql)} from packets p join users u on u.id = p.sender_id
-    where p.public and p.refunded_at is null and p.expires_at > now()
-    order by p.created_at desc limit 30`;
-  return c.json({
-    items: rows.map(listItem),
-  });
+  const sql = c.get('sql'), by = c.req.query('by');
+  const live = sql`p.public and p.refunded_at is null and p.expires_at > now()`;
+  const free = sql`exists (select 1 from shares s where s.packet_id = p.id and s.taker_id is null)`;
+  const rows = by ? await sql`
+    select ${listCols(sql)}, 0 as more from packets p join users u on u.id = p.sender_id
+    where ${live} and ${free} and u.username = ${by.slice(0, 100)} order by p.created_at desc limit 100`
+    : await sql`
+    with l as (select p.id, p.sender_id, p.created_at, p.open_at <= now() as now, ${free} as free from packets p where ${live}),
+      one as (select distinct on (sender_id) id, free, created_at, (count(*) filter (where free) over (partition by sender_id))::int - free::int as more
+        from l order by sender_id, free desc, now desc, created_at desc)
+    select ${listCols(sql)}, one.more from one join packets p on p.id = one.id join users u on u.id = p.sender_id
+    order by one.free desc, one.created_at desc limit 30`;
+  return c.json({ items: rows.map((r) => ({ ...listItem(r), more: r.more })) });
 });
 
 app.all('/api/*', (c) => c.notFound());

@@ -15,6 +15,7 @@
   import { guard, Line, nameOf, type Human, type State } from '../lib/human';
   import Check from '../lib/Check.svelte';
   import Tile from '../lib/Tile.svelte';
+  import { tagsOf } from '../lib/titles';
 
   let { code }: { code: string } = $props();
   let p = $state<Packet | null>(null);
@@ -51,8 +52,11 @@
         if (d.paused) p.paused = true;
         if (d.over) p.over = true;
         const own = d.taker?.username === session.me?.user?.username && !got; // not before the coin stops
-        if (d.taker && !own && typeof d.taker.ms === 'number' && (!p.fastest || d.taker.ms < p.fastest.ms)) p.fastest = d.taker;
-        if (d.taker && !own && p.kind === 'lucky' && (!p.luckiest || Number(d.taker.amount) > Number(p.luckiest.amount))) p.luckiest = d.taker;
+        // The sender's own share is in no race.
+        const runs = d.taker && !own && d.taker.username !== p.sender.username;
+        if (runs && typeof d.taker.ms === 'number' && (!p.fastest || d.taker.ms < p.fastest.ms)) p.fastest = d.taker;
+        if (runs && p.kind === 'lucky' && (!p.luckiest || Number(d.taker.amount) > Number(p.luckiest.amount))) p.luckiest = d.taker;
+        if (runs && p.unluckiest && Number(d.taker.amount) < Number(p.unluckiest.amount)) p.unluckiest = d.taker;
         if (d.taker && !(d.taker.username === session.me?.user?.username && !got) && !p.takers.some((t) => t.username === d.taker.username)) p.takers = [d.taker, ...p.takers].slice(0, 30);
       };
       ws.onopen = () => (wait = 1000);
@@ -317,10 +321,30 @@
         <span class="val">{#if luck}<Amount value={k.amount} {unit} />{:else}<span class="num">{took(k.ms)}</span>{/if}</span>
       </div>
     {/snippet}
+    {#snippet loser(k: King, title: string, slow: boolean, i: number)}
+      <div class="loser" in:scale={{ start: 0.8, duration: dur(480), delay: dur(280 + i * 120), easing: backOut }}>
+        <span class="face3">{#if avatar(k.avatar, 96)}<img src={avatar(k.avatar, 96)} alt="" />{:else}<span class="ph">{k.username[0]}</span>{/if}<span class="mark"><Icon icon={slow ? 'clock' : 'down'} size={10} /></span></span>
+        <span class="lt"><span class="title">{title}</span><span class="name">{k.username}</span><span class="val">{#if slow}<span class="num">{took(k.ms)}</span>{:else}<Amount value={k.amount} {unit} />{/if}</span></span>
+      </div>
+    {/snippet}
     {#if p.luckiest || p.fastest}
       <section class="kings" aria-label={t('手气王和手速王')}>
+        {#if final && p.luckiest && p.fastest && p.luckiest.username === p.fastest.username}
+          <div class="king luck both" in:scale={{ start: 0.7, duration: dur(560), easing: backOut }}>
+            <span class="face2">{#if avatar(p.luckiest.avatar, 96)}<img src={avatar(p.luckiest.avatar, 96)} alt="" />{:else}<span class="ph">{p.luckiest.username[0]}</span>{/if}<span class="mark"><Icon icon="crown" size={12} /></span></span>
+            <span class="title">{t('双冠王')}</span><span class="name">{p.luckiest.username}</span>
+            <span class="val pair"><Amount value={p.luckiest.amount} {unit} /><span class="num">{took(p.luckiest.ms)}</span></span>
+          </div>
+        {:else}
         {#if p.luckiest}{#key p.luckiest.username}{@render king(p.luckiest, final ? t('手气王') : t('手气王 · 暂时领先'), true, 0)}{/key}{/if}
         {#if p.fastest}{#key p.fastest.username}{@render king(p.fastest, t('手速王'), false, p.luckiest ? 1 : 0)}{/key}{/if}
+        {/if}
+      </section>
+    {/if}
+    {#if p.unluckiest || (final && p.slowest)}
+      <section class="losers" aria-label={t('手气亡和手速亡')}>
+        {#if p.unluckiest}{#key p.unluckiest.username}{@render loser(p.unluckiest, !final ? t('手气亡 · 暂时垫底') : p.unluckiest.username === p.fastest?.username ? t('手气亡 · 白跑一趟') : t('手气亡'), false, 0)}{/key}{/if}
+        {#if final && p.slowest}{@render loser(p.slowest, t('手速亡'), true, 1)}{/if}
       </section>
     {/if}
 
@@ -330,7 +354,7 @@
         {#each p.takers as k (k.username)}
           <div class="row" animate:flip={{ duration: dur(380) }} in:fly={{ y: -22, duration: dur(460), easing: backOut }}>
             {#if avatar(k.avatar, 64)}<img class="av" src={avatar(k.avatar, 64)} alt="" width="32" height="32" />{:else}<span class="av"></span>{/if}
-            <span class="who"><span class="nm">{k.username}{#if k.username === p.luckiest?.username}<span class="tag luck">{t('手气王')}</span>{/if}{#if k.username === p.fastest?.username}<span class="tag">{t('手速王')}</span>{/if}{#if k.token}<span class="tag bot">{t('令牌')}</span>{/if}</span><span class="footnote num">{time(k.at)}</span></span>
+            <span class="who"><span class="nm">{k.username}{#each tagsOf(p, k, final) as x (x.name)}<span class={['tag', x.look]} in:scale={{ start: 0.5, duration: dur(360), easing: backOut }}>{x.name}</span>{/each}{#if k.token}<span class="tag bot">{t('令牌')}</span>{/if}</span><span class="footnote num">{time(k.at)}</span></span>
             {#if p.isSender && k.username !== session.me?.user?.username}<button class={['keep', { sure: sureOf === k.username }]} disabled={out[k.username]} onclick={() => keepOut(k.username)}>{out[k.username] ? t('已拉黑') : sureOf === k.username ? t('确认拉黑') : t('拉黑')}</button>{/if}
             <Amount value={k.amount} {unit} />
           </div>
@@ -435,15 +459,30 @@
   .face2 img, .ph { width: 100%; height: 100%; border-radius: 50%; object-fit: cover; display: flex; align-items: center; justify-content: center; background: rgba(255, 255, 255, 0.3); font-weight: 700; }
   .mark { position: absolute; right: -9px; bottom: -5px; width: 26px; height: 26px; border-radius: 50%; display: flex; align-items: center; justify-content: center; color: #0a6cf0; background: #fff; box-shadow: 0 2px 6px rgba(0, 0, 0, 0.2); }
   .luck .mark { color: #d0720a; }
+  .king.both { background: radial-gradient(90% 120% at 0% -10%, #ffe9a8, transparent 55%), linear-gradient(100deg, #f9b233, #ef8a1a 38%, #2f8df5 72%, #0a6cf0); }
+  .pair { display: flex; gap: 18px; }
+  /* Grey, and lower than the crowns. */
+  .losers { display: flex; gap: 12px; margin: 12px 0 0; }
+  .loser { flex: 1; min-width: 0; display: flex; align-items: center; gap: 14px; padding: 12px 14px; border-radius: 22px; background: var(--card); }
+  .face3 { position: relative; flex: none; width: 42px; height: 42px; }
+  .face3 img, .face3 .ph { filter: grayscale(1); }
+  .face3 img { width: 100%; height: 100%; border-radius: 50%; object-fit: cover; }
+  .face3 .ph { background: var(--fill); }
+  .face3 .mark { right: -6px; bottom: -3px; width: 20px; height: 20px; color: #fff; background: #8e8e93; box-shadow: 0 0 0 2px var(--card); }
+  .lt { min-width: 0; display: flex; flex-direction: column; line-height: 1.3; }
+  .lt .title { color: var(--label2); }
+  .lt .val { font-size: 15px; }
+  .lt .val :global(.drop) { filter: none; }
   .title { font-size: 13px; opacity: 0.92; }
   .name { max-width: 100%; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .val { font-size: 17px; font-weight: 600; }
   .val :global(.drop) { filter: brightness(0) invert(1); }
   .nm { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
   .tag { padding: 1px 7px; border-radius: 8px; font-size: 12px; font-weight: 600; color: #0062cc; background: color-mix(in srgb, #0a84ff 16%, transparent); }
-  .tag.bot { color: var(--label2) !important; background: var(--fill); }
+  .tag.bot, .tag.grey { color: var(--label2) !important; background: var(--fill); }
   .nm .tag { margin-left: 6px; }
   .tag.luck { color: #9a5b00; background: color-mix(in srgb, #f5a300 22%, transparent); }
+  .tag.fun { color: #c2185b !important; color: light-dark(#c2185b, #ff8ab5) !important; background: color-mix(in srgb, #ff2d78 15%, transparent); }
   @media (prefers-color-scheme: dark) { :global(html:not([data-theme='light'])) .tag { color: #6cb6ff; } :global(html:not([data-theme='light'])) .tag.luck { color: #ffc55c; } }
   :global(html[data-theme='dark']) .tag { color: #6cb6ff; }
   :global(html[data-theme='dark']) .tag.luck { color: #ffc55c; }

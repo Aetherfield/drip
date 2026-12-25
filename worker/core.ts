@@ -261,23 +261,37 @@ export async function addPasswords(sql: Sql, code: string, senderId: number, has
 }
 
 export type King = { username: string; avatar: string | null; amount: number; ms: number };
+export type Titles = { fastest: King | null; luckiest: King | null; unluckiest: King | null; slowest: King | null; twins: string[] };
 /**
  * 手速王: the first to take a share. 手气王: the biggest share so far (earliest wins a tie), only for
- * 拼手气; it changes hands until the 红包 is finished.
+ * 拼手气; it changes hands until the 红包 is finished. 手气亡: the smallest, once three have taken.
+ * 手速亡, the last one, and `twins`, the biggest amount that exactly two people got, only when it is finished.
  */
-export async function kings(sql: Sql, packetId: string, luckiestToo: boolean): Promise<{ fastest: King | null; luckiest: King | null }> {
+export async function kings(sql: Sql, packetId: string, lucky: boolean, final = false): Promise<Titles> {
+  // The sender's own share is not in the running: a crown for oneself is no crown.
   const rows = await sql`
     with t as (
-      select s.amount, s.taken_at, u.username, u.avatar,
+      select s.amount, u.username, u.avatar,
         greatest(0, extract(epoch from s.taken_at - p.open_at) * 1000)::float8 as ms,
         row_number() over (order by s.taken_at, s.idx) as speed,
-        row_number() over (order by s.amount desc, s.taken_at, s.idx) as luck
+        row_number() over (order by s.amount desc, s.taken_at, s.idx) as luck,
+        row_number() over (order by s.amount, s.taken_at, s.idx) as bad,
+        row_number() over (order by s.taken_at desc, s.idx desc) as slow,
+        count(*) over () as n, count(*) over (partition by s.amount) as same
       from shares s join packets p on p.id = s.packet_id join users u on u.id = s.taker_id
-      where s.packet_id = ${packetId} and s.taker_id is not null
-    ) select * from t where speed = 1 or luck = 1`;
+      where s.packet_id = ${packetId} and s.taker_id is not null and s.taker_id <> p.sender_id
+    ), twins as (select max(amount) as amount from t where same = 2)
+    select t.*, t.amount is not distinct from twins.amount as twin from t, twins
+    where speed = 1 or luck = 1 or bad = 1 or slow = 1 or t.amount = twins.amount order by speed`;
   const pick = (r: any): King | null => (r ? { username: r.username, avatar: r.avatar, amount: Number(r.amount), ms: Math.round(Number(r.ms)) } : null);
+  const first = (k: 'speed' | 'luck' | 'bad' | 'slow') => rows.find((r) => Number(r[k]) === 1);
+  const enough = rows.length > 0 && Number(rows[0].n) >= 3;
+  const luckiest = lucky ? pick(first('luck')) : null, worst = lucky && enough ? pick(first('bad')) : null;
   return {
-    fastest: pick(rows.find((r) => Number(r.speed) === 1)),
-    luckiest: luckiestToo ? pick(rows.find((r) => Number(r.luck) === 1)) : null,
+    fastest: pick(first('speed')), luckiest,
+    // All shares alike: nobody was unlucky.
+    unluckiest: worst && worst.amount < luckiest!.amount ? worst : null,
+    slowest: final && enough ? pick(first('slow')) : null,
+    twins: lucky && final && enough ? rows.filter((r) => r.twin).map((r) => r.username as string) : [],
   };
 }

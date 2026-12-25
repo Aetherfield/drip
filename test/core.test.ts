@@ -301,6 +301,26 @@ test('手速王 is the first taker, 手气王 the biggest share, earliest on a t
   assert.equal(k.luckiest!.amount, 4_00);
   assert.ok(g.ok && g.ms === k.fastest!.ms, 'the pushed time is the stored time');
   assert.equal((await kings(db, p!.id, false)).luckiest, null);
+  // 手气亡 while it runs, 手速亡 and 撞车 only at the end.
+  assert.deepEqual([k.unluckiest?.username, k.slowest, k.twins], ['u81', null, []]);
+  const end = await kings(db, p!.id, true, true);
+  assert.deepEqual([end.slowest?.username, end.twins.sort()], ['u83', ['u82', 'u83']]);
+  const even = await kings(db, p!.id, false, true);
+  assert.deepEqual([even.unluckiest, even.slowest?.username, even.twins], [null, 'u83', []], 'equal shares: nobody is unlucky');
+});
+
+test('the sender takes part in no title, and two takers are too few to lose', { skip: !sql }, async () => {
+  const db = sql!;
+  const { kings } = await import('../worker/core.ts');
+  for (const i of [84, 85, 86]) await upsertUser(db, user(i));
+  await mint(db, 84, 10_00);
+  const p = await createPacket(db, { senderId: 84, kind: 'lucky', title: 'x', total: 10_00, count: 3, passwords: [], public: false, openAt: null, ttlHours: 1 });
+  await db`update shares set amount = case idx when 0 then 700 when 1 then 100 else 200 end where packet_id = ${p!.id}`;
+  await grab(db, p!.code, 84);
+  assert.deepEqual(await kings(db, p!.id, true), { fastest: null, luckiest: null, unluckiest: null, slowest: null, twins: [] });
+  await grab(db, p!.code, 85); await grab(db, p!.code, 86);
+  const k = await kings(db, p!.id, true, true);
+  assert.deepEqual([k.fastest?.username, k.luckiest?.username, k.unluckiest, k.slowest], ['u85', 'u86', null, null]);
 });
 
 test('LDC 红包: pays each taker once, never touches 💧, and keeps its promises', { skip: !sql }, async () => {

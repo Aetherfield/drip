@@ -28,13 +28,22 @@ export const packet = (over: Partial<Packet> = {}): Packet => ({
   title: '冬至快乐，见者有份', total: '20.00', count: 8, left: 5, openAt: ago(5), expiresAt: later(1435), over: false,
   minLevel: 0, tooLow: false, blocked: false, tokensOk: true, checks: [], hasPassword: false, hint: null, isSender: false, passwordCount: null,
   sender: mori, mine: null, takers: TAKERS,
-  fastest: { username: dou.username, avatar: dou.avatar, amount: '6.05', ms: 1840 }, luckiest: { username: dou.username, avatar: dou.avatar, amount: '6.05', ms: 1840 }, ...over,
+  fastest: { username: dou.username, avatar: dou.avatar, amount: '6.05', ms: 1840 }, luckiest: { username: dou.username, avatar: dou.avatar, amount: '6.05', ms: 1840 },
+  unluckiest: { username: lan.username, avatar: lan.avatar, amount: '0.42', ms: 61200 }, slowest: null, twins: [], ...over,
+});
+const king = (p: { username: string; avatar: string }, amount: string, ms: number) => ({ username: p.username, avatar: p.avatar, amount, ms });
+/** Finished, with every title given out. */
+export const done = (both = false): Partial<Packet> => ({
+  left: 0, count: 6, total: '20.00', sender: mori,
+  takers: [taker(nan, '1.46', 1), taker(mori, '2.00', 2), taker(me, '6.66', 3), taker(kite, '1.46', 4), taker(lan, both ? '2.37' : '0.31', 4, true), taker(dou, both ? '6.05' : '8.11', 5)].slice(0, 6),
+  mine: '6.66', fastest: king(both ? me : lan, both ? '6.66' : '0.31', 1840), luckiest: king(both ? me : dou, both ? '6.66' : '8.11', both ? 1840 : 5200),
+  unluckiest: both ? king(kite, '1.46', 61200) : king(lan, '0.31', 1840), slowest: king(nan, '1.46', 247000), twins: ['nanfeng', 'kite'],
 });
 const item = (code: string, title: string, sender: string, total: string, count: number, left: number, more: Partial<SquareItem> = {}): SquareItem =>
   ({ code, currency: 'drip', kind: 'lucky', title, total, count, left, openAt: ago(20), sender, avatar: Object.values(PEOPLE).find((p) => p.username === sender)?.avatar ?? null, hasPassword: false, minLevel: 0, ...more });
 export const SQUARE = [
   item(CODE, '冬至快乐，见者有份', 'mori', '20.00', 8, 5), item('kite0001', '周末愉快', 'kite', '6.66', 6, 2, { kind: 'equal' }),
-  item('lant0001', '新站开张，来踩踩', 'lan_tian', '100.00', 50, 31, { currency: 'ldc' }), item('doud0001', '猜猜口令是什么', 'doudou', '12.00', 4, 4, { hasPassword: true }), item('nanf0001', '手慢无', 'nanfeng', '5.00', 5, 0),
+  item('lant0001', '新站开张，来踩踩', 'lan_tian', '100.00', 50, 31, { currency: 'ldc', more: 3 }), item('doud0001', '猜猜口令是什么', 'doudou', '12.00', 4, 4, { hasPassword: true }), item('nanf0001', '手慢无', 'nanfeng', '5.00', 5, 0),
 ];
 
 type LedgerRow = { id: number; delta: string; after: string; kind: string; at: string; title: string | null; code: string | null; order: string | null; note: string | null };
@@ -90,7 +99,7 @@ type Rule = [method: string, path: RegExp, answer: (w: World, m: RegExpExecArray
 const RULES: Rule[] = [
   ['GET', /^\/me$/, (w) => w.user],
   ['POST', /^\/auth\/logout$/, (w) => { w.user = GUEST; return {}; }],
-  ['GET', /^\/(?:square|topic\/\d+)$/, (w) => ({ items: w.square })],
+  ['GET', /^\/(?:square|topic\/\d+)$/, (w, m) => ({ items: m.input.includes('by=') ? [1, 2, 3].map((n) => ({ ...w.square[2], code: `lant000${n + 1}`, title: `${w.square[2].title} ${n + 1}`, left: 50 - n * 9, more: 0 })) : w.square })],
   ['GET', /^\/admin\/human$/, (w) => w.admin.human],
   ['GET', /^\/devices$/, (w) => ({ items: w.devices })],
   ['POST', /^\/devices\/out$/, (w, _, b) => { for (const d of w.devices) if (b.here || !d.here) end(d); if (b.here) w.user = GUEST; return { ok: true }; }],
@@ -116,7 +125,7 @@ const RULES: Rule[] = [
   ['POST', /^\/packets\/\w+\/resume$/, (w) => { Object.assign(w.packet!, { paused: false, pausedWhy: null, unpaid: 0 }); return { paused: null, unpaid: 0, tried: 1 }; }],
   ['POST', /^\/packets$/, (w, _, b) => {
     if (b.currency !== 'ldc') w.user.balance = add(w.user.balance, -Number(b.total));
-    w.packet = packet({ title: b.title, total: Number(b.total).toFixed(2), count: b.count, left: b.count, kind: b.kind, rule: b.kind === 'lucky' ? b.rule ?? 'double' : null, spread: b.spread ?? null, currency: b.currency, sender: me, isSender: true, takers: [], fastest: null, luckiest: null, openAt: b.openAt ?? new Date().toISOString(), hasPassword: b.passwords.length > 0, passwordCount: b.passwords.length, minLevel: b.minLevel, tokensOk: b.tokensOk, checks: [...b.checks] });
+    w.packet = packet({ title: b.title, total: Number(b.total).toFixed(2), count: b.count, left: b.count, kind: b.kind, rule: b.kind === 'lucky' ? b.rule ?? 'double' : null, spread: b.spread ?? null, currency: b.currency, sender: me, isSender: true, takers: [], fastest: null, luckiest: null, unluckiest: null, openAt: b.openAt ?? new Date().toISOString(), hasPassword: b.passwords.length > 0, passwordCount: b.passwords.length, minLevel: b.minLevel, tokensOk: b.tokensOk, checks: [...b.checks] });
     return { code: CODE, again: false };
   }],
   ['GET', /^\/mine$/, (w, m) => { const items = m.input.includes('kind=got') ? w.got : w.sent; return { items, more: false, sum: !items.length ? { n: 0, drip: '0.00', ldc: '0.00' } : m.input.includes('kind=got') ? { n: 27, drip: '86.40', ldc: '12.72' } : { n: 12, drip: '143.88', ldc: '0.00' } }; }],

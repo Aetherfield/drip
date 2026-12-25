@@ -42,9 +42,9 @@ export type Packet = {
   sender: { username: string; name: string | null; avatar: string | null };
   mine: string | null;
   takers: { username: string; avatar: string | null; amount: string; at: string; token?: boolean }[];
-  fastest: King | null; luckiest: King | null;
+  fastest: King | null; luckiest: King | null; /** The smallest share, and (at the end) the last taker and two who got the same. */ unluckiest?: King | null; slowest?: King | null; twins?: string[];
 };
-export type SquareItem = { code: string; currency: 'drip' | 'ldc'; kind: 'lucky' | 'equal'; title: string; total: string; count: number; left: number; openAt: string; sender: string; avatar?: string | null; hasPassword: boolean; minLevel: number };
+export type SquareItem = { code: string; currency: 'drip' | 'ldc'; kind: 'lucky' | 'equal'; title: string; total: string; count: number; left: number; openAt: string; sender: string; avatar?: string | null; hasPassword: boolean; minLevel: number; /** How many others of the same person can be had: the square shows one of each. */ more?: number };
 
 /** Shown inside another site: nobody can be logged in here, so logging in means opening Drip itself. */
 export const embedded = !demo.on && (() => { try { return window.self !== window.top; } catch { return true; } })();

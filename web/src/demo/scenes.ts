@@ -37,6 +37,7 @@ export const groups = (): Group[] => [
     { id: 'packet-out', name: t('没登录'), path: R, set: out },
     { id: 'packet-sender', name: t('我发的'), path: R, set: (w) => { w.packet = packet({ ...mineSender, hasPassword: true, passwordCount: 3 }); } },
     { id: 'code', name: t('比代码，在比'), path: R, set: (w) => { Object.assign(w, contest()); } },
+    { id: 'code-fuel', name: t('比代码，比指令数'), path: R, set: (w) => { Object.assign(w, contest({}, { score: 'fuel', board: w.contest.board.map((r, i) => ({ ...r, points: 61204411 * (i * i * 3 + 1) })) })); } },
     { id: 'code-over', name: t('比代码，结束了'), path: R, set: (w) => { Object.assign(w, contest({ over: true, expiresAt: ago(30) }, { settled: true, waiting: 0, mine: [] })); } },
     { id: 'packet-missing', name: t('找不到这个红包'), path: R, set: (w) => { w.packet = null; } },
     { id: 'ldc', name: t('LDC 红包'), path: R, set: (w) => { w.packet = packet({ currency: 'ldc', kind: 'equal', rule: null }); w.share = '2.50'; } },

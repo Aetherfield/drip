@@ -121,6 +121,7 @@
             {#if !session.me?.user}{#if !session.loading}<a class="btn btn-send" href={loginUrl()}>{t('登录后交')}</a>{/if}
             {:else}<button class="btn btn-send" bind:this={button} disabled={busy || pending || early || !source.trim() || p.tooLow || p.blocked || c.left === 0} onclick={submit}>{pending ? t('在判了') : t('交上去')}</button>{/if}</div>
         </div>
+        {#if c.score === 'fuel'}<p class="footnote under note">{t('数的是所有用例加起来的 WebAssembly 指令，读输入也算。')}{#if lang === 'cpp'}{' '}{t('这里的 cin 很贵，关了同步也一样：读一个数大约 4000 条，scanf 大约 600，自己用 fread 读大约 100。')}{/if}</p>{/if}
         <p class={['footnote under', { bad: msg }]} role="status">{msg || (early ? t('还没开始') : p.tooLow ? ERR.level : p.blocked ? ERR.blocked : p.isSender ? t('你出的题，自己交只能试题，不上榜。') : !c.judge ? t('判题机现在不在线。可以先交，它回来就判。') : t('随便改，随便重交，只算最好的一份。截止以后榜上的代码会公开。'))}{#if lang === 'cpp'}{' '}{t('C++ 不能用异常。')}{/if}</p>
       {/if}
 
@@ -179,6 +180,7 @@
   .io { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); }
   .io > div { min-width: 0; padding: 12px 16px; }
   pre { margin: 6px 0 0; font-size: 14px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 420px; overflow: auto; }
+  .note { margin-bottom: 6px; }
   .aside { margin-left: 8px; }
   .whole { grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; margin: 0; padding: 0 16px 14px; }
   .whole .small { display: inline-flex; align-items: center; margin: 0; color: var(--label); }

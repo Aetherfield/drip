@@ -11,8 +11,9 @@ import { app, tick, type Env } from './index.ts';
 
 const tls = new Tls(rustls);
 function openDb(env: Env): postgres.Sql {
+  // An open connection keeps the object awake, and the free plan counts the time it is awake: about a day and a bit a day.
   // The driver would wait up to 20 s before it tries a lost database again.
-  const same = { fetch_types: false, backoff: (n: number) => Math.min(2, n * 0.2), onnotice: () => {}, max: 6, idle_timeout: 20, max_lifetime: 1800, connect_timeout: 15 };
+  const same = { fetch_types: false, backoff: (n: number) => Math.min(2, n * 0.2), onnotice: () => {}, max: 6, idle_timeout: 8, max_lifetime: 1800, connect_timeout: 15 };
   // At home there is a Postgres next door.
   if (!env.DB_HOST) return postgres(env.HYPERDRIVE!.connectionString, same);
   const host = env.DB_HOST, port = Number(env.DB_PORT ?? 5432);

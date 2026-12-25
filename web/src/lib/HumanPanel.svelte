@@ -50,7 +50,7 @@
       say(off ? t('{0} 关了，选了它的红包也不再要它', NAMES[k]) : t('你通过了，发红包时能选 {0} 了', NAMES[k]));
     } catch (e) {
       const why = e instanceof ApiError ? (e.data as { why?: string } | undefined)?.why ?? e.code : e instanceof Error ? e.message : String(e);
-      say(/^not captcha$/.test(why) ? t('极验说没有这个 ID，看看 captcha_id 和 captcha_key 是不是填反了') : t('没通过，所以没打开：{0}', why), true); v = { ...v };
+      say(/^not captcha$/.test(why) ? t('极验还不认识这个 ID。刚建的要等十来分钟，不是刚建的就看看是不是填错了') : t('没通过，所以没打开：{0}', why), true); v = { ...v };
     } finally { busy = null; how = null; }
   }
 </script>

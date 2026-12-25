@@ -53,6 +53,12 @@ export const fresh = () => ({
   packet: packet() as Packet | null, share: '2.68', live: false, square: SQUARE, ledger: LEDGER, more: false, credit,
   sent: [{ ...item(CODE, '谢谢大家', 'yuki', '20.00', 8, 5), over: false, amount: null as string | null, at: ago(45) }, { ...item('nanf0001', '手慢无', 'yuki', '5.00', 5, 2), over: true, amount: null, at: ago(1500) }, { ...item('lant0001', '晚安', 'yuki', '8.88', 8, 0), over: true, amount: null, at: ago(4300) }],
   got: [{ ...item('kite0001', '周末愉快', 'kite', '6.66', 6, 2), over: false, amount: '2.35' as string | null, at: ago(6) }, { ...item('lant0002', '新站开张，来踩踩', 'lan_tian', '100.00', 50, 31, { currency: 'ldc' }), over: false, amount: '1.72', at: ago(900) }],
+  devices: [
+    { id: 'd1', browser: 'Chrome', system: 'Windows', country: 'JP' as string | null, city: 'Tokyo' as string | null, at: ago(4300), seenAt: ago(0), online: true, on: true, ended: null as string | null, here: true },
+    { id: 'd2', browser: 'Safari', system: 'iPhone', country: 'CN', city: 'Shanghai', at: ago(9000), seenAt: ago(2), online: true, on: true, ended: null, here: false },
+    { id: 'd3', browser: 'Firefox', system: 'Linux', country: 'CN', city: null, at: ago(21000), seenAt: ago(3100), online: false, on: true, ended: null, here: false },
+    { id: 'd4', browser: '微信', system: 'Android', country: 'CN', city: 'Hangzhou', at: ago(30000), seenAt: ago(28000), online: false, on: false, ended: ago(26000), here: false },
+  ],
   blocks: [{ id: nan.id, username: nan.username, avatar: nan.avatar }],
   merchant: { pid: null as string | null, unpaid: 0 },
   connect: {
@@ -73,6 +79,7 @@ export const fresh = () => ({
   },
 });
 
+const end = (d: { on: boolean; online: boolean; ended: string | null }) => { if (d.on) { d.on = d.online = false; d.ended = new Date().toISOString(); } };
 const GUEST: Me = { user: null };
 const no = (code: string, status = 409): never => { throw new ApiError(status, code); };
 const add = (a: string | undefined, b: number) => (Number(a ?? 0) + b).toFixed(2);
@@ -85,6 +92,9 @@ const RULES: Rule[] = [
   ['POST', /^\/auth\/logout$/, (w) => { w.user = GUEST; return {}; }],
   ['GET', /^\/(?:square|topic\/\d+)$/, (w) => ({ items: w.square })],
   ['GET', /^\/admin\/human$/, (w) => w.admin.human],
+  ['GET', /^\/devices$/, (w) => ({ items: w.devices })],
+  ['POST', /^\/devices\/out$/, (w, _, b) => { for (const d of w.devices) if (b.here || !d.here) end(d); if (b.here) w.user = GUEST; return { ok: true }; }],
+  ['DELETE', /^\/devices\/(.+)$/, (w, [, id]) => { for (const d of w.devices) if (d.id === id) end(d); return { ok: true }; }],
   ['GET', /^\/checks$/, () => ({ on: ALL_CHECKS, human: ALL_CHECKS.map((kind) => ({ kind, key: null })) })],
   ['POST', /^\/admin\/human$/, (w, _, b) => { const h = w.admin.human; h.kinds = [...h.kinds.filter((k) => k !== b.kind), ...(b.on ? [b.kind] : [])]; return h; }],
   ['POST', /^\/admin\/human\/keys$/, (w, _, b) => { w.admin.human.keys[b.kind as 'turnstile'] = { key: b.key, hasSecret: true }; return w.admin.human; }],

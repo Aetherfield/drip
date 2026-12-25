@@ -13,6 +13,7 @@
   import MyMerchant from './pages/MyMerchant.svelte';
   import Connect from './pages/Connect.svelte';
   import Checks from './pages/Checks.svelte';
+  import Devices from './pages/Devices.svelte';
   import Pay from './pages/Pay.svelte';
   import Pointer from './lib/Pointer.svelte';
   import { pointer } from './lib/snap.svelte';
@@ -28,7 +29,7 @@
   const failed = $derived(oops.now ?? (session.down && !session.me?.user && route.path !== '/' && !code && !payId ? session.down : null));
   const alert = $derived(!!(session.me?.notices?.length || session.me?.claims?.length));
   // The 红包 page names itself once it has loaded.
-  const TITLES: Record<string, string> = { '/': t('Drip 红包'), '/square': t('广场 · Drip'), '/send': t('发红包 · Drip'), '/wallet': t('雨额 · Drip'), '/mine': t('我的红包 · Drip'), '/merchant': t('LDC 商户 · Drip'), '/connect': t('接入 · Drip'), '/check': t('试试人机验证 · Drip'), '/admin': t('管理后台 · Drip') };
+  const TITLES: Record<string, string> = { '/': t('Drip 红包'), '/square': t('广场 · Drip'), '/send': t('发红包 · Drip'), '/wallet': t('雨额 · Drip'), '/mine': t('我的红包 · Drip'), '/merchant': t('LDC 商户 · Drip'), '/connect': t('接入 · Drip'), '/check': t('试试人机验证 · Drip'), '/devices': t('登录过的设备 · Drip'), '/admin': t('管理后台 · Drip') };
   $effect(() => { if (!code && !failed) { const name = payId ? t('付款 · Drip') : TITLES[route.path]; if (name) document.title = name; } });
   const TABS = [['/square', t('广场')], ['/send', t('发红包')], ['/mine', t('我的红包')], ['/connect', t('接入')]] as const;
   let scrolled = $state(false);
@@ -77,6 +78,8 @@
   {#key payId}<Pay id={payId} />{/key}
 {:else if route.path === '/check'}
   <Checks />
+{:else if route.path === '/devices'}
+  <Devices />
 {:else if route.path === '/admin'}
   <Admin />
 {:else if code}

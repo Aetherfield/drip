@@ -3,6 +3,7 @@ import { Hono, type Context } from 'hono';
 import { getCookie, setCookie, deleteCookie } from 'hono/cookie';
 import postgres from 'postgres';
 import { addPasswords, adjust, balanceOf, closePacket, grab, kings, MAX_PASSWORDS, type King, mint, refundExpired, upsertUser } from './core.ts';
+import { describe, deviceOf, devicesOf, endDevice, endDevices, forgetDevices, openDevice, SESSION_DAYS, touchDevice, type Seen, type Session } from './devices.ts';
 import { ban, banOf, block, blocksOf, unblock } from './blocks.ts';
 import { failWithdraw, finishWithdraw, createDeposit, epayVerify, feeOf, getMerchant, openSecret, payOut, queryOrder, reconcile, reserve, sealSecret, settleDeposit, startWithdraw, watchDeposits, collectOwed, giveBack, withdrawnToday, orderApp, rememberApp, type Merchant } from './credit.ts';
 import { createLdcPacket, forgetSecrets, grabLdc, payShare, retryPayouts } from './ldc.ts';
@@ -31,8 +32,7 @@ type Env = {
   /** Comma-separated LINUX DO user ids that may open /admin. */
   ADMIN_IDS?: string;
 };
-type Session = { uid: number; exp: number };
-type Vars = { sql: postgres.Sql; uid: number | null; token: Token | null };
+type Vars = { sql: postgres.Sql; uid: number | null; token: Token | null; /** The device this cookie belongs to. */ device: string | null };
 type C = Context<{ Bindings: Env; Variables: Vars }>;
 
 const CONNECT = {
@@ -42,13 +42,16 @@ const CONNECT = {
 };
 const SESSION_COOKIE = '__Host-drip';
 const STATE_COOKIE = '__Host-drip-state';
-const SESSION_DAYS = 30;
 
 const app = new Hono<{ Bindings: Env; Variables: Vars }>();
 
 const db = (env: Env) =>
   postgres(env.HYPERDRIVE.connectionString, { max: 5, fetch_types: false, onnotice: () => {} });
 
+const seenAs = (c: C): Seen => {
+  const cf = c.req.raw.cf as { country?: string; city?: string } | undefined;
+  return { ...describe(c.req.header('User-Agent') ?? ''), country: cf?.country ?? null, city: cf?.city ?? null };
+};
 const withDb = async (c: C, next: () => Promise<void>) => {
   const sql = db(c.env);
   c.set('sql', sql);
@@ -119,9 +122,11 @@ app.use('/api/*', async (c, next) => {
   }
   if (/%00/.test(c.req.url)) return c.json({ error: 'bad_input' }, 400);
   if (bearer !== undefined && !allowed(c.req.method, c.req.path)) return c.json({ error: 'token_scope' }, 403);
-  const s = bearer === undefined ? await verify<Session>(c.env.SESSION_SECRET, getCookie(c, SESSION_COOKIE)) : null;
-  c.set('uid', s?.uid ?? null);
+  const cookie = bearer === undefined ? getCookie(c, SESSION_COOKIE) : undefined;
+  const s = await verify<Session>(c.env.SESSION_SECRET, cookie);
+  c.set('uid', null);
   c.set('token', null);
+  c.set('device', null);
   const sql = db(c.env);
   c.set('sql', sql);
   try {
@@ -129,6 +134,10 @@ app.use('/api/*', async (c, next) => {
       const token = await readToken(sql, /^Bearer (\S{1,200})$/.exec(bearer)?.[1] ?? '');
       if (!token) return c.json({ error: 'token_invalid' }, 401);
       c.set('token', token); c.set('uid', token.userId);
+    } else if (s && s.uid) {
+      const d = await deviceOf(sql, s, cookie!, () => seenAs(c));
+      if (d) { c.set('uid', s.uid); c.set('device', d.id); }
+      if (d?.stale) c.executionCtx.waitUntil(touchDevice(sql, d.id, seenAs(c)).catch((e) => console.error('touch', e)));
     }
     await next();
   } finally {
@@ -229,14 +238,35 @@ app.get('/api/auth/callback', async (c) => {
   if (typeof p.email === 'string' && RELAY.test(p.email)) {
     await c.get('sql')`update users set mail_enc = ${await sealSecret(c.env.SESSION_SECRET, p.email)} where id = ${id}`;
   }
-  setCookie(c, SESSION_COOKIE, await sign(c.env.SESSION_SECRET, { uid: id, exp: Math.floor(Date.now() / 1000) + SESSION_DAYS * 86400 }), {
+  // Logging in again on the same browser replaces what it had.
+  const had = c.get('device');
+  if (had) await endDevice(c.get('sql'), c.get('uid')!, had);
+  const sid = await openDevice(c.get('sql'), id, seenAs(c));
+  setCookie(c, SESSION_COOKIE, await sign(c.env.SESSION_SECRET, { uid: id, sid, exp: Math.floor(Date.now() / 1000) + SESSION_DAYS * 86400 }), {
     path: '/', secure: true, httpOnly: true, sameSite: 'Lax', maxAge: SESSION_DAYS * 86400,
   });
   return c.redirect(saved.back);
 });
 
-app.post('/api/auth/logout', (c) => {
+app.post('/api/auth/logout', async (c) => {
+  // The device first: if that fails the page says so, instead of leaving a cookie that still works.
+  if (c.get('device')) await endDevice(c.get('sql'), needUser(c), c.get('device')!);
   deleteCookie(c, SESSION_COOKIE, { path: '/', secure: true });
+  return c.json({ ok: true });
+});
+app.get('/api/devices', async (c) => {
+  const rows = await devicesOf(c.get('sql'), needUser(c)), here = c.get('device');
+  return c.json({ items: rows.map((d) => ({ id: d.id, browser: d.browser, system: d.system, country: d.country, city: d.city, at: d.created_at, seenAt: d.seen_at, online: d.online, on: d.on, ended: d.ended, here: d.id === here })) });
+});
+/** All others, or with `here` this one too. */
+app.post('/api/devices/out', async (c) => {
+  const uid = needUser(c), here = ((await body(c)) as { here?: unknown }).here === true;
+  await endDevices(c.get('sql'), uid, here ? null : c.get('device'));
+  if (here) deleteCookie(c, SESSION_COOKIE, { path: '/', secure: true });
+  return c.json({ ok: true });
+});
+app.delete('/api/devices/:id', async (c) => {
+  if (!(await endDevice(c.get('sql'), needUser(c), c.req.param('id')))) throw new HttpError(404, 'missing');
   return c.json({ ok: true });
 });
 
@@ -1234,6 +1264,7 @@ export default {
         await step('collectOwed', () => collectOwed(sql));
         await step('retryPayouts', () => retryPayouts(sql, open, { limit: 6, waitSeconds: 1500 }));
         await step('forgetSecrets', () => forgetSecrets(sql));
+        await step('forgetDevices', () => forgetDevices(sql));
         await step('refundSilent', () => refundSilent(sql, 10));
         await step('sendNotifies', () => sendNotifies(sql, open, { limit: 8 }));
         if (env.MAIL_FROM && env.MAIL_TOKEN) {

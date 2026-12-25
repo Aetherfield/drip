@@ -90,6 +90,7 @@ export const groups = (): Group[] => [
     { id: 'admin-ledger', name: t('流水'), path: '/admin', set: boss, click: [tab(3)] },
     { id: 'admin-disputes', name: t('争议##tab'), path: '/admin', set: boss, click: [tab(4)] },
     { id: 'admin-merchant', name: t('商户'), path: '/admin', set: boss, click: [tab(5)] },
+    { id: 'devices', name: t('登录过的设备'), path: '/devices' },
     { id: 'check', name: t('试试人机验证'), path: '/check' },
     { id: 'admin-human', name: t('验证##tab'), path: '/admin', set: boss, click: [tab(6)] },
   ] },

@@ -1079,3 +1079,42 @@ test('login sends nobody to another site', async () => {
   for (const bad of ['//evil.example', '/\\evil.example', '/\t/evil.example', '/\n/evil.example', '\t//evil.example', '/./\t/evil.example', '/x/..//evil.example', 'https://evil.example', 'javascript:alert(1)', 'https://', undefined, '']) assert.equal(safeBack(bad), '/', JSON.stringify(bad));
   for (const good of ['/', '/r/abcd1234', '/pay/drip_p_1?x=1#y']) assert.equal(safeBack(good), good);
 });
+
+test('devices: ended means ended, for old cookies too, and only by their owner', { skip: !sql }, async () => {
+  const d = await import('../worker/devices.ts');
+  const { sign } = await import('../worker/session.ts');
+  await upsertUser(sql!, user(901)); await upsertUser(sql!, user(902));
+  const at = { browser: 'Chrome', system: 'Mac', country: 'JP', city: null }, seen = () => at, now = Math.floor(Date.now() / 1000);
+  const of = (uid: number, sid?: string, exp = now + 86400 * 10, cookie = 'a.b') => d.deviceOf(sql!, { uid, exp, sid }, cookie, seen);
+  const a = await d.openDevice(sql!, 901, at), b = await d.openDevice(sql!, 901, at);
+  assert.equal((await of(901, a))?.id, a);
+  assert.equal(await of(902, a), null); // another person's
+  assert.equal(await of(901, 'never'), null);
+  assert.equal(await d.endDevice(sql!, 902, a), false);
+  assert.equal(await d.endDevice(sql!, 901, a), true);
+  assert.equal(await d.endDevice(sql!, 901, a), false);
+  assert.deepEqual([await of(901, a), (await of(901, b))?.id], [null, b]);
+
+  // Cookies from before: several requests at once make one device; ended stays ended.
+  const exp = now + 86400 * 20, old = await sign('x', { uid: 901, exp }), other = await sign('y', { uid: 901, exp });
+  const ids = await Promise.all([1, 2, 3, 4].map(() => of(901, undefined, exp, old)));
+  assert.equal(new Set(ids.map((x) => x?.id)).size, 1); assert.ok(ids[0]);
+  assert.equal((await d.devicesOf(sql!, 901)).filter((x) => x.on).length, 2);
+  await d.endDevices(sql!, 901, b);
+  assert.deepEqual([await of(901, undefined, exp, old), await of(901, undefined, exp, other), (await of(901, b))?.id], [null, null, b]); // `other` was never seen: gone as well
+  const c = await d.openDevice(sql!, 901, at);
+  assert.equal((await of(901, c))?.id, c); // logging in again afterwards works
+  await d.endDevices(sql!, 901, null);
+  assert.deepEqual([await of(901, b), await of(901, c)], [null, null]);
+  assert.equal((await of(902, undefined, exp, 'q.w'))?.id, 'old_w'); // nobody else was touched
+  const all = await d.devicesOf(sql!, 901);
+  assert.deepEqual([all.length, all.some((x) => x.on || x.online), all.every((x) => x.ended)], [4, false, true]);
+  await sql!`update devices set ended_at = now() - interval '91 days' where id = ${a}`;
+  await d.forgetDevices(sql!);
+  assert.equal((await d.devicesOf(sql!, 901)).length, 3);
+  const ua = (s: string) => Object.values(d.describe(s)).join();
+  assert.equal(ua('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36 Edg/130.0'), 'Edge,Windows');
+  assert.equal(ua('Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1'), 'Safari,iPhone');
+  assert.equal(ua('Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36 MicroMessenger/8.0'), '微信,Android');
+  assert.equal(ua(''), ',');
+});

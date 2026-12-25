@@ -1,5 +1,5 @@
 import { flushSync } from 'svelte';
-import { api, demo, embedded, type Me } from './api';
+import { api, broken, demo, embedded, type Me } from './api';
 import { reduced } from './motion';
 import { fromServer, oopsOf, type Oops } from './oops';
 
@@ -7,6 +7,11 @@ import { fromServer, oopsOf, type Oops } from './oops';
 export const session = $state<{ me: Me | null; loading: boolean; down: Oops | null }>({ me: null, loading: true, down: null });
 /** Something the whole page is about: the browser was sent here by an answer that failed. */
 export const oops = $state<{ now: Oops | null }>({ now: fromServer() });
+
+// The site is down: a page that is only beginning gives way to one that says so. One that somebody is in the middle of
+// stays, with whatever they were writing; there the button they pressed says that it did not work.
+let since = performance.now();
+broken.tell = (e) => { if (performance.now() - since < 10_000) oops.now = oopsOf(e); };
 
 export async function refreshMe() {
   try { session.me = await api<Me>('/me'); session.down = null; }
@@ -17,7 +22,7 @@ export async function refreshMe() {
 // A tiny history router.
 export const route = $state({ path: location.pathname });
 function swapTo(path: string, top: boolean) {
-  const swap = () => flushSync(() => { oops.now = null; route.path = path; if (top) window.scrollTo(0, 0); });
+  const swap = () => flushSync(() => { oops.now = null; since = performance.now(); route.path = path; if (top) window.scrollTo(0, 0); });
   if (document.startViewTransition && !reduced()) document.startViewTransition(swap).ready.catch(() => {}); // the page changes anyway, only without the show
   else swap();
 }

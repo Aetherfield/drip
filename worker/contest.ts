@@ -148,13 +148,15 @@ export async function judgeOf(sql: Sql, key: string): Promise<string | null> {
   const [j] = await sql`update judges set seen_at = now() where hash = ${sha256(key)} and ok_at is not null and gone_at is null returning id`;
   return j?.id ?? null;
 }
+/** Inside another query: whether one is. */
+export const judgesUp = (sql: Sql) => sql`exists (select 1 from judges where ok_at is not null and gone_at is null and seen_at > now() - ${ONLINE}::interval)`;
 export const judgesOnline = async (sql: Sql) => (await sql`select count(*)::int as n from judges where ok_at is not null and gone_at is null and seen_at > now() - ${ONLINE}::interval`)[0].n as number;
 
 /** The oldest one waiting, or one whose machine went silent. Three of those, and it is the entry's own fault. */
 export async function nextEntry(sql: Sql, judge: string, withTests = true) {
-  await sql`update entries set state = 'done', why = 'broke', judged_at = now() where state = 'running' and tries >= 3 and leased_at < now() - ${LEASE}::interval`;
   const [e] = await sql`
-    with n as (select id from entries where state = 'queued' or (state = 'running' and leased_at < now() - ${LEASE}::interval) order by created_at limit 1 for update skip locked)
+    with b as (update entries set state = 'done', why = 'broke', judged_at = now() where state = 'running' and tries >= 3 and leased_at < now() - ${LEASE}::interval),
+      n as (select id from entries where state = 'queued' or (state = 'running' and tries < 3 and leased_at < now() - ${LEASE}::interval) order by created_at limit 1 for update skip locked)
     update entries e set state = 'running', judge_id = ${judge}, leased_at = now(), tries = tries + 1 from n, contests c
     where e.id = n.id and c.packet_id = e.packet_id returning e.id, e.packet_id, e.lang, e.source, ${withTests ? sql`c.tests::text` : sql`null`} as tests`;
   return e ? { id: e.id as string, contest: e.packet_id as string, lang: e.lang as Lang, source: e.source as string, tests: e.tests as string | null } : null;

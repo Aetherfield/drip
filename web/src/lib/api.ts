@@ -2,6 +2,9 @@ export class ApiError extends Error {
   constructor(public status: number, public code: string, /** The whole answer. */ public data?: unknown) { super(code); }
 }
 
+/** Told whenever the site itself is down (state.svelte.ts). */
+export const broken = { tell: (_: ApiError) => {} };
+
 type Init = { method?: string; body?: unknown; /** JSON of its own, on the line after the body. */ tail?: string };
 /** The UI preview (/ui/…, see demo/): the real pages, answered from memory instead of by the server. */
 export const demo = {
@@ -19,7 +22,12 @@ export async function api<T>(path: string, init?: Init): Promise<T> {
     credentials: 'same-origin',
   });
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new ApiError(res.status, data.error ?? 'server', data);
+  if (!res.ok) {
+    // An answer that is not ours is Cloudflare's: the Worker did not run, or did not live to the end.
+    const e = new ApiError(res.status, data.error ?? (res.status >= 500 || res.status === 429 ? 'down' : 'server'), data);
+    if (e.code === 'down') broken.tell(e);
+    throw e;
+  }
   return data as T;
 }
 

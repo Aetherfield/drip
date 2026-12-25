@@ -1,11 +1,30 @@
 <script lang="ts">
-  import { t } from './i18n.svelte';
-  import { loginUrl } from './api';
+  import { t, locale } from './i18n.svelte';
+  import { onMount } from 'svelte';
+  import { demo, loginUrl } from './api';
   import Lake from './Lake.svelte';
   import type { Kind, Oops } from './oops';
 
   let { oops, retry = () => location.reload() }: { oops: Oops; retry?: () => void } = $props();
   type Text = { code: string; title: string; text: string; act?: 'login' | 'retry' };
+  // Tonight or tomorrow, on the reader's own clock.
+  const back = $derived.by(() => {
+    const d = oops.until ? new Date(oops.until) : null;
+    if (!d || !(+d > Date.now())) return null;
+    const time = d.toLocaleTimeString(locale(), { hour: '2-digit', minute: '2-digit' });
+    return d.toDateString() === new Date().toDateString() ? time : t('明天 {0}', time);
+  });
+  // It looks by itself whether we are back; not all at the same moment.
+  onMount(() => {
+    if (oops.kind !== 'down' || demo.on) return;
+    let h: ReturnType<typeof setTimeout>;
+    const next = () => { const wait = oops.until ? +new Date(oops.until) - Date.now() : 0; h = setTimeout(look, Math.min(Math.max(wait, 45_000) + Math.random() * 30_000, 2 ** 31 - 1)); };
+    const look = async () => { try { if (document.visibilityState === 'visible' && (await fetch('/api/up')).ok) { location.reload(); return; } } catch {} next(); };
+    const seen = () => { if (document.visibilityState === 'visible' && !(oops.until && +new Date(oops.until) > Date.now())) { clearTimeout(h); h = setTimeout(look, 1000); } };
+    next();
+    document.addEventListener('visibilitychange', seen);
+    return () => { clearTimeout(h); document.removeEventListener('visibilitychange', seen); };
+  });
   const TEXT: Record<Kind, Text> = {
     page: { code: '404', title: t('这里什么都没有'), text: t('链接可能少了一截，或者这个页面搬走了。') },
     packet: { code: '404', title: t('找不到这个红包'), text: t('链接最后那 8 位不对。复制来的话，看看结尾是不是少了。') },
@@ -17,6 +36,7 @@
     pay: { code: '400', title: t('这笔付款打不开'), text: t('那个站传来的信息不对，要它的站长去改。把下面这句发给他。') },
     admin: { code: '403', title: t('这里只有站长能进'), text: t('你要是站长，先用站长的号登录。') },
     server: { code: '500', title: t('服务器出错了'), text: t('过一会再试。刚才要是在发红包或者转出，先看一眼记录，别急着再点一次。'), act: 'retry' },
+    down: { code: '503', title: t('站点目前炸了'), text: t('不是你的问题。钱和红包都在，只是暂时打不开。'), act: 'retry' },
     offline: { code: '0', title: t('没连上'), text: t('看看网络，或者过一会再试。'), act: 'retry' },
   };
   const it = $derived(TEXT[oops.kind] ?? TEXT.server);
@@ -32,6 +52,7 @@
   </p>
   <h1 class="rise" style="--i:2">{it.title}</h1>
   <p class="text rise" style="--i:3">{it.text}</p>
+  {#if oops.kind === 'down'}<p class="detail glass rise" style="--i:4">{back ? t('大约 {0} 恢复，这个页面会自己回来', back) : t('好了以后这个页面会自己回来')}</p>{/if}
   {#if oops.detail}<p class="detail glass rise copy" style="--i:4">{oops.kind === 'server' ? t('出错编号 {0}', oops.detail) : oops.detail}</p>{/if}
   <div class="acts rise" style="--i:5">
     {#if it.act === 'login'}<a class="btn btn-dark" href={loginUrl(oops.back ?? '/')}>{t('再登录一次')}</a>

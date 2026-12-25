@@ -1,6 +1,7 @@
 import { connect } from 'cloudflare:sockets';
 import { Hono, type Context } from 'hono';
 import { createHash } from 'node:crypto';
+import { downOf } from './down.ts';
 import { getCookie, setCookie, deleteCookie } from 'hono/cookie';
 import postgres from 'postgres';
 import { addPasswords, adjust, balanceOf, closePacket, grab, kings, MAX_PASSWORDS, type King, mint, type NewPacket, pgArray, refundExpired, upsertUser } from './core.ts';
@@ -9,7 +10,7 @@ import { ban, banOf, block, blocksOf, unblock } from './blocks.ts';
 import { failWithdraw, finishWithdraw, createDeposit, epayVerify, feeOf, getMerchant, openSecret, payOut, queryOrder, reconcile, reserve, sealSecret, settleDeposit, startWithdraw, watchDeposits, collectOwed, giveBack, withdrawnToday, orderApp, rememberApp, today, type Merchant } from './credit.ts';
 import { createLdcPacket, forgetSecrets, grabLdc, payShare, retryPayouts } from './ldc.ts';
 import { appOf, createKey, newPid, newSecret, MAX_APPS, openDispute, withdrawDispute, refuseDispute, refundSilent, DISPUTE_DAYS, payOrder, pointsBalance, pointsQuery, pointsTransfer, readUrl, refundOrder, sendNotifies, submitOrder, wayBack } from './open.ts';
-import { BadTests, boardOf, createContest, enter, entryDone, hello, judgeOf, judgesOnline, LANGS, MAX_ENTRIES, MAX_SOURCE, nextEntry, readContest, settleContests, testsOf } from './contest.ts';
+import { BadTests, boardOf, createContest, enter, entryDone, hello, judgeOf, judgesOnline, judgesUp, LANGS, MAX_ENTRIES, MAX_SOURCE, nextEntry, readContest, settleContests, testsOf } from './contest.ts';
 import { readPromo, room } from './promo.ts';
 import { heldFor, namesOf, noticesFor, traceDisputes } from './trace.ts';
 import { DAILY, RELAY, sendLetters, writeLetters } from './letters.ts';
@@ -120,6 +121,19 @@ app.post('/epay/api.php', async (c) => {
   return c.json({ code: -1, msg: { missing: '订单不存在或没付过', amount: '只能全额退款，money 要等于原数量', balance: '你的雨额不够退' }[r] }, r === 'missing' ? 404 : 400);
 });
 
+/** For the page that says we are down, to know when to come back. Asked once in 20 s, however many wait. */
+let up = { at: 0, ok: false };
+app.get('/api/up', async (c) => {
+  if (Date.now() - up.at > 20_000) {
+    up = { at: Date.now(), ok: up.ok };
+    const sql = db(c.env);
+    const ok = await Promise.race([sql`select 1`.then(() => true, () => false), new Promise<boolean>((r) => setTimeout(() => r(false), 6000))]);
+    up = { at: Date.now(), ok };
+    c.executionCtx.waitUntil(sql.end({ timeout: 1 }).catch(() => {}));
+  }
+  return c.json({ ok: up.ok }, up.ok ? 200 : 503, { 'Cache-Control': 'no-store' });
+});
+
 // Pages from the afternoon of 2026-12-25 ask this over and over until they are refused. No database for them.
 app.use('/api/contests/:code', async (c, next) => { if (c.req.query('brief') === '1') return c.json({ error: 'reload' }, 410); await next(); });
 
@@ -207,7 +221,7 @@ const needUser = (c: C) => {
 /** The browser itself came here, not a program or a script on a page: somebody will look at the answer. */
 const isPage = (c: C) => (c.req.header('Accept') ?? '').includes('text/html') && c.req.header('Authorization') === undefined;
 /** The app, told what went wrong (web/src/lib/oops.ts). It is a plain file, so it works even when the database does not. */
-async function oops(c: C, status: number, kind: string, more: { detail?: string; back?: string } = {}) {
+async function oops(c: C, status: number, kind: string, more: { detail?: string; back?: string; until?: string | null } = {}) {
   const page = await c.env.ASSETS.fetch(new URL('/', c.req.url));
   const out = new HTMLRewriter()
     .on('head', { element: (el) => { el.append(`<meta name="drip-oops" content="${esc(JSON.stringify({ kind, ...more }))}">`, { html: true }); } })
@@ -231,6 +245,11 @@ class HttpError extends Error {
 app.onError((e, c) => {
   if (e instanceof HttpError) return isPage(c) ? oops(c, e.status, e.status === 502 ? 'connect' : 'page') : c.json({ error: e.code }, e.status);
   console.error(c.req.method, new URL(c.req.url).pathname, e instanceof Error ? `${e.name}: ${e.message}\n${e.stack}` : e);
+  const down = downOf(e);
+  if (down) {
+    c.header('Retry-After', String(down.until ? Math.max(60, Math.ceil((+new Date(down.until) - Date.now()) / 1000)) : 60));
+    return isPage(c) ? oops(c, 503, 'down', down) : c.json({ error: 'down', ...down }, 503);
+  }
   return isPage(c) ? oops(c, 500, 'server', { detail: c.req.header('cf-ray') }) : c.json({ error: 'server' }, 500);
 });
 app.notFound((c) => (isPage(c) ? oops(c, 404, 'page') : c.json({ error: 'not_found' }, 404)));
@@ -1143,7 +1162,8 @@ app.get('/api/contests/:code', async (c) => {
     select p.id, p.expires_at <= now() as ended, p.refunded_at is not null as settled, p.sender_id, c.score, c.total,
       ${brief ? sql`null as statement, null as samples` : sql`c.statement, c.samples`},
       (select to_json(array_agg(amount order by idx)) from (select amount, idx from shares where packet_id = p.id order by idx limit 100) s) as prizes,
-      (select count(*)::int from entries where packet_id = p.id and state <> 'done') as waiting, (select count(distinct user_id)::int from entries where packet_id = p.id) as people
+      (select count(*)::int from entries where packet_id = p.id and state <> 'done') as waiting, (select count(distinct user_id)::int from entries where packet_id = p.id) as people,
+      (select count(*)::int from entries where packet_id = p.id and user_id = ${uid}) as used, ${judgesUp(sql)} as judge
     from packets p join contests c on c.packet_id = p.id where p.code = ${code}`)[0];
   let p = await get();
   if (!p) throw new HttpError(404, 'missing');
@@ -1159,7 +1179,7 @@ app.get('/api/contests/:code', async (c) => {
     from entries e where e.packet_id = ${p.id} and e.user_id = ${uid} order by e.created_at desc limit 20` : [];
   return c.json({
     ...(brief ? {} : { statement: p.statement, samples: p.samples }), score: p.score, tests: p.total, prizes: (p.prizes ?? []).map((x: number) => formatAmount(x)), settled: p.settled, waiting: p.waiting, people: p.people,
-    judge: (await judgesOnline(sql)) > 0, left: uid ? MAX_ENTRIES - (await sql`select count(*)::int as n from entries where packet_id = ${p.id} and user_id = ${uid}`)[0].n : null,
+    judge: p.judge, left: uid ? MAX_ENTRIES - p.used : null,
     board: board.map((r) => ({ id: r.id, place: Number(r.place), username: r.username, avatar: r.avatar, lang: r.lang, points: Number(r.points), at: r.created_at, amount: r.amount === null ? null : formatAmount(Number(r.amount)) })),
     mine: mine.map((e) => ({ id: e.id, lang: e.lang, bytes: e.bytes, state: e.state, passed: e.passed, total: e.total, fuel: e.fuel === null ? null : Number(e.fuel), why: e.why, detail: e.detail, at: e.created_at, ahead: e.ahead })),
   });

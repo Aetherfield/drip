@@ -88,6 +88,7 @@ export const groups = (): Group[] => [
     { id: 'err-cancel', name: t('401，没同意登录'), path: '/', set: fail({ kind: 'cancel' }) },
     { id: 'err-admin', name: t('403，不是站长'), path: '/', set: fail({ kind: 'admin' }) },
     { id: 'err-server', name: t('500，服务器出错'), path: '/', set: fail({ kind: 'server', detail: '9a1f3c5e7b2d4680-NRT' }) },
+    { id: 'err-down', name: t('503，站点炸了'), path: '/', set: fail({ kind: 'down', until: new Date(Date.now() + 9.5 * 3600_000).toISOString() }) },
     { id: 'err-connect', name: t('502，LINUX DO 没回应'), path: '/', set: fail({ kind: 'connect' }) },
     { id: 'err-offline', name: t('没连上'), path: '/', set: fail({ kind: 'offline' }) },
   ] },

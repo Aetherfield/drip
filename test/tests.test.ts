@@ -41,3 +41,11 @@ z=zipfile.ZipFile(sys.argv[1]+'/b.zip','w',zipfile.ZIP_DEFLATED);z.writestr('1.i
   await assert.rejects(unzip(zip('a.zip').slice(0, 90)), { code: 'zip' });
   fs.rmSync(dir, { recursive: true });
 });
+
+test('数据库不在: told apart from our own mistakes', async () => {
+  const { downOf } = await import('../worker/down.ts');
+  assert.deepEqual(downOf(new Error('Usage limit for account exceeded, usage renews at 2026-12-26 00:00:00 UTC')), { until: '2026-12-26T00:00:00Z' });
+  for (const code of ['CONNECT_TIMEOUT', '58000', '53300', '57P01', '08006']) assert.deepEqual(downOf(Object.assign(new Error('x'), { code })), { until: null }, code);
+  for (const code of ['23505', '42703', '22P02', '40001', '57014']) assert.equal(downOf(Object.assign(new Error('x'), { code })), null, code);
+  assert.equal(downOf(new TypeError('x is not a function')), null); assert.equal(downOf(null), null);
+});

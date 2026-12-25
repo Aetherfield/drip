@@ -21,10 +21,11 @@
   "hyperdrive": [
     { "binding": "HYPERDRIVE", "id": "80696b310a56481ca30e4fa2f8134440", "localConnectionString": "postgres://postgres:pg@127.0.0.1:5432/drip_dev" }
   ],
-  "durable_objects": { "bindings": [{ "name": "ROOM", "class_name": "PacketRoom" }] },
-  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["PacketRoom"] }],
+  "durable_objects": { "bindings": [{ "name": "ROOM", "class_name": "PacketRoom" }, { "name": "SITE", "class_name": "Site" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["PacketRoom"] }, { "tag": "v2", "new_sqlite_classes": ["Site"] }],
   // Refund expired 红包 every 10 minutes.
   "triggers": { "crons": ["*/10 * * * *"] },
-  "vars": { "APP_ORIGIN": "https://drip.abnt.it", "LD_CLIENT_ID": "hRJdllFTxaH8cZxTlV417exnh9vw12h9", "ADMIN_IDS": "468346", "MAIL_FROM": "aether_254@linux.do" }
+  // Supabase's session pooler. The password follows from SESSION_SECRET (worker/login.ts).
+  "vars": { "DB_HOST": "aws-1-ap-northeast-1.pooler.supabase.com", "DB_PORT": "5432", "DB_NAME": "postgres", "DB_USER": "drip_direct.lzqbdqryukqgembodjnn", "APP_ORIGIN": "https://drip.abnt.it", "LD_CLIENT_ID": "hRJdllFTxaH8cZxTlV417exnh9vw12h9", "ADMIN_IDS": "468346", "MAIL_FROM": "aether_254@linux.do" }
   // Secrets (wrangler secret put): LD_CLIENT_SECRET, SESSION_SECRET, MAIL_TOKEN
 }

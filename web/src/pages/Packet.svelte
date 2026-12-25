@@ -27,7 +27,7 @@
   let note = $state('');
   let copied = $state(false);
   let now = $state(Date.now());
-  let tick = $state(0);
+  let pushed = $state.raw<object | null>(null);
 
   const REASONS: Record<string, string> = {
     gone: t('手慢了，抢完了'), already: t('你已经抢过了'), not_open: t('还没到开抢时间'), expired: t('这个红包已经过期'),
@@ -50,7 +50,7 @@
       ws.onmessage = (m) => {
         const d = JSON.parse(m.data);
         if (!p) return;
-        if (d.board) tick++;
+        if (d.board) pushed = d.board;
         if (d.over && p.kind === 'code') load();
         if (typeof d.left === 'number') p.left = Math.min(p.left, d.left);
         if (d.paused) p.paused = true;
@@ -219,7 +219,7 @@
 {#if err}
   <Oops_ oops={err} retry={() => { err = null; load(); }} />
 {:else if p?.kind === 'code'}
-  <Contest {p} {tick} reload={load} />
+  <Contest {p} {pushed} reload={load} />
 {:else}
 <main class="page split">
   {#if !p}

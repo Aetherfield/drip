@@ -3,3 +3,5 @@ LD_CLIENT_ID=
 LD_CLIENT_SECRET=
 SESSION_SECRET=change-me-to-a-long-random-string
 ALLOW_MINT=1
+# Empty: use localConnectionString in wrangler.jsonc instead of the real database.
+DB_HOST=

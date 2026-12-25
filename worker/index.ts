@@ -18,10 +18,17 @@ import { MAX_TOTAL, type Rule, formatAmount, hashPassword, parseAmount } from '.
 import { allowed, createToken, readToken, sendPacket, sentToday, type Token } from './tokens.ts';
 import { allPassed, altchaChallenge, altchaSolved, askService, capChallenge, capSolved, checksOn, dropChallenge, dropped, goodPass, isOutside, KINDS, makePass, OUTSIDE, readChecks, type Kind, type Outside } from './human.ts';
 import { safeBack, sign, verify } from './session.ts';
+import { touched, type Memo } from './memo.ts';
 export { PacketRoom } from './room.ts';
+export { Site } from './site.ts';
 
-type Env = {
-  HYPERDRIVE: Hyperdrive;
+export type Env = {
+  SITE: DurableObjectNamespace<import('./site.ts').Site>;
+  /** Only at home, where there is no DB_HOST. */
+  HYPERDRIVE?: Hyperdrive;
+  DB_HOST?: string; DB_PORT?: string; DB_NAME?: string; DB_USER?: string; DB_PASSWORD?: string; /** One more CA, for trying it at home. */ DB_ROOT?: string;
+  /** Put there by the Site itself. */
+  SQL?: postgres.Sql; MEMO?: Memo;
   ROOM: DurableObjectNamespace<import('./room.ts').PacketRoom>;
   ASSETS: Fetcher;
   APP_ORIGIN: string;
@@ -49,21 +56,23 @@ const STATE_COOKIE = '__Host-drip-state';
 /** Outlives a logout: two accounts in one browser are one person to 随机立减. */
 const BROWSER_COOKIE = '__Host-drip-browser';
 
-const app = new Hono<{ Bindings: Env; Variables: Vars }>();
+export const app = new Hono<{ Bindings: Env; Variables: Vars }>();
 
-/** One connection a request: Hyperdrive has some 20 to the database for everybody, and with more a crowd got dropped ones. Queries sent together go down it in a row.
-    So inside a transaction only `tx` may be asked: `sql` would wait for it for ever. */
-const db = (env: Env) =>
-  postgres(env.HYPERDRIVE.connectionString, { max: 1, fetch_types: false, onnotice: () => {} });
+/** The Site's few connections, for everybody. A transaction holds one of them, so inside it only `tx` may be asked: with all
+    of them waiting for another one, nobody would ever get it. */
+const db = (env: Env) => env.SQL!;
+const memo = (c: C) => c.env.MEMO!;
 
+const FROM = 'x-drip-from';
 const seenAs = (c: C): Seen => {
-  const cf = c.req.raw.cf as { country?: string; city?: string } | undefined;
+  // From Cloudflare, by way of the Worker at the end of this file.
+  let cf: { country?: string; city?: string } = {};
+  try { cf = JSON.parse(decodeURI(c.req.header(FROM) ?? '%7B%7D')); } catch {}
   return { ...describe(c.req.header('User-Agent') ?? ''), country: cf?.country ?? null, city: cf?.city ?? null };
 };
 const withDb = async (c: C, next: () => Promise<void>) => {
-  const sql = db(c.env);
-  c.set('sql', sql);
-  try { await next(); } finally { c.executionCtx.waitUntil(sql.end()); }
+  c.set('sql', db(c.env));
+  await next();
 };
 const opener = (env: Env) => (sealed: string) => openSecret(env.SESSION_SECRET, sealed);
 
@@ -124,12 +133,10 @@ app.post('/epay/api.php', async (c) => {
 /** For the page that says we are down, to know when to come back. Asked once in 20 s, however many wait. */
 let up = { at: 0, ok: false };
 app.get('/api/up', async (c) => {
-  if (Date.now() - up.at > 20_000) {
+  if (Date.now() - up.at > 10_000) {
     up = { at: Date.now(), ok: up.ok };
-    const sql = db(c.env);
-    const ok = await Promise.race([sql`select 1`.then(() => true, () => false), new Promise<boolean>((r) => setTimeout(() => r(false), 6000))]);
+    const ok = await Promise.race([db(c.env)`select 1`.then(() => true, () => false), new Promise<boolean>((r) => setTimeout(() => r(false), 6000))]);
     up = { at: Date.now(), ok };
-    c.executionCtx.waitUntil(sql.end({ timeout: 1 }).catch(() => {}));
   }
   return c.json({ ok: up.ok }, up.ok ? 200 : 503, { 'Cache-Control': 'no-store' });
 });
@@ -141,7 +148,8 @@ app.use('/api/contests/:code', async (c, next) => { if (c.req.query('brief') ===
 app.use('/api/judge/*', withDb);
 const bearerOf = (c: C) => /^Bearer (\S{1,200})$/.exec(c.req.header('Authorization') ?? '')?.[1] ?? '';
 const needJudge = async (c: C) => {
-  const id = await judgeOf(c.get('sql'), bearerOf(c));
+  // Told the database every 50 s at most that it is here; removing one drops it (`touched`).
+  const key = bearerOf(c), id = await memo(c).get(`judge:${key}`, 50_000, () => judgeOf(c.get('sql'), key));
   if (!id) throw new HttpError(401, 'judge');
   return id;
 };
@@ -153,15 +161,19 @@ app.post('/api/judge/hello', async (c) => {
   if (typeof b.key !== 'string' || !/^[0-9a-f]{64}$/.test(b.key)) throw new HttpError(400, 'bad_input');
   return c.json(await hello(c.get('sql'), b.key, (typeof b.name === 'string' && [...b.name.trim()].slice(0, 40).join('')) || '判题机'));
 });
+/** Only whether it may: the Worker outside then opens the line itself, or it would run through here all day. */
 app.get('/api/judge/live', async (c) => {
   await needJudge(c);
-  if (c.req.header('Upgrade') !== 'websocket') throw new HttpError(400, 'websocket');
-  return c.env.ROOM.get(c.env.ROOM.idFromName(JUDGES)).fetch(c.req.raw);
+  return c.body(null, 204);
 });
+/** How many entries came in, and until when there is surely none waiting. */
+let entered = 0, idle = 0;
 app.post('/api/judge/next', async (c) => {
   // Version 1 wants the tests every time; 2 fetches them once a contest. They are passed on as text, never parsed here.
-  const id = await needJudge(c), v2 = ((await body(c)) as { v?: unknown }).v === 2, e = await nextEntry(c.get('sql'), id, !v2);
-  if (!e) return c.body(null, 204);
+  const id = await needJudge(c), v2 = ((await body(c)) as { v?: unknown }).v === 2, before = entered, none = idle > Date.now();
+  const e = none ? null : await nextEntry(c.get('sql'), id, !v2);
+  // Every entry comes through here, so there is nothing until one does; an abandoned one is looked for now and then.
+  if (!e) { if (!none && before === entered) idle = Date.now() + 100_000; return c.body(null, 204); }
   const { tests, ...rest } = e;
   return c.body(`${JSON.stringify(rest).slice(0, -1)}${tests === null ? '' : `,"tests":${tests}`}}`, 200, { 'Content-Type': 'application/json' });
 });
@@ -176,10 +188,20 @@ app.post('/api/judge/done', async (c) => {
   const r = await entryDone(sql, id, await body(c));
   if (r) {
     const paid = r.over ? await settleContests(sql, r.code) : [];
-    c.executionCtx.waitUntil(c.env.ROOM.get(c.env.ROOM.idFromName(r.code)).publish({ board: true, ...(paid.length ? { over: true } : {}) }).catch(() => {}));
+    if (paid.length) memo(c).drop('pkt:');
+    c.executionCtx.waitUntil(tellBoard(c, r.code, paid.length > 0));
   }
   return c.json({ ok: !!r });
 });
+
+/** The new ranking to everybody who looks, so that none of them has to come and ask. */
+async function tellBoard(c: C, code: string, over: boolean) {
+  memo(c).drop(`con:${code}`);
+  try {
+    const x = await contestOf(c, code);
+    if (x) await c.env.ROOM.get(c.env.ROOM.idFromName(code)).publish({ board: shownOf(x), ...(over ? { over: true } : {}) });
+  } catch (e) { console.error('board', e); }
+}
 
 app.use('/api/*', async (c, next) => {
   // A program with a 个人令牌: that alone says who it is, the cookie is not looked at.
@@ -197,19 +219,21 @@ app.use('/api/*', async (c, next) => {
   c.set('device', null);
   const sql = db(c.env);
   c.set('sql', sql);
+  const drop = touched(c.req.method, c.req.path);
   try {
     if (bearer !== undefined) {
       const token = await readToken(sql, /^Bearer (\S{1,200})$/.exec(bearer)?.[1] ?? '');
       if (!token) return c.json({ error: 'token_invalid' }, 401);
       c.set('token', token); c.set('uid', token.userId);
     } else if (s && s.uid) {
-      const d = await deviceOf(sql, s, cookie!, () => seenAs(c));
+      const d = await memo(c).get(`dev:${s.uid}:${cookie}`, 20_000, () => deviceOf(sql, s, cookie!, () => seenAs(c)));
       if (d) { c.set('uid', s.uid); c.set('device', d.id); }
-      if (d?.stale) c.executionCtx.waitUntil(touchDevice(sql, d.id, seenAs(c)).catch((e) => console.error('touch', e)));
+      if (d?.stale) { d.stale = false; c.executionCtx.waitUntil(touchDevice(sql, d.id, seenAs(c)).catch((e) => console.error('touch', e))); }
     }
     await next();
   } finally {
-    c.executionCtx.waitUntil(sql.end());
+    // Also when it failed: some of it may have happened.
+    if (drop.length) memo(c).drop(...drop);
   }
 });
 
@@ -762,11 +786,10 @@ app.post('/api/pay/:id', async (c) => {
   const id = c.req.param('id');
   const r = await payOrder(sql, id, uid, c.get('device'));
   if (r !== 'ok') throw new HttpError(r === 'missing' ? 404 : 409, r);
-  // The site hears it now if it can; the cron tries again otherwise. Its own connection: this one closes with the reply.
+  // The site hears it now if it can; the cron tries again otherwise.
   c.executionCtx.waitUntil((async () => {
-    const s = db(c.env);
-    try { await sendNotifies(s, opener(c.env), { id, limit: 1 }); } finally { await s.end(); }
-  })());
+    await sendNotifies(sql, opener(c.env), { id, limit: 1 });
+  })().catch((e) => console.error('notify', e)));
   const [{ off }] = await sql`select off from pay_orders where id = ${id}`;
   return c.json({ back: await wayBack(sql, opener(c.env), id, uid), off: Number(off) ? formatAmount(off) : null, balance: formatAmount(await balanceOf(sql, uid)) });
 });
@@ -1105,7 +1128,7 @@ app.post('/api/packets', async (c) => {
     openAt, ttlHours, topicId, minLevel, tokensOk: b.tokensOk !== false,
   } as const;
   if (checks.length) {
-    const on = (await checksOn(c.get('sql'))).map((x) => x.kind);
+    const on = (await checksFor(c)).map((x) => x.kind);
     // A retry of one that went through still gets its answer.
     if (checks.some((k) => !on.includes(k)) && !(requestId && (await c.get('sql')`select 1 from packets where sender_id = ${uid} and request_id = ${requestId}`).length)) throw new HttpError(409, 'check_off');
   }
@@ -1155,32 +1178,38 @@ app.post('/api/contests', async (c) => {
   }
   return c.json({ code: made.code });
 });
+/** What is the same for everybody. */
+const contestOf = (c: C, code: string) => memo(c).get(`con:${code}`, 4000, async () => {
+  const sql = c.get('sql');
+  const [p] = await sql`
+    select p.id, p.expires_at <= now() as ended, p.refunded_at is not null as settled, c.score, c.total, c.statement, c.samples,
+      (select to_json(array_agg(amount order by idx)) from (select amount, idx from shares where packet_id = p.id order by idx limit 100) s) as prizes,
+      (select count(*)::int from entries where packet_id = p.id and state <> 'done') as waiting, (select count(distinct user_id)::int from entries where packet_id = p.id) as people,
+      ${judgesUp(sql)} as judge
+    from packets p join contests c on c.packet_id = p.id where p.code = ${code}`;
+  return p ? { p, board: await boardOf(sql, p.id) } : null;
+});
+const shownOf = ({ p, board }: NonNullable<Awaited<ReturnType<typeof contestOf>>>) => ({
+  score: p.score, tests: p.total, prizes: (p.prizes ?? []).map((x: number) => formatAmount(x)), settled: p.settled, waiting: p.waiting, people: p.people, judge: p.judge,
+  board: board.map((r) => ({ id: r.id, place: Number(r.place), username: r.username, avatar: r.avatar, lang: r.lang, points: Number(r.points), at: r.created_at, amount: r.amount === null ? null : formatAmount(Number(r.amount)) })),
+});
 app.get('/api/contests/:code', async (c) => {
   // What cannot change is left out for a page that has it already.
   const uid = c.get('uid'), sql = c.get('sql'), code = c.req.param('code'), brief = c.req.query('part') === '1';
-  const get = async () => (await sql`
-    select p.id, p.expires_at <= now() as ended, p.refunded_at is not null as settled, p.sender_id, c.score, c.total,
-      ${brief ? sql`null as statement, null as samples` : sql`c.statement, c.samples`},
-      (select to_json(array_agg(amount order by idx)) from (select amount, idx from shares where packet_id = p.id order by idx limit 100) s) as prizes,
-      (select count(*)::int from entries where packet_id = p.id and state <> 'done') as waiting, (select count(distinct user_id)::int from entries where packet_id = p.id) as people,
-      (select count(*)::int from entries where packet_id = p.id and user_id = ${uid}) as used, ${judgesUp(sql)} as judge
-    from packets p join contests c on c.packet_id = p.id where p.code = ${code}`)[0];
-  let p = await get();
-  if (!p) throw new HttpError(404, 'missing');
+  let x = await contestOf(c, code);
+  if (!x) throw new HttpError(404, 'missing');
   // Whoever looks first after the end, and when the last entry is judged, sets the paying off.
-  if (p.ended && !p.settled && !p.waiting && (await settleContests(sql, code)).length) {
-    p = await get();
-    c.executionCtx.waitUntil(c.env.ROOM.get(c.env.ROOM.idFromName(code)).publish({ board: true, over: true }).catch(() => {}));
+  if (x.p.ended && !x.p.settled && !x.p.waiting && (await settleContests(sql, code)).length) {
+    memo(c).drop(`pkt:${code}`);
+    await tellBoard(c, code, true);
+    x = (await contestOf(c, code))!;
   }
-  const board = await boardOf(sql, p.id);
   const mine = uid ? await sql`
-    select e.id, e.lang, e.bytes, e.state, e.passed, e.total, e.fuel, e.why, e.detail, e.created_at,
+    select e.id, e.lang, e.bytes, e.state, e.passed, e.total, e.fuel, e.why, e.detail, e.created_at, (count(*) over ())::int as used,
       case when e.state = 'queued' then (select count(*)::int from entries q where q.state <> 'done' and q.created_at < e.created_at) end as ahead
-    from entries e where e.packet_id = ${p.id} and e.user_id = ${uid} order by e.created_at desc limit 20` : [];
+    from entries e where e.packet_id = ${x.p.id} and e.user_id = ${uid} order by e.created_at desc limit 20` : [];
   return c.json({
-    ...(brief ? {} : { statement: p.statement, samples: p.samples }), score: p.score, tests: p.total, prizes: (p.prizes ?? []).map((x: number) => formatAmount(x)), settled: p.settled, waiting: p.waiting, people: p.people,
-    judge: p.judge, left: uid ? MAX_ENTRIES - p.used : null,
-    board: board.map((r) => ({ id: r.id, place: Number(r.place), username: r.username, avatar: r.avatar, lang: r.lang, points: Number(r.points), at: r.created_at, amount: r.amount === null ? null : formatAmount(Number(r.amount)) })),
+    ...(brief ? {} : { statement: x.p.statement, samples: x.p.samples }), ...shownOf(x), left: uid ? MAX_ENTRIES - (mine[0]?.used ?? 0) : null,
     mine: mine.map((e) => ({ id: e.id, lang: e.lang, bytes: e.bytes, state: e.state, passed: e.passed, total: e.total, fuel: e.fuel === null ? null : Number(e.fuel), why: e.why, detail: e.detail, at: e.created_at, ahead: e.ahead })),
   });
 });
@@ -1209,6 +1238,7 @@ app.post('/api/contests/:code/entries', async (c) => {
   if (!lang || typeof b.source !== 'string' || !b.source.trim() || b.source.includes('\0') || new TextEncoder().encode(b.source).length > MAX_SOURCE) throw new HttpError(400, 'bad_input');
   const r = await enter(c.get('sql'), code, uid, lang, b.source);
   if (!r.ok) throw new HttpError(r.reason === 'missing' ? 404 : 409, r.reason);
+  entered++; idle = 0;
   c.executionCtx.waitUntil(callJudges(c.env));
   return c.json({ id: r.id });
 });
@@ -1249,28 +1279,34 @@ app.post('/api/packets/:code/passwords', async (c) => {
   return c.json({ count: n });
 });
 
-app.get('/api/packets/:code', async (c) => {
-  const code = c.req.param('code');
-  const uid = c.get('uid');
+/** What is the same for everybody. */
+const packetOf = (c: C, code: string) => memo(c).get(`pkt:${code}`, 4000, async () => {
   const sql = c.get('sql');
   const [p] = await sql`
     select p.id, p.code, p.kind, p.title, p.total, p.count, p.public, p.open_at, p.expires_at, p.refunded_at, p.currency, p.paused, p.rule, p.spread, p.min_level, p.tokens_ok, to_json(p.checks) as checks,
-      coalesce(p.min_level > (select trust_level from users where id = ${uid ?? 0}), false) as too_low,
-      exists (select 1 from blocks b where b.owner_id = p.sender_id and b.user_id = ${uid ?? 0}) as blocked,
-      (select status from payouts where packet_id = p.id and user_id = ${uid ?? 0} and status <> 'void') as pay,
       (select count(*)::int from payouts where packet_id = p.id and status in ('pending', 'failed')) as unpaid,
       p.passwords is not null as has_password, coalesce(cardinality(p.passwords), 0) as pw_count, p.hint, p.sender_id,
       u.username as sender, u.name as sender_name, u.avatar as sender_avatar,
-      (select count(*)::int from shares where packet_id = p.id and taker_id is null) as left,
-      (select amount from shares where packet_id = p.id and taker_id = ${uid ?? 0}) as mine
+      (select count(*)::int from shares where packet_id = p.id and taker_id is null) as left
     from packets p join users u on u.id = p.sender_id where p.code = ${code}`;
-  if (!p) throw new HttpError(404, 'missing');
+  if (!p) return null;
   const over = p.refunded_at !== null || new Date(p.expires_at) <= new Date();
-  const [takers, k, on] = await Promise.all([sql`
+  const [takers, k] = await Promise.all([sql`
     select u.username, u.avatar, s.amount, s.taken_at, s.token_id is not null as token from shares s join users u on u.id = s.taker_id
     where s.packet_id = ${p.id} and s.taker_id is not null order by s.taken_at desc limit 30`,
     // Prizes come by rank, all at once: nobody was lucky or fast.
-    p.kind === 'code' ? { fastest: null, luckiest: null, unluckiest: null, slowest: null, twins: [] } : kings(sql, p.id, p.kind === 'lucky', over || p.left === 0), p.checks.length ? checksOn(sql) : []]);
+    p.kind === 'code' ? { fastest: null, luckiest: null, unluckiest: null, slowest: null, twins: [] } : kings(sql, p.id, p.kind === 'lucky', over || p.left === 0)]);
+  return { p, over, takers, k };
+});
+app.get('/api/packets/:code', async (c) => {
+  const code = c.req.param('code'), uid = c.get('uid'), sql = c.get('sql');
+  const x = await packetOf(c, code);
+  if (!x) throw new HttpError(404, 'missing');
+  const { over, takers, k } = x, [me] = uid ? await sql`
+    select coalesce(p.min_level > (select trust_level from users where id = ${uid}), false) as too_low, exists (select 1 from blocks b where b.owner_id = p.sender_id and b.user_id = ${uid}) as blocked,
+      (select status from payouts where packet_id = p.id and user_id = ${uid} and status <> 'void') as pay, (select amount from shares where packet_id = p.id and taker_id = ${uid}) as mine
+    from packets p where p.id = ${x.p.id}` : [{ too_low: false, blocked: false, pay: null, mine: null }];
+  const p = { ...x.p, ...me } as any, on = p.checks.length ? await checksFor(c) : [];
   // One the 站长 has turned off since then is not asked for: it could not be passed.
   const checks = on.filter((x) => p.checks.includes(x.kind));
   const king = (x: King | null) => x && { ...x, amount: formatAmount(x.amount) };
@@ -1382,7 +1418,8 @@ app.post('/api/packets/:code/grab', async (c) => {
 
 // ---------- 人机验证: an answer in, a pass for this 红包 out ----------
 const readCode = (c: C) => { const code = c.req.param('code') ?? ''; if (!/^[a-z0-9]{4,16}$/.test(code)) throw new HttpError(400, 'bad_input'); return code; };
-app.get('/api/checks', async (c) => { const human = await checksOn(c.get('sql')); return c.json({ on: human.map((x) => x.kind), human }); });
+const checksFor = (c: C) => memo(c).get('human', 60_000, () => checksOn(c.get('sql')));
+app.get('/api/checks', async (c) => { const human = await checksFor(c); return c.json({ on: human.map((x) => x.kind), human }); });
 // The two addresses Cap's own widget calls. The 站长 may try it before it is on.
 app.post('/api/human/:code/challenge', async (c) => c.json(await capChallenge(c.env.SESSION_SECRET, needUser(c), readCode(c))));
 app.post('/api/human/:code/redeem', async (c) => {
@@ -1409,19 +1446,13 @@ app.post('/api/human/:code', async (c) => {
   const b = (await body(c)) as { kind?: unknown; token?: unknown };
   const kind = KINDS.find((k) => k === b.kind);
   // Those answered here the 站长 may try before they are on, as Cap.
-  if (!kind || kind === 'cap' || (isOutside(kind) && !(await checksOn(c.get('sql'))).some((x) => x.kind === kind))) throw new HttpError(409, 'human');
+  if (!kind || kind === 'cap' || (isOutside(kind) && !(await checksFor(c)).some((x) => x.kind === kind))) throw new HttpError(409, 'human');
   const r = await solved(c, kind, code, b.token);
   if (!r.ok) {
     if (r.down || /secret|sitekey|auth|private/i.test(r.why)) console.error('human', kind, r.why);
     return c.json({ error: r.down ? 'human_down' : 'human' }, r.down ? 502 : 403);
   }
   return c.json(await makePass(c.env.SESSION_SECRET, { uid, code, kind }));
-});
-
-app.get('/api/packets/:code/live', (c) => {
-  if (c.req.header('Upgrade') !== 'websocket') return c.text('expected websocket', 426);
-  const room = c.env.ROOM.get(c.env.ROOM.idFromName(c.req.param('code')));
-  return room.fetch(c.req.raw);
 });
 
 // Lists for the home search box: the 红包 of a forum topic, or the live 红包 behind a 口令.
@@ -1456,7 +1487,7 @@ app.get('/api/square', async (c) => {
   const sql = c.get('sql'), by = c.req.query('by');
   const live = sql`p.public and p.refunded_at is null and p.expires_at > now()`;
   const free = sql`exists (select 1 from shares s where s.packet_id = p.id and s.taker_id is null)`;
-  const rows = by ? await sql`
+  const rows = await memo(c).get(`sq:${by ?? ''}`, 4000, async () => by ? await sql`
     select ${listCols(sql)}, 0 as more from packets p join users u on u.id = p.sender_id
     where ${live} and ${free} and u.username = ${by.slice(0, 100)} order by p.created_at desc limit 100`
     : await sql`
@@ -1464,33 +1495,26 @@ app.get('/api/square', async (c) => {
       one as (select distinct on (sender_id) id, free, created_at, (count(*) filter (where free) over (partition by sender_id))::int - free::int as more
         from l order by sender_id, free desc, now desc, created_at desc)
     select ${listCols(sql)}, one.more from one join packets p on p.id = one.id join users u on u.id = p.sender_id
-    order by one.free desc, one.created_at desc limit 30`;
+    order by one.free desc, one.created_at desc limit 30`);
   return c.json({ items: rows.map((r) => ({ ...listItem(r), more: r.more })) });
 });
 
 app.all('/api/*', (c) => c.notFound());
-// The page finds out by itself whether there is such an order or scene.
-for (const p of ['/pay/*', '/ui/*']) app.get(p, (c) => c.env.ASSETS.fetch(new URL('/', c.req.url)));
 
 // ---------- /r/:code: the SPA page, with link-preview tags for the forum's Onebox ----------
 const esc = (s: string) => s.replace(/[&<>"]/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[ch]!);
+app.use('/r/*', withDb);
 app.get('/r/:code', async (c) => {
   const page = await c.env.ASSETS.fetch(new URL('/', c.req.url));
   let title = 'Drip 红包', desc = '来抢个红包', status = 200;
-  const sql = db(c.env);
   try {
-    const [p] = await sql`
-      select p.title, p.total, p.count, p.currency, p.kind, u.username,
-        (select count(*)::int from shares where packet_id = p.id and taker_id is null) as left
-      from packets p join users u on u.id = p.sender_id where p.code = ${c.req.param('code')}`;
+    const p = (await packetOf(c, c.req.param('code')))?.p;
     if (p) {
-      title = `${p.title} · ${p.username} 的${p.kind === 'code' ? '比赛' : '红包'}`;
+      title = `${p.title} · ${p.sender} 的${p.kind === 'code' ? '比赛' : '红包'}`;
       desc = `${formatAmount(p.total)} ${p.currency === 'ldc' ? 'LDC' : '💧'}，${p.kind === 'code' ? `前 ${p.count} 名分` : `${p.count} 份，还剩 ${p.left} 份`}`;
     } else status = 404;
   } catch (e) {
     console.error('preview', e); // only the preview is lost; the page itself loads its own data
-  } finally {
-    c.executionCtx.waitUntil(sql.end());
   }
   const tags = `<meta property="og:site_name" content="Drip"><meta property="og:title" content="${esc(title)}"><meta property="og:description" content="${esc(desc)}"><meta property="og:image" content="${c.env.APP_ORIGIN}/icon-512.png">`;
   const out = new HTMLRewriter()
@@ -1501,30 +1525,53 @@ app.get('/r/:code', async (c) => {
   return new Response(out.body, { status, headers: out.headers });
 });
 
+/** What has to be done without anybody asking. */
+export async function tick(env: Env) {
+  const sql = db(env);
+  const open = opener(env);
+  // One job failing must not stop the ones after it.
+  const step = async (name: string, f: () => Promise<unknown>) => { try { await f(); } catch (e) { console.error('cron', name, e); } };
+  await step('refundExpired', () => refundExpired(sql));
+  await step('settleContests', async () => { for (const code of await settleContests(sql)) await env.ROOM.get(env.ROOM.idFromName(code)).publish({ over: true }).catch(() => {}); });
+  await step('reconcile', () => reconcile(sql, open));
+  await step('watchDeposits', () => watchDeposits(sql, open, { limit: 20 }));
+  await step('collectOwed', () => collectOwed(sql));
+  await step('retryPayouts', () => retryPayouts(sql, open, { limit: 6, waitSeconds: 1500 }));
+  await step('forgetSecrets', () => forgetSecrets(sql));
+  await step('forgetDevices', () => forgetDevices(sql));
+  await step('refundSilent', () => refundSilent(sql, 10));
+  await step('sendNotifies', () => sendNotifies(sql, open, { limit: 8 }));
+  if (env.MAIL_FROM && env.MAIL_TOKEN) {
+    await step('writeLetters', () => writeLetters(sql, env.APP_ORIGIN));
+    await step('sendLetters', () => sendLetters(sql, open, () => connect({ hostname: 'mail.linux.do', port: 465 }, { secureTransport: 'on', allowHalfOpen: false }), env.MAIL_FROM!, env.MAIL_TOKEN!));
+  }
+}
+
+/** Everything that needs the database happens in the Site. Out here is only what must not go through it. */
 export default {
-  fetch: app.fetch,
-  async scheduled(_e: ScheduledController, env: Env, ctx: ExecutionContext) {
-    const sql = db(env);
-    ctx.waitUntil((async () => {
-      const open = opener(env);
-      // One job failing must not stop the ones after it.
-      const step = async (name: string, f: () => Promise<unknown>) => { try { await f(); } catch (e) { console.error('cron', name, e); } };
-      try {
-        await step('refundExpired', () => refundExpired(sql));
-        await step('settleContests', async () => { for (const code of await settleContests(sql)) await env.ROOM.get(env.ROOM.idFromName(code)).publish({ board: true, over: true }).catch(() => {}); });
-        await step('reconcile', () => reconcile(sql, open));
-        await step('watchDeposits', () => watchDeposits(sql, open, { limit: 20 }));
-        await step('collectOwed', () => collectOwed(sql));
-        await step('retryPayouts', () => retryPayouts(sql, open, { limit: 6, waitSeconds: 1500 }));
-        await step('forgetSecrets', () => forgetSecrets(sql));
-        await step('forgetDevices', () => forgetDevices(sql));
-        await step('refundSilent', () => refundSilent(sql, 10));
-        await step('sendNotifies', () => sendNotifies(sql, open, { limit: 8 }));
-        if (env.MAIL_FROM && env.MAIL_TOKEN) {
-          await step('writeLetters', () => writeLetters(sql, env.APP_ORIGIN));
-          await step('sendLetters', () => sendLetters(sql, open, () => connect({ hostname: 'mail.linux.do', port: 465 }, { secureTransport: 'on', allowHalfOpen: false }), env.MAIL_FROM!, env.MAIL_TOKEN!));
-        }
-      } finally { await sql.end(); }
-    })());
+  async fetch(req: Request, env: Env): Promise<Response> {
+    const url = new URL(req.url), site = env.SITE.get(env.SITE.idFromName('main'));
+    const line = req.headers.get('Upgrade') === 'websocket' ? /^\/api\/(?:packets\/([a-z0-9]{4,16})|(judge))\/live$/.exec(url.pathname) : null;
+    if (line) {
+      if (line[2]) {
+        const may = await site.fetch(url, { headers: { Authorization: req.headers.get('Authorization') ?? '' } });
+        if (may.status !== 204) return may;
+      }
+      return env.ROOM.get(env.ROOM.idFromName(line[1] ?? JUDGES)).fetch(req);
+    }
+    if (/^\/(?:pay|ui)\//.test(url.pathname)) return env.ASSETS.fetch(new URL('/', url));
+    const headers = new Headers(req.headers), cf = req.cf as { country?: string; city?: string } | undefined;
+    headers.set(FROM, encodeURI(JSON.stringify({ country: cf?.country, city: cf?.city })));
+    try {
+      return await site.fetch(new Request(req, { headers, redirect: 'manual' }));
+    } catch (e) {
+      // The object itself is away: moved, or over some limit of its own.
+      console.error('site', e);
+      const until = /exceeded|limit/i.test(String(e)) ? new Date(Math.ceil(Date.now() / 86400_000) * 86400_000).toISOString() : null;
+      if (!(req.headers.get('Accept') ?? '').includes('text/html') || url.pathname.startsWith('/api/')) return Response.json({ error: 'down', until }, { status: 503 });
+      const page = await env.ASSETS.fetch(new URL('/', url));
+      return new HTMLRewriter().on('head', { element: (el) => { el.append(`<meta name="drip-oops" content="${esc(JSON.stringify({ kind: 'down', until }))}">`, { html: true }); } }).transform(new Response(page.body, { status: 503, headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' } }));
+    }
   },
+  async scheduled(_e: ScheduledController, env: Env) { await env.SITE.get(env.SITE.idFromName('main')).tick(); },
 } satisfies ExportedHandler<Env>;

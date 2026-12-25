@@ -7,6 +7,6 @@ export function downOf(e: unknown): { until: string | null } | null {
     const m = /renews at (\d{4}-\d\d-\d\d) (\d\d:\d\d:\d\d) UTC/.exec(text);
     return { until: m ? `${m[1]}T${m[2]}Z` : null };
   }
-  // 08 connection, 53 too many of them, 57P shutting down, 58 Hyperdrive's own.
-  return GONE.has(code) || /^(?:08...|53...|57P..|58...)$/.test(code) || /failed to acquire a connection|connection attempt failed/i.test(text) ? { until: null } : null;
+  // 08 connection, 28 our login, 53 too many of them, 57P shutting down, 58 Hyperdrive's own.
+  return GONE.has(code) || /^(?:08...|28...|53...|57P..|58...)$/.test(code) || /failed to acquire a connection|connection attempt failed|^tls: |does not offer TLS|tenant or user not found|proxy request failed|Network connection lost/i.test(text) ? { until: null } : null;
 }

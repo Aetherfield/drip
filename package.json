@@ -7,14 +7,15 @@
     "build": "vite build --config web/vite.config.ts",
     "check": "tsc -p worker && svelte-check --tsconfig web/tsconfig.json",
     "test": "node --test --experimental-strip-types test/*.test.ts",
-    "deploy": "npm run build && wrangler deploy"
+    "deploy": "npm run build && wrangler deploy",
+    "postinstall": "node tools/patch-postgres.mjs"
   },
   "dependencies": {
     "@friendlycaptcha/sdk": "1.1.5",
     "altcha-lib": "2.10.0",
     "capjs-core": "^0.1.26",
     "hono": "^4.11.0",
-    "postgres": "^3.4.0"
+    "postgres": "3.4.11"
   },
   "devDependencies": {
     "@cap.js/wasm": "^0.0.8",

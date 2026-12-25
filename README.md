@@ -4,7 +4,9 @@
 
 - 前端：Svelte 5 + Vite，纯静态，`web/`
 - 后端：Cloudflare Worker（Hono），`worker/`
-- 数据库：Postgres，经 Hyperdrive 连接，`db/migrations/`
+- 数据库：Postgres（Supabase），`db/migrations/`
+- 整个站跑在一个 Durable Object 里（`worker/site.ts`）：到数据库的几条连接一直开着，大家看的同一样东西几秒内只查一次（`worker/memo.ts`），谁改了谁负责作废
+- 连数据库的 TLS 是自己做的（`worker/tls.ts`、`tls/`）：Workers 只认公共 CA，Supabase 用自家的，所以把 rustls 编成 wasm，只信 Supabase 的两张根证书
 - 实时：每个红包一个 Durable Object，WebSocket 推剩余份数，页面不轮询
 
 ## 钱怎么动
@@ -58,7 +60,7 @@
 ```sh
 npm install
 createdb drip_dev && cat db/migrations/*.sql | psql drip_dev
-cp .dev.vars.example .dev.vars   # 填 SESSION_SECRET 等
+cp .dev.vars.example .dev.vars   # 填 SESSION_SECRET 等；DB_HOST 留空就连本机的库
 npx wrangler dev                  # API + 静态文件，8787
 npm run dev                       # 前端热更新，5173，/api 代理到 8787
 ```
@@ -72,7 +74,7 @@ DATABASE_URL=postgres://localhost/drip_test npm test
 ## 部署
 
 1. 建 Postgres，跑 `db/migrations/*.sql`
-2. `npx wrangler hyperdrive create drip-db --caching-disabled --connection-string="postgres://..."`（缓存一定要关，不然冻结和余额会读到旧的），把 id 填进 `wrangler.jsonc`
+2. 建一个登录用的角色：`create role drip_direct login bypassrls in role drip_app`，把 `wrangler.jsonc` 里的 `DB_HOST`、`DB_USER` 换成自己的（Supabase 的 session pooler，5432）。密码不用想：部署后站点从 `SESSION_SECRET` 算出来，连不上时会在日志里写出要执行的那句 `alter role`。换了 `SESSION_SECRET` 要再执行一次
 3. 在 LINUX DO Connect 建应用，回调地址 `https://<域名>/api/auth/callback`
 4. `npx wrangler secret put LD_CLIENT_ID` / `LD_CLIENT_SECRET` / `SESSION_SECRET`
 5. `npm run deploy`

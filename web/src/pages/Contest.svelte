@@ -16,7 +16,7 @@
   import { session, refreshMe } from '../lib/state.svelte';
   import { bytesOf, langName, LANGS, points, why, type Contest, type Lang, type Place } from '../lib/contest';
 
-  let { p, tick, reload }: { p: Packet; /** Goes up when the ranking has changed. */ tick: number; reload: () => void } = $props();
+  let { p, pushed, reload }: { p: Packet; /** The ranking, whenever it has changed. */ pushed: object | null; reload: () => void } = $props();
   let c = $state<Contest | null>(null);
   let bad = $state(false);
   let now = $state(Date.now());
@@ -33,7 +33,13 @@
     try { const r = { ...c, ...(await api<Contest>(`/contests/${p.code}${c ? '?part=1' : ''}`)) }; if (n !== last) return; const paid = r.settled && c && !c.settled; c = r; bad = false; if (paid) { reload(); refreshMe(); } } catch { bad = !c; }
   }
   // load() looks at `c` and then sets it: tracked, it would call itself for ever.
-  $effect(() => { void tick; untrack(load); });
+  load();
+  // It comes to everybody by itself. Only somebody whose own entry is being judged has to ask how it did.
+  $effect(() => {
+    const x = pushed as Partial<Contest> | null;
+    if (!x) return;
+    untrack(() => { if (!c || pending || (x.settled && !c.settled)) load(); else c = { ...c, ...x }; });
+  });
   const ended = $derived(p.over || now >= +new Date(p.expiresAt));
   const pending = $derived(c?.mine.some((e) => e.state !== 'done') ?? false);
   onMount(() => {

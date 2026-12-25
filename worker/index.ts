@@ -839,7 +839,8 @@ app.post('/api/admin/human', async (c) => {
   const b = (await body(c)) as { kind?: unknown; on?: unknown; token?: unknown };
   const kind = KINDS.find((k) => k === b.kind), on = b.on === true;
   if (!kind) throw new HttpError(400, 'bad_input');
-  if (on) {
+  // Already on: the browser sent the same request again after losing the first answer. Its answer is used up by now, and it did pass.
+  if (on && !(await humanView(sql)).kinds.includes(kind)) {
     const r = await solved(c, kind, 'test', b.token);
     if (!r.ok) return c.json({ error: 'human', why: r.why }, 403);
   }

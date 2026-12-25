@@ -41,6 +41,8 @@
 
   onMount(() => {
     load();
+    // Without a login it may be two seconds old, and what happened in them is told to nobody again.
+    const again = setTimeout(() => { if (!session.me?.user && p && !p.over && p.left) load(); }, 3500);
     const t = setInterval(() => (now = Date.now()), 1000);
     // Live remaining count, pushed by the server. No polling.
     let ws: WebSocket | null = null, stop = false, wait = 1000;
@@ -67,7 +69,7 @@
       ws.onclose = () => { if (!stop) setTimeout(connect, (wait = Math.min(wait * 2, 30000))); };
     };
     connect();
-    return () => { stop = true; clearInterval(t); ws?.close(); };
+    return () => { stop = true; clearTimeout(again); clearInterval(t); ws?.close(); };
   });
 
   const openIn = $derived(p ? new Date(p.openAt).getTime() - now : 0);
@@ -159,7 +161,10 @@
       const c = e instanceof ApiError ? e.code : 'server';
       note = REASONS[c] ?? c;
       shake(c === 'password' ? pwBox : env);
-      if (c === 'already' || c === 'gone' || c === 'paused') load();
+      if (c === 'gone' && p) p.left = 0;
+      // Everybody who came too late would ask at the same moment.
+      if (c === 'gone') setTimeout(load, 600 + Math.random() * 5000);
+      if (c === 'already' || c === 'paused') load();
     } finally { busy = false; }
   }
 

@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import { downOf } from './down.ts';
 import { getCookie, setCookie, deleteCookie } from 'hono/cookie';
 import postgres from 'postgres';
-import { addPasswords, adjust, balanceOf, closePacket, grab, kings, MAX_PASSWORDS, type King, mint, type NewPacket, pgArray, refundExpired, upsertUser } from './core.ts';
+import { addPasswords, adjust, balanceOf, closePacket, grab, kings, takersOf, MAX_PASSWORDS, type King, mint, type NewPacket, pgArray, refundExpired, upsertUser } from './core.ts';
 import { describe, deviceOf, devicesOf, endDevice, endDevices, forgetDevices, openDevice, SESSION_DAYS, markDevice, netOf, touchDevice, type Seen, type Session } from './devices.ts';
 import { ban, banOf, block, blocksOf, unblock } from './blocks.ts';
 import { failWithdraw, finishWithdraw, createDeposit, epayVerify, feeOf, getMerchant, openSecret, payOut, queryOrder, reconcile, reserve, sealSecret, settleDeposit, startWithdraw, watchDeposits, collectOwed, giveBack, withdrawnToday, orderApp, rememberApp, today, type Merchant } from './credit.ts';
@@ -220,20 +220,23 @@ app.use('/api/*', async (c, next) => {
   const sql = db(c.env);
   c.set('sql', sql);
   const drop = touched(c.req.method, c.req.path);
+  let refused = false;
   try {
     if (bearer !== undefined) {
       const token = await readToken(sql, /^Bearer (\S{1,200})$/.exec(bearer)?.[1] ?? '');
       if (!token) return c.json({ error: 'token_invalid' }, 401);
       c.set('token', token); c.set('uid', token.userId);
     } else if (s && s.uid) {
-      const d = await memo(c).get(`dev:${s.uid}:${cookie}`, 20_000, () => deviceOf(sql, s, cookie!, () => seenAs(c)));
+      const d = await memo(c).get(`dev:${s.uid}:${cookie}`, 60_000, () => deviceOf(sql, s, cookie!, () => seenAs(c)));
       if (d) { c.set('uid', s.uid); c.set('device', d.id); }
       if (d?.stale) { d.stale = false; c.executionCtx.waitUntil(touchDevice(sql, d.id, seenAs(c)).catch((e) => console.error('touch', e))); }
     }
     await next();
+    // Turned down, so nothing has changed. A popular 红包 turns down thousands, and they must not make everybody read anew.
+    refused = c.res.status >= 400 && c.res.status < 500;
   } finally {
     // Also when it failed: some of it may have happened.
-    if (drop.length) memo(c).drop(...drop);
+    if (drop.length && !refused) memo(c).drop(...drop);
   }
 });
 
@@ -1401,15 +1404,25 @@ app.post('/api/packets/:code/grab', async (c) => {
   const uid = needUser(c);
   const code = c.req.param('code');
   const b = (await body(c)) as { password?: unknown; passes?: unknown };
+  // Most people come to a popular 红包 when it is empty. They are told so from memory.
+  const had = await memo(c).peek<Set<number> | null>(`gone:${code}`);
+  if (had) return c.json({ error: had.has(uid) ? 'already' : 'gone' }, 409);
   const pw = typeof b.password === 'string' && b.password.trim() ? await hashPassword(b.password) : null;
-  const [kind] = await c.get('sql')`select currency, to_json(array(select unnest(checks) intersect select unnest(kinds) from human)) as checks from packets where code = ${code}`;
+  // Neither can change once it is sent.
+  const [way, on] = await Promise.all([memo(c).get(`way:${code}`, 300_000, async () => (await c.get('sql')`select currency, to_json(checks) as checks from packets where code = ${code}`)[0] ?? null), checksFor(c)]);
+  const kind = way && { currency: way.currency as string, checks: on.map((x) => x.kind).filter((k) => way.checks.includes(k)) };
+  if (!way) memo(c).drop(`way:${code}`);
   // A program with a 令牌 says so openly, and the sender may refuse those.
   if (kind && !c.get('token') && !(await allPassed(c.env.SESSION_SECRET, b.passes, uid, code, kind.checks))) return c.json({ error: 'human' }, 403);
   if (kind?.currency === 'ldc') return grabWithLdc(c, code, uid, pw);
   const r = await grab(c.get('sql'), code, uid, pw, c.get('token')?.id);
+  if (!r.ok || r.left === 0) {
+    const all = await memo(c).get(`gone:${code}`, 600_000, () => takersOf(c.get('sql'), code)).catch(() => null);
+    if (!all) memo(c).drop(`gone:${code}`);
+  }
   if (!r.ok) return c.json({ error: r.reason }, r.reason === 'missing' ? 404 : 409);
   const room = c.env.ROOM.get(c.env.ROOM.idFromName(code));
-  const [me] = await c.get('sql')`select username, avatar from users where id = ${uid}`;
+  const me = await memo(c).get(`who:${uid}`, 60_000, async () => (await c.get('sql')`select username, avatar from users where id = ${uid}`)[0]);
   c.executionCtx.waitUntil(room.publish({
     left: r.left, taker: { username: me.username, avatar: me.avatar, amount: formatAmount(r.amount), at: new Date().toISOString(), ms: r.ms, token: !!c.get('token') },
   }).catch(() => {}));
@@ -1547,9 +1560,20 @@ export async function tick(env: Env) {
   }
 }
 
+/** Is the answer to this the same for whoever asks? Then the Worker keeps it for two seconds, and a crowd that is not logged in
+    does not reach the Site at all. 'nobody': who is this, asked by somebody without a cookie. */
+function sameForAll(req: Request, url: URL): boolean | 'nobody' {
+  if (req.method !== 'GET') return false;
+  // The page of a 红包 itself: only its title is in there.
+  if (/^\/r\/[a-z0-9]{4,16}\/?$/.test(url.pathname)) return !url.search;
+  if (req.headers.has('Authorization') || (req.headers.get('Cookie') ?? '').includes(`${SESSION_COOKIE}=`)) return false;
+  if (url.pathname === '/api/me') return 'nobody';
+  return /^\/api\/(?:square|checks|contests\/open|topic\/\d+|(?:packets|contests)\/[a-z0-9]{4,16})$/.test(url.pathname);
+}
+
 /** Everything that needs the database happens in the Site. Out here is only what must not go through it. */
 export default {
-  async fetch(req: Request, env: Env): Promise<Response> {
+  async fetch(req: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const url = new URL(req.url), site = env.SITE.get(env.SITE.idFromName('main'));
     const line = req.headers.get('Upgrade') === 'websocket' ? /^\/api\/(?:packets\/([a-z0-9]{4,16})|(judge))\/live$/.exec(url.pathname) : null;
     if (line) {
@@ -1560,10 +1584,22 @@ export default {
       return env.ROOM.get(env.ROOM.idFromName(line[1] ?? JUDGES)).fetch(req);
     }
     if (/^\/(?:pay|ui)\//.test(url.pathname)) return env.ASSETS.fetch(new URL('/', url));
+    const same = sameForAll(req, url), keep = same && new Request(new URL(`https://same.drip${url.pathname}${url.search}`));
+    if (same === 'nobody') return Response.json({ user: null }, { headers: { 'Cache-Control': 'no-store' } });
+    if (keep) {
+      const hit = await caches.default.match(keep);
+      if (hit) { const r = new Response(hit.body, hit); r.headers.set('Cache-Control', 'no-store'); return r; }
+    }
     const headers = new Headers(req.headers), cf = req.cf as { country?: string; city?: string } | undefined;
     headers.set(FROM, encodeURI(JSON.stringify({ country: cf?.country, city: cf?.city })));
     try {
-      return await site.fetch(new Request(req, { headers, redirect: 'manual' }));
+      const r = await site.fetch(new Request(req, { headers, redirect: 'manual' }));
+      if (keep && r.status === 200 && !r.headers.has('Set-Cookie')) {
+        const copy = new Response(r.clone().body, r);
+        copy.headers.set('Cache-Control', 'public, max-age=2');
+        ctx.waitUntil(caches.default.put(keep, copy).catch(() => {}));
+      }
+      return r;
     } catch (e) {
       // The object itself is away: moved, or over some limit of its own.
       console.error('site', e);

@@ -165,6 +165,12 @@ export async function grab(sql: Sql, code: string, userId: number, passwordHash:
   return { ok: false, reason: 'gone' };
 }
 
+/** Who has a share, once every one of them is taken; null while one is free. 💧 only: what was taken there stays taken. */
+export async function takersOf(sql: Sql, code: string): Promise<Set<number> | null> {
+  const rows = await sql`select s.taker_id from shares s join packets p on p.id = s.packet_id where p.code = ${code} and p.currency = 'drip' and p.kind <> 'code'`;
+  return rows.length && rows.every((r) => r.taker_id !== null) ? new Set(rows.map((r) => Number(r.taker_id))) : null;
+}
+
 /**
  * Give back every untaken share of expired packets to their senders. Returns packets refunded.
  * Two statements on purpose. A grab that began before the packet expired may still be finishing; locking the packet

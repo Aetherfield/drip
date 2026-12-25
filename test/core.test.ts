@@ -1343,3 +1343,22 @@ test('比代码: ranks by score, pays the places once, gives the rest back, and 
   assert.deepEqual(await settleContests(db), [four]); assert.equal(await balanceOf(db, BOSS), 82_00);
   await ledgerOk(db);
 });
+
+test('a 红包 that is empty: known only once every share is really taken', { skip: !sql }, async () => {
+  const db = sql!;
+  const { sendPacket } = await import('../worker/tokens.ts');
+  const { takersOf } = await import('../worker/core.ts');
+  const { Memo, touched } = await import('../worker/memo.ts');
+  const B = 7100; for (const i of [B, B + 1, B + 2]) await upsertUser(db, user(i));
+  await mint(db, B, 10_00);
+  const r = await sendPacket(db, { senderId: B, kind: 'equal', title: '两份', total: 2, count: 2, passwords: [], public: false, openAt: null, ttlHours: 1 }, { request: { id: 'empty-red-1', body: {} } }); assert.ok(r.ok);
+  assert.equal(await takersOf(db, r.code), null); await grab(db, r.code, B + 1); assert.equal(await takersOf(db, r.code), null);
+  await db.begin(async (t) => { await grab(t as any, r.code, B + 2); assert.equal(await takersOf(db, r.code), null, 'not before it is certain'); });
+  assert.deepEqual([...(await takersOf(db, r.code))!].sort(), [B + 1, B + 2]); assert.equal(await takersOf(db, 'nosuch00'), null);
+  // Shared reads: one question for many, nothing old after a change, no failure kept.
+  const m = new Memo(); let n = 0; const ask = () => m.get('pkt:a', 1000, async () => ++n);
+  assert.deepEqual(await Promise.all([ask(), ask(), ask()]), [1, 1, 1]); m.drop(...touched('POST', '/api/packets/a/grab')); assert.equal(await ask(), 2);
+  m.drop(...touched('POST', '/api/packets/b/grab')); assert.equal(await ask(), 2); m.drop(...touched('POST', '/api/packets')); assert.equal(await ask(), 3);
+  await assert.rejects(m.get('x', 1000, async () => { throw new Error('no'); })); assert.equal(await m.get('x', 1000, async () => 'yes'), 'yes');
+  assert.deepEqual(touched('GET', '/api/packets/a'), []);
+});

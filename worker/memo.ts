@@ -13,6 +13,8 @@ export class Memo {
     e.v.catch(() => { if (this.#m.get(key) === e) this.#m.delete(key); });
     return e.v as Promise<T>;
   }
+  /** What is there already, without asking. */
+  peek<T>(key: string): Promise<T> | null { const old = this.#m.get(key); return old && old.until > Date.now() ? old.v as Promise<T> : null; }
   /** Everything whose key begins so. One still on its way is forgotten too: it may have read what was there before. */
   drop(...starts: string[]) { for (const k of this.#m.keys()) if (starts.some((s) => k.startsWith(s))) this.#m.delete(k); }
 }

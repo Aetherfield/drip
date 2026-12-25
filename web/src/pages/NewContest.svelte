@@ -10,6 +10,7 @@
   import Stepper from '../lib/Stepper.svelte';
   import { dur, shake, unfold } from '../lib/motion';
   import { api, ApiError, loginUrl, money, toCents } from '../lib/api';
+  import Field, { heavy } from '../lib/Field.svelte';
   import Seg from '../lib/Seg.svelte';
   import Md from '../lib/Md.svelte';
   import { bytesOf } from '../lib/contest';
@@ -20,23 +21,27 @@
   const was = (() => { try { return JSON.parse(localStorage.getItem(KEY) ?? 'null'); } catch { return null; } })() as { title: string; statement: string; tests: Test[] } | null;
   let title = $state(was?.title ?? ''), statement = $state(was?.statement ?? '');
   let tests = $state<Test[]>(was?.tests ?? [{ in: '', out: '', show: true }, { in: '', out: '', show: false }]);
-  $effect(() => { const s = JSON.stringify({ title, statement, tests }); const h = setTimeout(() => { try { localStorage.setItem(KEY, s); } catch {} }, 500); return () => clearTimeout(h); });
+  // Megabytes of tests do not fit in there, and to write them out at every key would be slow.
+  $effect(() => {
+    const now = { title, statement, tests: tests.map((x) => ({ in: x.in, out: x.out, show: x.show })) };
+    const h = setTimeout(() => { const small = now.tests.reduce((n, x) => n + x.in.length + x.out.length, 0) < 1_000_000; try { localStorage.setItem(KEY, JSON.stringify(small ? now : { title, statement, tests: null })); } catch {} }, 700);
+    return () => clearTimeout(h);
+  });
   let view = $state<'write' | 'look'>('write');
   // Open for typing. What was imported stays folded, or a hundred of them would be a mile of boxes.
   let unfolded = $state.raw(untrack(() => new Set<Test>(tests.length <= 4 ? tests : [])));
   const fold = (x: Test) => { const s = new Set(unfolded); s.has(x) ? s.delete(x) : s.add(x); unfolded = s; };
-  const blank = (x: Test) => !x.in.trim() && !x.out.trim();
-  const short = (s: string) => { const l = s.trimStart().slice(0, 60).split('\n')[0]; return l + (s.trim().length > l.length ? '…' : ''); };
+  const some = (s: string) => /\S/.test(s);
+  const blank = (x: Test) => !some(x.in) && !some(x.out);
+  const short = (s: string) => { const h = s.slice(0, 300).trim(), l = h.slice(0, 60).split('\n')[0]; return l + (h.length > l.length ? '…' : ''); };
 
   let importing = $state(false), pasted = $state(''), said = $state(''), wrong = $state(false), over = $state(false), many = $state(false);
   let picker = $state<HTMLInputElement>();
   const say = (s: string, bad = false) => { said = s; wrong = bad; };
   function take({ tests: found, odd }: Read) {
-    const fits = found.filter((x) => bytesOf(x.in) <= MAX_TEST && bytesOf(x.out) <= MAX_TEST && x.out.trim()), had = tests.filter((x) => !blank(x));
+    const fits = found.filter((x) => bytesOf(x.in) <= MAX_TEST && bytesOf(x.out) <= MAX_TEST && some(x.out)), had = tests.filter((x) => !blank(x));
     const add = fits.slice(0, MAX_TESTS - had.length), notes: string[] = [];
     if (!add.length && !found.length) { say(odd.length ? t('没有配成对的文件。要像 1.in 和 1.out 这样') : t('里面没有用例'), true); return; }
-    // Somebody has to see one, or nobody knows what the input looks like.
-    if (add.length && ![...had, ...add].some((x) => x.show)) add[0].show = true;
     many = true; tests = [...had, ...add]; setTimeout(() => (many = false));
     unfolded = new Set(); pasted = '';
     if (found.length > fits.length) notes.push(t('{0} 个太大或者没有输出，没要', found.length - fits.length));
@@ -47,9 +52,9 @@
   async function files(list: Iterable<File> | null | undefined) {
     if (!list) return;
     try { take(await read(list)); }
-    catch (x) { say(x instanceof Bad ? { zip: t('这个 zip 打不开'), big: t('文件太大了，解压后最多 8 MB'), json: t('这个 JSON 认不出来') }[x.code] : t('文件没读出来，再试一次'), true); }
+    catch (x) { say(x instanceof Bad ? { zip: t('这个 zip 打不开'), big: t('文件太大了'), json: t('这个 JSON 认不出来') }[x.code] : t('文件没读出来，再试一次'), true); }
   }
-  const typed = () => { const r = paste(pasted); r ? take({ tests: r, odd: [] }) : say(t('认不出来，看看格式'), true); };
+  const typed = (s = pasted) => { const r = paste(s); r ? take({ tests: r, odd: [] }) : say(t('认不出来，看看格式'), true); };
 
   let score = $state<'short' | 'fuel'>('short');
   let total = $state('10'), count = $state(3), split = $state<'steps' | 'even'>('steps');
@@ -70,14 +75,14 @@
     open === false ? t('判题机现在不在线，发不了')
     : !title.trim() ? t('起个名字')
     : !statement.trim() ? t('写一下题目')
-    : tests.some((x) => !x.out.trim()) ? t('每个用例都要有输出')
-    : size > MAX_ALL ? t('用例加起来最多 512 KB')
-    : tests.some((x) => bytesOf(x.in) > MAX_TEST || bytesOf(x.out) > MAX_TEST) ? t('一个输入或输出最多 64 KB')
+    : tests.some((x) => !some(x.out)) ? t('每个用例都要有输出')
+    : size > MAX_ALL ? t('用例加起来最多 8 MB')
+    : tests.some((x) => bytesOf(x.in) > MAX_TEST || bytesOf(x.out) > MAX_TEST) ? t('一个输入或输出最多 4 MB')
     : !(cents > 0) ? t('先填个总额')
     : cents < count ? t('每名至少 0.01')
     : cents > bal ? t('雨额不够，还差 {0}', money(cents - bal))
     : topic.trim() && !topicId ? t('帖子链接认不出来') : '');
-  const hint = $derived(!problem && tests.every((x) => x.show) ? t('用例全公开的话，别人直接把答案写死就能过。') : '');
+  const hint = $derived(!problem && tests.every((x) => x.show) ? t('用例全公开的话，别人直接把答案写死就能过。') : !problem && !tests.some((x) => x.show) ? t('用例全不公开的话，别人看不到例子。') : '');
 
   let busy = $state(false), err = $state(''), last = { form: '', id: '' };
   let button = $state<HTMLButtonElement>();
@@ -85,10 +90,10 @@
     e.preventDefault();
     if (problem || busy) return;
     busy = true; err = '';
-    const body = { title: title.trim(), statement, tests, score, total: money(cents), count, even: split === 'even', ttlHours: Number(ttl), minLevel: Number(level), public: pub, topicId }, form = JSON.stringify(body);
+    const tail = JSON.stringify(tests), body = { title: title.trim(), statement, score, total: money(cents), count, even: split === 'even', ttlHours: Number(ttl), minLevel: Number(level), public: pub, topicId }, form = JSON.stringify(body) + tail;
     if (form !== last.form) last = { form, id: crypto.randomUUID() };
     try {
-      const r = await api<{ code: string }>('/contests', { body: { ...body, requestId: last.id } });
+      const r = await api<{ code: string }>('/contests', { body: { ...body, requestId: last.id }, tail });
       try { localStorage.removeItem(KEY); } catch {}
       refreshMe(); go(`/r/${r.code}`);
     } catch (x) {
@@ -113,6 +118,7 @@
         {:else}<div class="look">{#if statement.trim()}<Md text={statement} />{:else}<span class="footnote">{t('还没写')}</span>{/if}</div>{/if}
       </div>
       <div class="head"><h2 class="section-head">{t('用例')} <span class="footnote num">{tests.length}</span></h2><span class="grow"></span>
+        {#if tests.length > 2}<button type="button" class="small" onclick={() => { const on = !tests.some((x) => x.show); for (const x of tests) x.show = on; }}>{tests.some((x) => x.show) ? t('全不公开') : t('全公开')}</button>{/if}
         {#if tests.length > 4}<button type="button" class="small" onclick={() => { many = true; tests = [{ in: '', out: '', show: true }]; unfolded = new Set(tests); say(''); setTimeout(() => (many = false)); }}>{t('清空')}</button>{/if}
         <button type="button" class="small" aria-expanded={importing} onclick={() => (importing = !importing)}>{t('批量导入')}</button></div>
       {#if importing}
@@ -120,8 +126,8 @@
         <div class={['group drops', { over }]} transition:slide={unfold()} ondragover={(e) => { e.preventDefault(); over = true; }} ondragleave={() => (over = false)} ondrop={(e) => { e.preventDefault(); over = false; files(e.dataTransfer?.files); }}>
           <button type="button" class="row" onclick={() => picker!.click()}><Tile icon="plus" tint="#007aff" /><span class="grow two"><span>{t('选文件，或者拖进来')}</span><span class="footnote">{t('一堆 1.in 1.out，或者 zip、JSON')}</span></span></button>
           <input type="file" multiple hidden bind:this={picker} onchange={(e) => { files([...(e.currentTarget.files ?? [])]); e.currentTarget.value = ''; }} />
-          <textarea class="code" rows="10" bind:value={pasted} aria-label={t('粘贴用例')} placeholder={t('或者粘贴：\n\n1 2\n---\n3\n===\n5 6\n---\n11')} spellcheck="false" autocapitalize="off"></textarea>
-          {#if pasted.trim()}<div class="row" transition:slide={unfold()}><span class="grow"></span><button type="button" class="small go" onclick={typed}>{t('导入')}</button></div>{/if}
+          <textarea class="code" rows="10" bind:value={pasted} aria-label={t('粘贴用例')} placeholder={t('或者粘贴：\n\n1 2\n---\n3\n===\n5 6\n---\n11')} spellcheck="false" autocapitalize="off" onpaste={(e) => { const s = e.clipboardData?.getData('text/plain') ?? ''; if (heavy(s)) { e.preventDefault(); typed(pasted + s); } }}></textarea>
+          {#if pasted.trim()}<div class="row" transition:slide={unfold()}><span class="grow"></span><button type="button" class="small go" onclick={() => typed()}>{t('导入')}</button></div>{/if}
         </div>
       {/if}
       {#if said}<p class={['footnote under tight', { bad: wrong }]} role="status">{said}</p>{/if}
@@ -129,7 +135,7 @@
         <div class="group test" transition:slide={many ? { duration: 0 } : unfold()}>
           <div class="row"><button type="button" class="open" aria-expanded={unfolded.has(x)} onclick={() => fold(x)}><span class="num">{t('第 {0} 个', i + 1)}</span>{#if !unfolded.has(x)}<span class="footnote code">{short(x.in) || t('（空）')} → {short(x.out) || '?'}</span>{/if}</button><label class="pub"><span class="footnote">{x.show ? t('公开') : t('不公开')}</span><input type="checkbox" class="switch" bind:checked={x.show} aria-label={t('公开')} /></label>
             {#if tests.length > 1}<button type="button" class="del" aria-label={t('删掉')} onclick={() => (tests = tests.filter((y) => y !== x))}><Icon icon="xmark" size={14} /></button>{/if}</div>
-          {#if unfolded.has(x)}<div class="io" transition:slide={many ? { duration: 0 } : unfold()}><textarea class="code" rows="3" bind:value={x.in} aria-label={t('输入')} placeholder={t('输入')} spellcheck="false" autocapitalize="off"></textarea><textarea class="code" rows="3" bind:value={x.out} aria-label={t('输出')} placeholder={t('应该输出')} spellcheck="false" autocapitalize="off"></textarea></div>{/if}
+          {#if unfolded.has(x)}<div class="io" transition:slide={many ? { duration: 0 } : unfold()}><Field bind:value={x.in} label={t('输入')} placeholder={t('输入')} /><Field bind:value={x.out} label={t('输出')} placeholder={t('应该输出')} /></div>{/if}
         </div>
       {/each}
       {#if tests.length < MAX_TESTS}<button type="button" class="btn btn-plain add" onclick={() => { tests.push({ in: '', out: '', show: false }); fold(tests.at(-1)!); }}><Icon icon="plus" size={14} /> {t('加一个')}</button>{/if}
@@ -169,8 +175,8 @@
   textarea.code { font-family: var(--code); font-size: 14px; white-space: pre; }
   @media (max-width: 879px) { textarea.code { font-size: 16px; } }
   .test { margin-bottom: 12px; }
-  .io { display: grid; grid-template-columns: 1fr 1fr; }
-  .io textarea + textarea { border-left: 0.5px solid var(--sep); }
+  .io { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); border-top: 0.5px solid var(--sep); }
+  .io > :global(* + *) { border-left: 0.5px solid var(--sep); }
   .pub { display: flex; align-items: center; gap: 10px; }
   .del { width: 34px; height: 34px; margin-right: -8px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; color: var(--label2); background: var(--fill); }
   .add { width: 100%; gap: 8px; }

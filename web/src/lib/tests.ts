@@ -1,7 +1,7 @@
 // Many tests at once: pairs of files, a zip of them, JSON, or pasted text.
 export type Test = { in: string; out: string; show: boolean };
 export type Read = { tests: Test[]; /** Files with no partner, or that are no text. */ odd: string[] };
-export const MAX_TESTS = 100, MAX_TEST = 65536, MAX_ALL = 524288;
+export const MAX_TESTS = 100, MAX_TEST = 4_000_000, MAX_ALL = 8_000_000;
 type File_ = { name: string; data: Uint8Array };
 
 const text = (d: Uint8Array) => new TextDecoder('utf-8', { fatal: true }).decode(d).replace(/\r\n?/g, '\n');
@@ -16,7 +16,6 @@ function half(name: string): { key: string; side: 'in' | 'out' | null } {
   return { key: side ? key.replace(/[._-]+(?=\/|$)/g, '').replace(/(^|\/)[._-]+/g, '$1').replace(/\/+/g, '/').replace(/^\/|\/$/g, '') : path, side };
 }
 const natural = new Intl.Collator('en', { numeric: true }).compare;
-const SAMPLE = /(?:^|[^a-z])(?:samples?|examples?)(?:[^a-z]|$)|样例|例子/i;
 
 export function pair(files: File_[]): Read {
   const by = new Map<string, { in?: File_; out?: File_ }>(), odd: string[] = [], bare: { key: string; f: File_ }[] = [];
@@ -30,7 +29,7 @@ export function pair(files: File_[]): Read {
   const tests: Test[] = [];
   for (const [, p] of [...by].sort((a, b) => natural(a[0], b[0]))) {
     if (!p.in || !p.out) { odd.push((p.in ?? p.out)!.name); continue; }
-    try { tests.push({ in: text(p.in.data), out: text(p.out.data), show: SAMPLE.test(p.in.name) }); } catch { odd.push(p.in.name); }
+    try { tests.push({ in: text(p.in.data), out: text(p.out.data), show: false }); } catch { odd.push(p.in.name); }
   }
   return { tests, odd };
 }
@@ -56,7 +55,7 @@ export function paste(s: string): Test[] | null {
   return out.length ? out : null;
 }
 
-const MAX_FILES = 1000, MAX_ZIP = 8 << 20;
+const MAX_FILES = 1000, MAX_ZIP = 32 << 20;
 export class Bad extends Error { code: 'zip' | 'big' | 'json'; constructor(code: Bad['code']) { super(code); this.code = code; } }
 /** The files of a zip, by its directory. The browser does the inflating. */
 export async function unzip(d: Uint8Array): Promise<File_[]> {

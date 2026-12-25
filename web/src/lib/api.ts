@@ -2,7 +2,7 @@ export class ApiError extends Error {
   constructor(public status: number, public code: string, /** The whole answer. */ public data?: unknown) { super(code); }
 }
 
-type Init = { method?: string; body?: unknown };
+type Init = { method?: string; body?: unknown; /** JSON of its own, on the line after the body. */ tail?: string };
 /** The UI preview (/ui/…, see demo/): the real pages, answered from memory instead of by the server. */
 export const demo = {
   on: /^\/ui\/./.test(location.pathname),
@@ -11,11 +11,11 @@ export const demo = {
 };
 
 export async function api<T>(path: string, init?: Init): Promise<T> {
-  if (demo.on) return structuredClone(await demo.answer(init?.method ?? (init?.body ? 'POST' : 'GET'), path, init?.body)) as T;
+  if (demo.on) return structuredClone(await demo.answer(init?.method ?? (init?.body ? 'POST' : 'GET'), path, init?.tail ? { ...(init.body as object), tests: JSON.parse(init.tail) } : init?.body)) as T;
   const res = await fetch(`/api${path}`, {
     method: init?.method ?? (init?.body ? 'POST' : 'GET'),
     headers: init?.body ? { 'Content-Type': 'application/json' } : undefined,
-    body: init?.body ? JSON.stringify(init.body) : undefined,
+    body: init?.body ? JSON.stringify(init.body) + (init.tail ? `\n${init.tail}` : '') : undefined,
     credentials: 'same-origin',
   });
   const data = await res.json().catch(() => ({}));

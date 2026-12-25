@@ -11,7 +11,7 @@ test('用例导入: files find their partners under every usual name', () => {
     assert.deepEqual(r, { tests: [{ in: a, out: b, show: false }], odd: [] }, a);
   }
   const r = keys(['10.in', '10.out', '2.in', '2.out', 'main.cpp', '3.in', 'sample1.in', 'sample1.out', 'margin.txt']);
-  assert.deepEqual(r.tests.map((x) => [x.in, x.show]), [['2.in', false], ['10.in', false], ['sample1.in', true]]);
+  assert.deepEqual(r.tests.map((x) => [x.in, x.show]), [['2.in', false], ['10.in', false], ['sample1.in', false]]);
   assert.deepEqual(r.odd.sort(), ['3.in', 'main.cpp', 'margin.txt']);
   assert.deepEqual(pair([{ name: '1.in', data: new Uint8Array([255, 254, 0]) }, f('1.out', 'x')]).odd, ['1.in']);
 });
@@ -32,7 +32,7 @@ import zipfile,sys
 z=zipfile.ZipFile(sys.argv[1]+'/a.zip','w',zipfile.ZIP_DEFLATED)
 z.writestr('题/1.in','1 2\\n'*50);z.writestr('题/1.out','3\\n');z.writestr('__MACOSX/题/._1.in','x');z.writestr('题/.DS_Store','x')
 z.writestr(zipfile.ZipInfo('题/2.in'),'stored');z.writestr('题/2.out','ok');z.close()
-z=zipfile.ZipFile(sys.argv[1]+'/b.zip','w',zipfile.ZIP_DEFLATED);z.writestr('1.in',b'0'*(20<<20));z.close()`, dir]);
+z=zipfile.ZipFile(sys.argv[1]+'/b.zip','w',zipfile.ZIP_DEFLATED);z.writestr('1.in',b'0'*(40<<20));z.close()`, dir]);
   const zip = (n: string) => new Uint8Array(fs.readFileSync(path.join(dir, n)));
   const r = await read([new File([zip('a.zip')], 'a.zip')]);
   assert.deepEqual(r.tests.map((x) => [x.in.length, x.out]), [[200, '3\n'], [6, 'ok']]);

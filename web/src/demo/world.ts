@@ -42,7 +42,7 @@ export const done = (both = false): Partial<Packet> => ({
 });
 const race = (over: Partial<Contest> = {}): Contest => ({
   statement: '给你一行字，判断它是不是**回文**。\n\n- 只看字母和数字，不分大小写\n- 是就输出 `yes`，不是就输出 `no`\n\n| 用例 | 最长 |\n|---|---|\n| 前 4 个 | 100 |\n| 后 4 个 | 100000 |', score: 'short', tests: 8,
-  samples: [{ in: 'A man, a plan, a canal: Panama', out: 'yes' }, { in: 'drip', out: 'no' }], prizes: ['15.00', '10.00', '5.00'], settled: false, waiting: 1, people: 7, judge: true, left: 47,
+  samples: [{ n: 1, in: 'A man, a plan, a canal: Panama', out: 'yes', cut: false }, { n: 2, in: 'drip', out: 'no', cut: false }], prizes: ['15.00', '10.00', '5.00'], settled: false, waiting: 1, people: 7, judge: true, left: 47,
   board: [
     { id: 'e1', place: 1, username: kite.username, avatar: kite.avatar, lang: 'js', points: 61, at: ago(12), amount: '15.00' }, { id: 'e2', place: 2, username: me.username, avatar: me.avatar, lang: 'js', points: 74, at: ago(9), amount: '10.00' },
     { id: 'e3', place: 3, username: dou.username, avatar: dou.avatar, lang: 'cpp', points: 142, at: ago(31), amount: '5.00' }, { id: 'e4', place: 4, username: lan.username, avatar: lan.avatar, lang: 'rust', points: 188, at: ago(40), amount: null },
@@ -125,7 +125,7 @@ const RULES: Rule[] = [
   ['GET', /^\/admin\/judges$/, (w) => w.judges],
   ['POST', /^\/admin\/judges\/(.+)$/, (w, [, id], b) => { if (b.on) Object.assign(w.judges.items.find((j) => j.id === id)!, { pair: null, online: true }); else w.judges.items = w.judges.items.filter((j) => j.id !== id); return {}; }],
   ['GET', /^\/contests\/open$/, () => ({ open: true })],
-  ['POST', /^\/contests$/, (w, _, b) => { Object.assign(w, contest({ title: b.title, total: b.total, count: b.count, isSender: true, sender: me }, { statement: b.statement, score: b.score, tests: b.tests.length, samples: b.tests.filter((x: any) => x.show), prizes: Array(b.count).fill((b.total / b.count).toFixed(2)), board: [], mine: [], people: 0 })); return { code: CODE }; }],
+  ['POST', /^\/contests$/, (w, _, b) => { Object.assign(w, contest({ title: b.title, total: b.total, count: b.count, isSender: true, sender: me }, { statement: b.statement, score: b.score, tests: b.tests.length, samples: b.tests.map((x: any, i: number) => ({ ...x, n: i + 1, cut: false })).filter((x: any) => x.show), prizes: Array(b.count).fill((b.total / b.count).toFixed(2)), board: [], mine: [], people: 0 })); return { code: CODE }; }],
   ['GET', /^\/contests\/\w+$/, (w) => w.contest],
   ['GET', /^\/contests\/\w+\/entries\/.+$/, () => ({ source: "s=input.toLowerCase().match(/\\w/g)\nprint(s+''==s.reverse()?'yes':'no')" })],
   ['POST', /^\/contests\/\w+\/entries$/, (w, _, b) => {

@@ -1267,7 +1267,7 @@ test('随机立减: only at picked shops, once a day for a person, out of one pu
 test('比代码: ranks by score, pays the places once, gives the rest back, and leaves the sender out', { skip: !sql }, async () => {
   const db = sql!;
   const { sendPacket } = await import('../worker/tokens.ts');
-  const { boardOf, createContest, enter, entryDone, hello, judgeOf, nextEntry, prizes, readContest, settleContests } = await import('../worker/contest.ts');
+  const { BadTests, boardOf, createContest, enter, entryDone, hello, judgeOf, nextEntry, prizes, readContest, settleContests } = await import('../worker/contest.ts');
   const { closePacket } = await import('../worker/core.ts');
   const BOSS = 7000, [a, b, c, d, e] = [7001, 7002, 7003, 7004, 7005];
   for (const i of [BOSS, a, b, c, d, e]) await upsertUser(db, user(i));
@@ -1278,15 +1278,20 @@ test('比代码: ranks by score, pays the places once, gives the rest back, and 
     assert.equal(p.reduce((x, y) => x + y, 0), t); assert.equal(p.length, n);
     assert.ok(p.every((x, i) => x >= 1 && (!i || x <= p[i - 1])), `${p}`);
   }
-  assert.equal(readContest({ statement: 'x', score: 'short', tests: [{ in: '', out: ' ' }] }), null, 'a test wants an answer');
-  const contest = readContest({ statement: 'a+b', score: 'short', tests: [{ in: '1 2', out: '3', show: true }, { in: '5 5', out: '10' }] })!;
-  const make = async (id: string, total = 12_00, count = 3) => {
-    const r = await sendPacket(db, { senderId: BOSS, kind: 'code', title: '比', total, count, passwords: [], public: false, openAt: null, ttlHours: 1 }, { request: { id, body: { id } }, make: (t, p) => createContest(t, p, contest, false, 0) });
+  const contest = readContest({ statement: 'a+b', score: 'short' }, JSON.stringify([{ in: '1 2', out: '3', show: true }, { in: '5 5', out: '10' }]))!;
+  const make = async (id: string, total = 12_00, count = 3, tests = contest.tests) => {
+    const r = await sendPacket(db, { senderId: BOSS, kind: 'code', title: '比', total, count, passwords: [], public: false, openAt: null, ttlHours: 1 }, { request: { id, body: { id } }, make: (t, p) => createContest(t, p, { ...contest, tests }, false, 0) });
     assert.ok(r.ok); return r.code;
   };
   const code = await make('contest-1');
   assert.equal(await make('contest-1'), code, 'sent twice: one');
   assert.equal(await balanceOf(db, BOSS), 88_00);
+  const one = { in: '1', out: '1' };
+  for (const [i, bad] of [[{ in: '', out: ' ' }], [], [{ in: 1, out: '1' }], [{ in: '1' }], {}, null, Array(101).fill(one), [{ in: 'x'.repeat(4_000_001), out: '1' }], [{ in: '\0', out: '1' }], Array(3).fill({ in: 'x'.repeat(3_000_000), out: '1' })].entries())
+    await assert.rejects(make(`contest-bad-${i}`, 1_00, 1, JSON.stringify(bad)), BadTests, `${i}`);
+  await assert.rejects(make('contest-bad-x', 1_00, 1, '[{'), BadTests);
+  assert.equal(await balanceOf(db, BOSS), 88_00, 'and none of them cost anything');
+  assert.deepEqual((await db`select c.total, c.samples from contests c join packets p on p.id = c.packet_id where p.code = ${code}`)[0], { total: 2, samples: [{ n: 1, in: '1 2', out: '3', cut: false }] });
   assert.equal((await grab(db, code, a)).ok, false, 'nobody grabs a prize');
 
   // Machines: unknown until let in.
@@ -1300,7 +1305,7 @@ test('比代码: ranks by score, pays the places once, gives the rest back, and 
   // One waiting at a time, however often one taps.
   const taps = await Promise.all([1, 2, 3, 4].map(() => enter(db, code, a, 'js', 'print(1)')));
   assert.equal(taps.filter((x) => x.ok).length, 1);
-  const judge = async (r: object, who = J) => { const x = await nextEntry(db, who); assert.ok(x); assert.equal(x.tests.length, 2); return entryDone(db, who, { id: x.id, ...r }); };
+  const judge = async (r: object, who = J) => { const x = await nextEntry(db, who); assert.ok(x); assert.equal(JSON.parse(x.tests!).length, 2); return entryDone(db, who, { id: x.id, ...r }); };
   assert.ok(await judge({ passed: 1, why: 'wrong' }));
   assert.equal(await nextEntry(db, J), null);
   const say = async (u: number, source: string, r: object = { passed: 2, fuel: 500 }) => { assert.ok((await enter(db, code, u, 'js', source)).ok); await judge(r); };

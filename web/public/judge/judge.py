@@ -1,13 +1,15 @@
 """The judge machine of Drip. Waits for word over a WebSocket, fetches entries, has each judged in a box (box.py) and sends
 back how it did. It only ever calls out: nothing listens on the network here."""
-import asyncio, json, os, socket, time, urllib.error, urllib.request
+import asyncio, gzip, json, os, socket, time, urllib.error, urllib.request
 import websockets
+from collections import OrderedDict
+from threading import Lock
 
 URL = os.environ.get('DRIP_URL', 'https://drip.abnt.it')
 KEY = open(os.environ.get('DRIP_KEY', '/etc/drip-judge/key')).read().strip()
 BOX = '/run/drip-judge/box.sock'
 AT_ONCE = max(1, min(2, os.cpu_count() or 1))
-HEAD = {'Authorization': 'Bearer ' + KEY, 'User-Agent': 'drip-judge/1', 'Content-Type': 'application/json'}
+HEAD = {'Authorization': 'Bearer ' + KEY, 'User-Agent': 'drip-judge/2', 'Content-Type': 'application/json'}
 
 
 def log(*a):
@@ -21,12 +23,32 @@ def call(path, body):
         return json.loads(raw) if raw else None
 
 
-def box(job):
+TESTS, KEEP, lock = OrderedDict(), 48 << 20, Lock()
+
+
+def tests_of(contest):
+    """The JSON of a contest's tests, fetched once. They cannot change."""
+    with lock:
+        if contest in TESTS:
+            TESTS.move_to_end(contest)
+            return TESTS[contest]
+        r = urllib.request.Request(URL + '/api/judge/tests/' + contest, headers={**HEAD, 'Accept-Encoding': 'gzip'})
+        with urllib.request.urlopen(r, timeout=60) as a:
+            raw = a.read()
+            if a.headers.get('Content-Encoding') == 'gzip':
+                raw = gzip.decompress(raw)
+        TESTS[contest] = raw = raw.replace(b'\n', b' ')
+        while len(TESTS) > 1 and sum(map(len, TESTS.values())) > KEEP:
+            TESTS.popitem(last=False)
+        return raw
+
+
+def box(job, tests):
     """One connection is one box. If it dies without a word, it was the entry that killed it."""
     with socket.socket(socket.AF_UNIX) as s:
         s.settimeout(200)
         s.connect(BOX)
-        s.sendall(json.dumps({k: job[k] for k in ('lang', 'source', 'tests')}).encode() + b'\n')
+        s.sendall(json.dumps({k: job[k] for k in ('lang', 'source')}).encode()[:-1] + b', "tests": ' + tests + b'}\n')
         raw = b''
         while not raw.endswith(b'\n'):
             x = s.recv(65536)
@@ -41,11 +63,12 @@ def box(job):
 
 def one():
     """Judge one entry. False: there was none."""
-    job = call('next', {})
+    job = call('next', {'v': 2})
     if not job:
         return False
     try:
-        r = box(job)
+        tests = tests_of(job['contest'])
+        r = box(job, tests)
     except OSError as e:
         # The box itself is out of order. Say nothing: after five minutes it is given out again.
         log('box', e)

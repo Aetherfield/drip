@@ -102,7 +102,8 @@
       <div class="group text"><Md text={c.statement} /></div>
       {#each c.samples as s, i}
         <h2 class="section-head">{c.samples.length > 1 ? t('例子 {0}', i + 1) : t('例子')}</h2>
-        <div class="group io"><div><span class="footnote">{t('输入')}</span><pre class="code copy">{s.in || t('（空）')}</pre></div><div><span class="footnote">{t('输出')}</span><pre class="code copy">{s.out}</pre></div></div>
+        <div class="group io"><div><span class="footnote">{t('输入')}</span><pre class="code copy">{s.in || t('（空）')}</pre></div><div><span class="footnote">{t('输出')}</span><pre class="code copy">{s.out}</pre></div>
+          {#if s.cut}<p class="whole footnote"><span class="grow">{t('太长了，这里只有开头')}</span>{#each ['in', 'out'] as x}<a class="small" href={`/api/contests/${p.code}/samples/${s.n}/${x}`} download={`${s.n}.${x}`}>{t('下载 {0}', `${s.n}.${x}`)}</a>{/each}</p>{/if}</div>
       {/each}
       <p class="footnote under">{t('一共 {0} 个用例，{1} 个不公开。程序从标准输入读，往标准输出写。', c.tests, c.tests - c.samples.length)}</p>
       <div class="group"><button class="row" onclick={share}><Tile icon={copied ? 'check' : 'share'} tint={copied ? '#34c759' : '#007aff'} /><span class="grow">{copied ? t('链接已复制') : t('分享链接')}</span></button>
@@ -115,12 +116,12 @@
       {#if !ended && !p.over}
         <div class="group edit">
           <div class="row bar"><span class="grow">{t('写代码')}</span><Menu label={t('语言')} bind:value={lang} options={LANGS} /></div>
-          <Code bind:value={source} label={t('你的代码')} placeholder={lang === 'js' ? t('input 是全部输入，readline() 读一行，print() 输出') : t('粘贴或者直接写')} />
+          <Code bind:value={source} max={65536} ontoobig={() => (msg = t('代码最多 64 KB'))} label={t('你的代码')} placeholder={lang === 'js' ? t('input 是全部输入，readline() 读一行，print() 输出') : t('粘贴或者直接写')} />
           <div class="row bar"><span class="footnote grow num">{t('{0} 字节', bytesOf(source))}</span>
             {#if !session.me?.user}{#if !session.loading}<a class="btn btn-send" href={loginUrl()}>{t('登录后交')}</a>{/if}
             {:else}<button class="btn btn-send" bind:this={button} disabled={busy || pending || early || !source.trim() || p.tooLow || p.blocked || c.left === 0} onclick={submit}>{pending ? t('在判了') : t('交上去')}</button>{/if}</div>
         </div>
-        <p class={['footnote under', { bad: msg }]} role="status">{msg || (early ? t('还没开始') : p.tooLow ? ERR.level : p.blocked ? ERR.blocked : p.isSender ? t('你出的题，自己交只能试题，不上榜。') : !c.judge ? t('判题机现在不在线。可以先交，它回来就判。') : t('随便改，随便重交，只算最好的一份。截止以后榜上的代码会公开。'))}{#if lang === 'cpp'} {t('C++ 不能用异常。')}{/if}</p>
+        <p class={['footnote under', { bad: msg }]} role="status">{msg || (early ? t('还没开始') : p.tooLow ? ERR.level : p.blocked ? ERR.blocked : p.isSender ? t('你出的题，自己交只能试题，不上榜。') : !c.judge ? t('判题机现在不在线。可以先交，它回来就判。') : t('随便改，随便重交，只算最好的一份。截止以后榜上的代码会公开。'))}{#if lang === 'cpp'}{' '}{t('C++ 不能用异常。')}{/if}</p>
       {/if}
 
       {#if c.mine.length}
@@ -179,6 +180,8 @@
   .io > div { min-width: 0; padding: 12px 16px; }
   pre { margin: 6px 0 0; font-size: 14px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 420px; overflow: auto; }
   .aside { margin-left: 8px; }
+  .whole { grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; margin: 0; padding: 0 16px 14px; }
+  .whole .small { display: inline-flex; align-items: center; margin: 0; color: var(--label); }
   .under { margin: 8px 16px 20px; }
   .grow { flex: 1; min-width: 0; display: flex; flex-direction: column; }
   .num { font-variant-numeric: tabular-nums; }

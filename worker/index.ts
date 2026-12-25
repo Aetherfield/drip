@@ -1,5 +1,6 @@
 import { connect } from 'cloudflare:sockets';
 import { Hono, type Context } from 'hono';
+import { createHash } from 'node:crypto';
 import { getCookie, setCookie, deleteCookie } from 'hono/cookie';
 import postgres from 'postgres';
 import { addPasswords, adjust, balanceOf, closePacket, grab, kings, MAX_PASSWORDS, type King, mint, type NewPacket, pgArray, refundExpired, upsertUser } from './core.ts';
@@ -8,7 +9,7 @@ import { ban, banOf, block, blocksOf, unblock } from './blocks.ts';
 import { failWithdraw, finishWithdraw, createDeposit, epayVerify, feeOf, getMerchant, openSecret, payOut, queryOrder, reconcile, reserve, sealSecret, settleDeposit, startWithdraw, watchDeposits, collectOwed, giveBack, withdrawnToday, orderApp, rememberApp, today, type Merchant } from './credit.ts';
 import { createLdcPacket, forgetSecrets, grabLdc, payShare, retryPayouts } from './ldc.ts';
 import { appOf, createKey, newPid, newSecret, MAX_APPS, openDispute, withdrawDispute, refuseDispute, refundSilent, DISPUTE_DAYS, payOrder, pointsBalance, pointsQuery, pointsTransfer, readUrl, refundOrder, sendNotifies, submitOrder, wayBack } from './open.ts';
-import { boardOf, createContest, enter, entryDone, hello, judgeOf, judgesOnline, LANGS, MAX_ENTRIES, MAX_SOURCE, nextEntry, readContest, settleContests } from './contest.ts';
+import { BadTests, boardOf, createContest, enter, entryDone, hello, judgeOf, judgesOnline, LANGS, MAX_ENTRIES, MAX_SOURCE, nextEntry, readContest, settleContests, testsOf } from './contest.ts';
 import { readPromo, room } from './promo.ts';
 import { heldFor, namesOf, noticesFor, traceDisputes } from './trace.ts';
 import { DAILY, RELAY, sendLetters, writeLetters } from './letters.ts';
@@ -141,8 +142,17 @@ app.get('/api/judge/live', async (c) => {
   return c.env.ROOM.get(c.env.ROOM.idFromName(JUDGES)).fetch(c.req.raw);
 });
 app.post('/api/judge/next', async (c) => {
-  const e = await nextEntry(c.get('sql'), await needJudge(c));
-  return e ? c.json(e) : c.body(null, 204);
+  // Version 1 wants the tests every time; 2 fetches them once a contest. They are passed on as text, never parsed here.
+  const id = await needJudge(c), v2 = ((await body(c)) as { v?: unknown }).v === 2, e = await nextEntry(c.get('sql'), id, !v2);
+  if (!e) return c.body(null, 204);
+  const { tests, ...rest } = e;
+  return c.body(`${JSON.stringify(rest).slice(0, -1)}${tests === null ? '' : `,"tests":${tests}`}}`, 200, { 'Content-Type': 'application/json' });
+});
+app.get('/api/judge/tests/:id{[0-9a-f-]{36}}', async (c) => {
+  await needJudge(c);
+  const tests = await testsOf(c.get('sql'), c.req.param('id'));
+  if (tests === null) throw new HttpError(404, 'missing');
+  return c.body(tests, 200, { 'Content-Type': 'application/json' });
 });
 app.post('/api/judge/done', async (c) => {
   const id = await needJudge(c), sql = c.get('sql');
@@ -205,7 +215,9 @@ async function oops(c: C, status: number, kind: string, more: { detail?: string;
 }
 /** The JSON object sent, {} for anything else. Postgres cannot store a NUL, so one anywhere is refused here. */
 async function body(c: C): Promise<object> {
-  const raw = await c.req.text();
+  return parseBody(await c.req.text());
+}
+function parseBody(raw: string): object {
   // Not a \u0000 that is itself text, as in somebody's program.
   if (/(?<!\\)(?:\\\\)*\\u0000|\0/i.test(raw)) throw new HttpError(400, 'bad_input');
   try { const b = JSON.parse(raw); return b && typeof b === 'object' && !Array.isArray(b) ? b : {}; } catch { return {}; }
@@ -1095,8 +1107,11 @@ app.get('/api/contests/open', async (c) => c.json({ open: (await judgesOnline(c.
 app.post('/api/contests', async (c) => {
   const uid = needUser(c), sql = c.get('sql');
   if (c.get('token')) throw new HttpError(403, 'token_scope');
-  const b = (await body(c)) as Record<string, unknown>;
-  const contest = readContest(b), total = typeof b.total === 'string' ? parseAmount(b.total) : null, count = Number(b.count), even = b.even === true;
+  // One line of JSON, and after it that of the tests, which can be megabytes and is not parsed here.
+  if (Number(c.req.header('Content-Length') ?? 0) > 20_000_000) throw new HttpError(400, 'bad_input');
+  const raw = await c.req.text(), cut = raw.indexOf('\n'), b = parseBody(cut < 0 ? raw : raw.slice(0, cut)) as Record<string, unknown>;
+  const tests = cut < 0 ? JSON.stringify(b.tests ?? null) : raw.slice(cut + 1);
+  const contest = readContest(b, tests), total = typeof b.total === 'string' ? parseAmount(b.total) : null, count = Number(b.count), even = b.even === true;
   const title = typeof b.title === 'string' ? b.title.trim() : '', ttlHours = Number(b.ttlHours), minLevel = Number(b.minLevel ?? 0), topicId = b.topicId == null ? null : Number(b.topicId);
   if (!contest || !total || total > MAX_TOTAL || !Number.isInteger(count) || count < 1 || count > 100 || total < count || !title || [...title].length > 40 || !TTL_HOURS.includes(ttlHours)
       || ![0, 1, 2, 3, 4].includes(minLevel) || (topicId !== null && (!Number.isSafeInteger(topicId) || topicId <= 0)) || typeof b.requestId !== 'string' || !/^[A-Za-z0-9_-]{8,64}$/.test(b.requestId)) throw new HttpError(400, 'bad_input');
@@ -1104,12 +1119,12 @@ app.post('/api/contests', async (c) => {
   if (!(await judgesOnline(sql))) throw new HttpError(409, 'no_judge');
   const packet = { senderId: uid, kind: 'code', title, total, count, passwords: [] as string[], hint: null, public: b.public === true, openAt: null, ttlHours, topicId, minLevel, tokensOk: false } satisfies NewPacket;
   const made = await sendPacket(sql, packet, {
-    request: { id: b.requestId, body: { ...packet, contest, even } }, held: (t) => heldFor(t, uid),
+    request: { id: b.requestId, body: { ...packet, statement: contest.statement, score: contest.score, tests: createHash('sha256').update(tests).digest('hex'), even } }, held: (t) => heldFor(t, uid),
     make: async (t, p) => {
       await t`select 1 from wallets where user_id = ${uid} for update`;
       return createContest(t, p, contest, even, await heldFor(t, uid));
     },
-  });
+  }).catch((e) => { if (e instanceof BadTests) throw new HttpError(400, 'bad_input'); throw e; });
   if (!made.ok) {
     if (made.reason !== 'balance') throw new HttpError(409, made.reason);
     if (await banOf(sql, uid)) throw new HttpError(403, 'banned');
@@ -1122,8 +1137,8 @@ app.get('/api/contests/:code', async (c) => {
   // What cannot change is left out for a page that has it already.
   const uid = c.get('uid'), sql = c.get('sql'), code = c.req.param('code'), brief = c.req.query('brief') === '1';
   const get = async () => (await sql`
-    select p.id, p.expires_at <= now() as ended, p.refunded_at is not null as settled, p.sender_id, c.score, jsonb_array_length(c.tests) as total,
-      ${brief ? sql`null as statement, null` : sql`c.statement, (select coalesce(jsonb_agg(jsonb_build_object('in', x.t -> 'in', 'out', x.t -> 'out') order by x.n) filter (where (x.t ->> 'show')::boolean), '[]') from jsonb_array_elements(c.tests) with ordinality x(t, n))`} as samples,
+    select p.id, p.expires_at <= now() as ended, p.refunded_at is not null as settled, p.sender_id, c.score, c.total,
+      ${brief ? sql`null as statement, null as samples` : sql`c.statement, c.samples`},
       (select to_json(array_agg(amount order by idx)) from (select amount, idx from shares where packet_id = p.id order by idx limit 100) s) as prizes,
       (select count(*)::int from entries where packet_id = p.id and state <> 'done') as waiting, (select count(distinct user_id)::int from entries where packet_id = p.id) as people
     from packets p join contests c on c.packet_id = p.id where p.code = ${code}`)[0];
@@ -1145,6 +1160,13 @@ app.get('/api/contests/:code', async (c) => {
     board: board.map((r) => ({ id: r.id, place: Number(r.place), username: r.username, avatar: r.avatar, lang: r.lang, points: Number(r.points), at: r.created_at, amount: r.amount === null ? null : formatAmount(Number(r.amount)) })),
     mine: mine.map((e) => ({ id: e.id, lang: e.lang, bytes: e.bytes, state: e.state, passed: e.passed, total: e.total, fuel: e.fuel === null ? null : Number(e.fuel), why: e.why, detail: e.detail, at: e.created_at, ahead: e.ahead })),
   });
+});
+/** An open test in full; the page shows its beginning. */
+app.get('/api/contests/:code/samples/:n{[1-9][0-9]?[0-9]?}/:side{in|out}', async (c) => {
+  const n = Number(c.req.param('n')), side = c.req.param('side');
+  const [t] = await c.get('sql')`select c.tests -> ${n - 1}::int ->> ${side} as text from contests c join packets p on p.id = c.packet_id where p.code = ${c.req.param('code')} and c.tests -> ${n - 1}::int -> 'show' = 'true'`;
+  if (!t) throw new HttpError(404, 'missing');
+  return c.body(t.text, 200, { 'Content-Type': 'text/plain; charset=utf-8', 'Content-Disposition': `attachment; filename="${n}.${side}"`, 'X-Content-Type-Options': 'nosniff' });
 });
 /** One's own code at any time; everybody's best once it is over. */
 app.get('/api/contests/:code/entries/:id', async (c) => {

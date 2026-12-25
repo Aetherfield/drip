@@ -9,19 +9,19 @@ export const LANGS = ['c', 'cpp', 'rust', 'js'] as const;
 export type Lang = (typeof LANGS)[number];
 export type Test = { in: string; out: string; show: boolean };
 export type Score = 'short' | 'fuel';
-export type Contest = { statement: string; tests: Test[]; score: Score };
+export type Contest = { statement: string; tests: string; score: Score };
 export const MAX_SOURCE = 65536, MAX_TESTS = 100, MAX_ENTRIES = 50;
-/** One test's input or output, and all of them. */
-const MAX_TEST = 65536, MAX_ALL = 524288;
+/** Bytes of one test's input or output, and of all of them. */
+const MAX_TEST = 4_000_000, MAX_ALL = 8_000_000;
 const size = (s: string) => new TextEncoder().encode(s).length;
 
-export function readContest(v: any): Contest | null {
+/** `tests`: their JSON as it was sent. It can be megabytes, so it goes to Postgres unread, which checks it (createContest). */
+export function readContest(v: any, tests: string): Contest | null {
   const statement = typeof v?.statement === 'string' ? v.statement.trim() : '';
-  if (!statement || [...statement].length > 8000 || (v.score !== 'short' && v.score !== 'fuel') || !Array.isArray(v.tests) || !v.tests.length || v.tests.length > MAX_TESTS) return null;
-  const tests: Test[] = v.tests.map((x: any) => ({ in: String(x?.in ?? ''), out: String(x?.out ?? ''), show: x?.show === true }));
-  if (tests.some((x) => !x.out.trim() || size(x.in) > MAX_TEST || size(x.out) > MAX_TEST || /\0/.test(x.in + x.out)) || tests.reduce((n, x) => n + size(x.in) + size(x.out), 0) > MAX_ALL || /\0/.test(statement)) return null;
+  if (!statement || [...statement].length > 8000 || /\0/.test(statement) || (v.score !== 'short' && v.score !== 'fuel') || !tests || tests.length > MAX_ALL * 2 + 10_000) return null;
   return { statement, tests, score: v.score };
 }
+export class BadTests extends Error {}
 
 /** `even`: the same for each place. Otherwise the first of n gets n parts, the last one. */
 export function prizes(total: number, places: number, even: boolean): number[] {
@@ -35,14 +35,26 @@ export function prizes(total: number, places: number, even: boolean): number[] {
 /** Inside sendPacket's transaction: the 红包 with its prizes, and the contest. */
 export async function createContest(t: Sql, p: NewPacket, c: Contest, even: boolean, held: number) {
   const made = await createPacket(t, p, held, prizes(p.total, p.count, even));
-  if (made) await t`insert into contests (packet_id, statement, tests, score) values (${made.id}, ${c.statement}, ${JSON.stringify(c.tests)}::text::jsonb, ${c.score})`;
+  if (!made) return made;
+  const kept = await t`
+    insert into contests (packet_id, statement, tests, score) select ${made.id}, ${c.statement}, v.tests, ${c.score} from (
+      select jsonb_agg(jsonb_build_object('in', x -> 'in', 'out', x -> 'out', 'show', coalesce(x -> 'show' = 'true', false)) order by n) as tests, count(*) as n,
+        sum(octet_length(x ->> 'in') + octet_length(x ->> 'out')) as size,
+        bool_and(coalesce(jsonb_typeof(x -> 'in') = 'string' and jsonb_typeof(x -> 'out') = 'string' and x ->> 'out' ~ '\\S' and octet_length(x ->> 'in') <= ${MAX_TEST} and octet_length(x ->> 'out') <= ${MAX_TEST}, false)) as ok
+      from jsonb_array_elements(${c.tests}::text::jsonb) with ordinality e(x, n)) v
+    where v.ok and v.n between 1 and ${MAX_TESTS} and v.size <= ${MAX_ALL} returning 1`.catch((e) => {
+    // No JSON, no array, or a NUL in it.
+    if (['22P02', '22P05', '22023'].includes(e?.code)) throw new BadTests();
+    throw e;
+  });
+  if (!kept.length) throw new BadTests();
   return made;
 }
 
 export type Entered = { ok: true; id: string } | { ok: false; reason: 'missing' | 'expired' | 'not_open' | 'banned' | 'blocked' | 'level' | 'waiting' | 'too_many' };
 export async function enter(sql: Sql, code: string, uid: number, lang: Lang, source: string): Promise<Entered> {
   const [p] = await sql`
-    select p.id, p.open_at > now() as early, p.expires_at <= now() or p.refunded_at is not null as over, jsonb_array_length(c.tests) as total,
+    select p.id, p.open_at > now() as early, p.expires_at <= now() or p.refunded_at is not null as over, c.total,
       ${isBanned(sql, uid)} as banned, exists (select 1 from blocks b where b.owner_id = p.sender_id and b.user_id = ${uid}) as blocked,
       p.min_level > (select trust_level from users where id = ${uid}) as low,
       (select count(*)::int from entries where packet_id = p.id and user_id = ${uid}) as n
@@ -139,14 +151,17 @@ export async function judgeOf(sql: Sql, key: string): Promise<string | null> {
 export const judgesOnline = async (sql: Sql) => (await sql`select count(*)::int as n from judges where ok_at is not null and gone_at is null and seen_at > now() - ${ONLINE}::interval`)[0].n as number;
 
 /** The oldest one waiting, or one whose machine went silent. Three of those, and it is the entry's own fault. */
-export async function nextEntry(sql: Sql, judge: string) {
+export async function nextEntry(sql: Sql, judge: string, withTests = true) {
   await sql`update entries set state = 'done', why = 'broke', judged_at = now() where state = 'running' and tries >= 3 and leased_at < now() - ${LEASE}::interval`;
   const [e] = await sql`
     with n as (select id from entries where state = 'queued' or (state = 'running' and leased_at < now() - ${LEASE}::interval) order by created_at limit 1 for update skip locked)
     update entries e set state = 'running', judge_id = ${judge}, leased_at = now(), tries = tries + 1 from n, contests c
-    where e.id = n.id and c.packet_id = e.packet_id returning e.id, e.lang, e.source, c.tests`;
-  return e ? { id: e.id as string, lang: e.lang as Lang, source: e.source as string, tests: e.tests as Test[] } : null;
+    where e.id = n.id and c.packet_id = e.packet_id returning e.id, e.packet_id, e.lang, e.source, ${withTests ? sql`c.tests::text` : sql`null`} as tests`;
+  return e ? { id: e.id as string, contest: e.packet_id as string, lang: e.lang as Lang, source: e.source as string, tests: e.tests as string | null } : null;
 }
+
+/** Their JSON. A machine asks once for a contest and keeps them. */
+export const testsOf = async (sql: Sql, packetId: string) => ((await sql`select tests::text from contests where packet_id = ${packetId}`)[0]?.tests ?? null) as string | null;
 
 const WHYS = ['compile', 'wrong', 'fuel', 'time', 'memory', 'output', 'crash'];
 export async function entryDone(sql: Sql, judge: string, b: any): Promise<{ code: string; over: boolean } | null> {

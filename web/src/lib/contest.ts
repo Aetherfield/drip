@@ -5,7 +5,7 @@ export const langName = (l: Lang) => LANGS.find(([k]) => k === l)![1];
 export type Place = { id: string; place: number; username: string; avatar: string | null; lang: Lang; points: number; at: string; amount: string | null };
 export type Entry = { id: string; lang: Lang; bytes: number; state: 'queued' | 'running' | 'done'; passed: number; total: number; fuel: number | null; why: string | null; detail: string | null; at: string; ahead: number | null };
 export type Contest = {
-  statement: string; score: 'short' | 'fuel'; tests: number; samples: { in: string; out: string }[]; prizes: string[]; settled: boolean; waiting: number; people: number;
+  statement: string; score: 'short' | 'fuel'; tests: number; samples: { n: number; in: string; out: string; /** Longer than what is here. */ cut: boolean }[]; prizes: string[]; settled: boolean; waiting: number; people: number;
   judge: boolean; left: number | null; board: Place[]; mine: Entry[];
 };
 export const bytesOf = (s: string) => new TextEncoder().encode(s).length;

@@ -120,6 +120,9 @@ app.post('/epay/api.php', async (c) => {
   return c.json({ code: -1, msg: { missing: '订单不存在或没付过', amount: '只能全额退款，money 要等于原数量', balance: '你的雨额不够退' }[r] }, r === 'missing' ? 404 : 400);
 });
 
+// Pages from the afternoon of 2026-12-25 ask this over and over until they are refused. No database for them.
+app.use('/api/contests/:code', async (c, next) => { if (c.req.query('brief') === '1') return c.json({ error: 'reload' }, 410); await next(); });
+
 // The judge machines (contest.ts): their own key is the check.
 app.use('/api/judge/*', withDb);
 const bearerOf = (c: C) => /^Bearer (\S{1,200})$/.exec(c.req.header('Authorization') ?? '')?.[1] ?? '';
@@ -1135,7 +1138,7 @@ app.post('/api/contests', async (c) => {
 });
 app.get('/api/contests/:code', async (c) => {
   // What cannot change is left out for a page that has it already.
-  const uid = c.get('uid'), sql = c.get('sql'), code = c.req.param('code'), brief = c.req.query('brief') === '1';
+  const uid = c.get('uid'), sql = c.get('sql'), code = c.req.param('code'), brief = c.req.query('part') === '1';
   const get = async () => (await sql`
     select p.id, p.expires_at <= now() as ended, p.refunded_at is not null as settled, p.sender_id, c.score, c.total,
       ${brief ? sql`null as statement, null as samples` : sql`c.statement, c.samples`},

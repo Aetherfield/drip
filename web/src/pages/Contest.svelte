@@ -1,7 +1,7 @@
 <script lang="ts">
   // 比代码, for those who take part: what to write, a place to write it, how it did, and who leads.
   import { t, locale } from '../lib/i18n.svelte';
-  import { onMount } from 'svelte';
+  import { onMount, untrack } from 'svelte';
   import { flip } from 'svelte/animate';
   import { fly, slide } from 'svelte/transition';
   import { backOut } from 'svelte/easing';
@@ -30,9 +30,10 @@
   let last = 0;
   async function load() {
     const n = ++last;
-    try { const r = { ...c, ...(await api<Contest>(`/contests/${p.code}${c ? '?brief=1' : ''}`)) }; if (n !== last) return; const paid = r.settled && c && !c.settled; c = r; bad = false; if (paid) { reload(); refreshMe(); } } catch { bad = !c; }
+    try { const r = { ...c, ...(await api<Contest>(`/contests/${p.code}${c ? '?part=1' : ''}`)) }; if (n !== last) return; const paid = r.settled && c && !c.settled; c = r; bad = false; if (paid) { reload(); refreshMe(); } } catch { bad = !c; }
   }
-  $effect(() => { void tick; load(); });
+  // load() looks at `c` and then sets it: tracked, it would call itself for ever.
+  $effect(() => { void tick; untrack(load); });
   const ended = $derived(p.over || now >= +new Date(p.expiresAt));
   const pending = $derived(c?.mine.some((e) => e.state !== 'done') ?? false);
   onMount(() => {

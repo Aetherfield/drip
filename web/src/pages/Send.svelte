@@ -50,6 +50,8 @@
   let on = $state<Check[]>([]); // those the 站长 offers
   let checks = $state<Check[]>([]);
   onMount(async () => { try { on = (await api<{ on: Check[] }>('/checks')).on; } catch {} });
+  let canRace = $state(false);
+  onMount(async () => { try { canRace = (await api<{ open: boolean }>('/contests/open')).open; } catch {} });
   let busy = $state(false);
   let err = $state('');
 
@@ -124,6 +126,7 @@
     </div>
 
     <div class="col main">
+      {#if canRace}<div class="group" transition:slide={unfold()}><a class="row" href="/contest"><Tile icon="terminal" tint="#1c1c1e" /><span class="grow"><span>{t('比代码')}</span><span class="footnote">{t('出题，按名次发奖')}</span></span></a></div>{/if}
       <div class="group">
         <div class="row"><Tile icon="people" tint="#0a84ff" /><span class="k">{t('份数')}</span>
           <span class="grow"></span><Stepper less={t('少一份')} more={t('多一份')} onstep={step} atMin={count <= 1}>

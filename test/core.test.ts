@@ -1263,3 +1263,78 @@ test('随机立减: only at picked shops, once a day for a person, out of one pu
   assert.equal(netOf('s', '1.2.3.4'), netOf('s', '1.2.3.200')); assert.notEqual(netOf('s', '1.2.3.4'), netOf('s', '1.2.4.4'));
   assert.equal(netOf('s', '2408:8207:1:2:3:4:5:6'), netOf('s', '2408:8207:0001:2::9')); assert.notEqual(netOf('s', '2408:8207:1:2::1'), netOf('s', '2408:8207:1:3::1'));
 });
+
+test('比代码: ranks by score, pays the places once, gives the rest back, and leaves the sender out', { skip: !sql }, async () => {
+  const db = sql!;
+  const { sendPacket } = await import('../worker/tokens.ts');
+  const { boardOf, createContest, enter, entryDone, hello, judgeOf, nextEntry, prizes, readContest, settleContests } = await import('../worker/contest.ts');
+  const { closePacket } = await import('../worker/core.ts');
+  const BOSS = 7000, [a, b, c, d, e] = [7001, 7002, 7003, 7004, 7005];
+  for (const i of [BOSS, a, b, c, d, e]) await upsertUser(db, user(i));
+  await mint(db, BOSS, 100_00);
+
+  for (const [t, n, ev] of [[10_00, 3, false], [10_01, 3, true], [7, 7, false], [5, 3, false], [100_00, 100, false]] as const) {
+    const p = prizes(t, n, ev);
+    assert.equal(p.reduce((x, y) => x + y, 0), t); assert.equal(p.length, n);
+    assert.ok(p.every((x, i) => x >= 1 && (!i || x <= p[i - 1])), `${p}`);
+  }
+  assert.equal(readContest({ statement: 'x', score: 'short', tests: [{ in: '', out: ' ' }] }), null, 'a test wants an answer');
+  const contest = readContest({ statement: 'a+b', score: 'short', tests: [{ in: '1 2', out: '3', show: true }, { in: '5 5', out: '10' }] })!;
+  const make = async (id: string, total = 12_00, count = 3) => {
+    const r = await sendPacket(db, { senderId: BOSS, kind: 'code', title: '比', total, count, passwords: [], public: false, openAt: null, ttlHours: 1 }, { request: { id, body: { id } }, make: (t, p) => createContest(t, p, contest, false, 0) });
+    assert.ok(r.ok); return r.code;
+  };
+  const code = await make('contest-1');
+  assert.equal(await make('contest-1'), code, 'sent twice: one');
+  assert.equal(await balanceOf(db, BOSS), 88_00);
+  assert.equal((await grab(db, code, a)).ok, false, 'nobody grabs a prize');
+
+  // Machines: unknown until let in.
+  const key = 'a'.repeat(64);
+  assert.equal(await judgeOf(db, key), null);
+  const h = await hello(db, key, 'box'); assert.equal(h.state, 'waiting'); assert.match(h.pair!, /^\d{4}$/);
+  assert.equal((await hello(db, key, 'box')).pair, h.pair); assert.equal(await judgeOf(db, key), null);
+  await db`update judges set ok_at = now()`;
+  const J = (await judgeOf(db, key))!; assert.ok(J);
+
+  // One waiting at a time, however often one taps.
+  const taps = await Promise.all([1, 2, 3, 4].map(() => enter(db, code, a, 'js', 'print(1)')));
+  assert.equal(taps.filter((x) => x.ok).length, 1);
+  const judge = async (r: object, who = J) => { const x = await nextEntry(db, who); assert.ok(x); assert.equal(x.tests.length, 2); return entryDone(db, who, { id: x.id, ...r }); };
+  assert.ok(await judge({ passed: 1, why: 'wrong' }));
+  assert.equal(await nextEntry(db, J), null);
+  const say = async (u: number, source: string, r: object = { passed: 2, fuel: 500 }) => { assert.ok((await enter(db, code, u, 'js', source)).ok); await judge(r); };
+  await say(a, 'x'.repeat(50)); await say(b, 'x'.repeat(30)); await say(c, 'x'.repeat(30)); await say(a, 'x'.repeat(40)); await say(a, 'x'.repeat(45));
+  await say(BOSS, 'x'); await say(d, 'yy', { passed: 1, fuel: 5 });
+  assert.deepEqual((await boardOf(db, (await db`select id from packets where code = ${code}`)[0].id)).map((r) => [Number(r.user_id), Number(r.points), Number(r.amount)]), [[b, 30, 6_00], [c, 30, 4_00], [a, 40, 2_00]], 'the earlier of two equals; the sender and who did not pass are not there');
+  assert.equal(await closePacket(db, code, BOSS), 'entered');
+
+  // Not before the end; not while one is still being judged.
+  assert.deepEqual(await settleContests(db), []);
+  assert.ok((await enter(db, code, e, 'js', 'zzz')).ok);
+  await db`update packets set expires_at = now() - interval '1 second' where code = ${code}`;
+  assert.equal((await enter(db, code, d, 'js', 'late')).ok, false);
+  await refundExpired(db); assert.equal((await db`select refunded_at from packets where code = ${code}`)[0].refunded_at, null, 'the ordinary refund keeps off');
+  assert.deepEqual(await settleContests(db), []);
+  // Its machine dies; after a while another gets it.
+  assert.ok(await nextEntry(db, J)); assert.equal(await nextEntry(db, J), null);
+  await db`update entries set leased_at = now() - interval '6 minutes' where state = 'running'`;
+  const last = await judge({ passed: 2, fuel: 9 }); assert.equal(last!.over, true);
+  assert.deepEqual((await Promise.all([1, 2, 3].map(() => settleContests(db, code)))).flat(), [code]);
+  assert.deepEqual(await Promise.all([e, b, c, a, BOSS].map((u) => balanceOf(db, u))), [6_00, 4_00, 2_00, 0, 88_00]);
+  const kept = await db`select source, why from entries x join packets p on p.id = x.packet_id where p.code = ${code} and source <> ''`; assert.equal(kept.length, 4);
+
+  // Fewer pass than there are places: the rest comes back. Nobody entered: it may be taken back.
+  const two = await make('contest-2');
+  assert.ok((await enter(db, two, a, 'c', 'main')).ok); await judge({ passed: 2, fuel: 1 });
+  assert.equal(await entryDone(db, J, { id: '00000000-0000-0000-0000-000000000000', passed: 2, fuel: 1 }), null);
+  await db`update packets set expires_at = now() - interval '1 second' where code = ${two}`;
+  assert.deepEqual(await settleContests(db), [two]);
+  assert.equal(await balanceOf(db, a), 6_00); assert.equal(await balanceOf(db, BOSS), 82_00);
+  const three = await make('contest-3'); assert.equal(await closePacket(db, three, BOSS), 'ok'); assert.equal(await balanceOf(db, BOSS), 82_00);
+  // The machine never comes back: after a day it goes by what there is.
+  const four = await make('contest-4'); assert.ok((await enter(db, four, a, 'c', 'main')).ok);
+  await db`update packets set expires_at = now() - interval '25 hours' where code = ${four}`;
+  assert.deepEqual(await settleContests(db), [four]); assert.equal(await balanceOf(db, BOSS), 82_00);
+  await ledgerOk(db);
+});

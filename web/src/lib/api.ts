@@ -34,7 +34,8 @@ export type Packet = {
   code: string; currency: 'drip' | 'ldc';
   /** LDC 红包: my payment, whether it is stopped, and (for the sender) why and how many still wait. */
   pay: 'done' | 'pending' | 'failed' | null; paused: boolean; pausedWhy: string | null; unpaid: number;
-  kind: 'lucky' | 'equal'; rule: 'double' | 'band' | 'cut' | null; spread: number | null; title: string; total: string; count: number; left: number;
+  /** code: 比代码, see pages/Contest.svelte. */
+  kind: 'lucky' | 'equal' | 'code'; rule: 'double' | 'band' | 'cut' | null; spread: number | null; title: string; total: string; count: number; left: number;
   openAt: string; expiresAt: string; over: boolean; minLevel: number; tooLow: boolean; /** The sender keeps me out. */ blocked: boolean; tokensOk: boolean; hasPassword: boolean; hint: string | null;
   /** The 人机验证 it asks for, and those I still have to pass before opening it. */
   checks: import('./human').Human['kind'][]; human?: import('./human').Human[] | null;
@@ -44,7 +45,7 @@ export type Packet = {
   takers: { username: string; avatar: string | null; amount: string; at: string; token?: boolean }[];
   fastest: King | null; luckiest: King | null; /** The smallest share, and (at the end) the last taker and two who got the same. */ unluckiest?: King | null; slowest?: King | null; twins?: string[];
 };
-export type SquareItem = { code: string; currency: 'drip' | 'ldc'; kind: 'lucky' | 'equal'; title: string; total: string; count: number; left: number; openAt: string; sender: string; avatar?: string | null; hasPassword: boolean; minLevel: number; /** How many others of the same person can be had: the square shows one of each. */ more?: number };
+export type SquareItem = { code: string; currency: 'drip' | 'ldc'; kind: 'lucky' | 'equal' | 'code'; title: string; total: string; count: number; left: number; openAt: string; sender: string; avatar?: string | null; hasPassword: boolean; minLevel: number; /** How many others of the same person can be had: the square shows one of each. */ more?: number };
 
 /** Shown inside another site: nobody can be logged in here, so logging in means opening Drip itself. */
 export const embedded = !demo.on && (() => { try { return window.self !== window.top; } catch { return true; } })();

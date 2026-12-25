@@ -8,7 +8,7 @@ import { distribute, queryOrder } from './credit.ts';
 
 /** null = the sender has no 商户 saved, or is banned. */
 export async function createLdcPacket(sql: Sql, p: NewPacket): Promise<{ id: string; code: string } | null> {
-  const amounts = split(p.total, p.count, p.kind, p.rule);
+  const amounts = split(p.total, p.count, p.kind as 'lucky' | 'equal', p.rule);
   const code = newCode();
   const rows = await sql`
     with pk as (

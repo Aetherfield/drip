@@ -15,6 +15,7 @@
   import { guard, Line, nameOf, type Human, type State } from '../lib/human';
   import Check from '../lib/Check.svelte';
   import Tile from '../lib/Tile.svelte';
+  import Contest from './Contest.svelte';
   import { tagsOf } from '../lib/titles';
 
   let { code }: { code: string } = $props();
@@ -26,6 +27,7 @@
   let note = $state('');
   let copied = $state(false);
   let now = $state(Date.now());
+  let tick = $state(0);
 
   const REASONS: Record<string, string> = {
     gone: t('手慢了，抢完了'), already: t('你已经抢过了'), not_open: t('还没到开抢时间'), expired: t('这个红包已经过期'),
@@ -48,6 +50,8 @@
       ws.onmessage = (m) => {
         const d = JSON.parse(m.data);
         if (!p) return;
+        if (d.board) tick++;
+        if (d.over && p.kind === 'code') load();
         if (typeof d.left === 'number') p.left = Math.min(p.left, d.left);
         if (d.paused) p.paused = true;
         if (d.over) p.over = true;
@@ -214,6 +218,8 @@
 
 {#if err}
   <Oops_ oops={err} retry={() => { err = null; load(); }} />
+{:else if p?.kind === 'code'}
+  <Contest {p} {tick} reload={load} />
 {:else}
 <main class="page split">
   {#if !p}

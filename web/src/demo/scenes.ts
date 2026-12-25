@@ -1,7 +1,7 @@
 import { t } from '../lib/i18n.svelte';
 import { oops } from '../lib/state.svelte';
 import type { Oops } from '../lib/oops';
-import { done, CLAIM, CODE, NOTICE, PASSWORD, PAY_ID, PEOPLE, ago, later, packet, type World } from './world';
+import { contest, done, CLAIM, CODE, NOTICE, PASSWORD, PAY_ID, PEOPLE, ago, later, packet, type World } from './world';
 
 export type Scene = { id: string; name: string; path: string; set?: (w: World) => void; /** Clicked in turn once the page is there. */ click?: string[] };
 export type Group = { name: string; scenes: Scene[] };
@@ -36,6 +36,8 @@ export const groups = (): Group[] => [
     { id: 'packet-blocked', name: t('被发的人拉黑了'), path: R, set: (w) => { w.packet = packet({ blocked: true }); } },
     { id: 'packet-out', name: t('没登录'), path: R, set: out },
     { id: 'packet-sender', name: t('我发的'), path: R, set: (w) => { w.packet = packet({ ...mineSender, hasPassword: true, passwordCount: 3 }); } },
+    { id: 'code', name: t('比代码，在比'), path: R, set: (w) => { Object.assign(w, contest()); } },
+    { id: 'code-over', name: t('比代码，结束了'), path: R, set: (w) => { Object.assign(w, contest({ over: true, expiresAt: ago(30) }, { settled: true, waiting: 0, mine: [] })); } },
     { id: 'packet-missing', name: t('找不到这个红包'), path: R, set: (w) => { w.packet = null; } },
     { id: 'ldc', name: t('LDC 红包'), path: R, set: (w) => { w.packet = packet({ currency: 'ldc', kind: 'equal', rule: null }); w.share = '2.50'; } },
     { id: 'ldc-late', name: t('LDC，等着补发'), path: R, set: (w) => { w.packet = packet({ currency: 'ldc', mine: '2.50', pay: 'failed', left: 4 }); } },
@@ -44,6 +46,7 @@ export const groups = (): Group[] => [
   { name: t('发红包'), scenes: [
     { id: 'send', name: t('发雨额'), path: '/send' },
     { id: 'send-ldc', name: t('发 LDC，没配商户'), path: '/send', click: [tab(2)] },
+    { id: 'send-code', name: t('出题'), path: '/contest' },
     { id: 'send-out', name: t('没登录'), path: '/send', set: out },
     { id: 'mine', name: t('我发的'), path: '/mine' },
     { id: 'mine-got', name: t('我抢到的'), path: '/mine', click: [tab(2)] },
@@ -96,6 +99,7 @@ export const groups = (): Group[] => [
     { id: 'devices', name: t('登录过的设备'), path: '/devices' },
     { id: 'check', name: t('试试人机验证'), path: '/check' },
     { id: 'admin-promo', name: t('立减'), path: '/admin', set: boss, click: [tab(7)] },
+    { id: 'admin-judge', name: t('判题机'), path: '/admin', set: boss, click: [tab(8)] },
     { id: 'admin-human', name: t('验证##tab'), path: '/admin', set: boss, click: [tab(6)] },
   ] },
 ];

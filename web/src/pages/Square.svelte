@@ -43,11 +43,11 @@
         <a class={['env', { done: it.left === 0 }]} href="/r/{it.code}">
           <span class="flap"></span>
           <span class="who">{#if avatar(it.avatar ?? null, 64)}<img src={avatar(it.avatar!, 64)} alt="" width="26" height="26" />{/if}<span class="one">{it.sender}</span>
-            <span class="kind">{it.kind === 'lucky' ? t('拼手气') : t('均分')}{it.minLevel ? t(' · {0} 级以上', it.minLevel) : ''}</span></span>
+            <span class="kind">{it.kind === 'code' ? t('比代码') : it.kind === 'lucky' ? t('拼手气') : t('均分')}{it.minLevel ? t(' · {0} 级以上', it.minLevel) : ''}</span></span>
           <span class="wish">{it.title}</span>
-          <span class="coin" aria-hidden="true">{#if it.left === 0}<Icon icon="check" size={20} />{:else if waits(it)}<Icon icon="clock" size={22} />{:else if it.hasPassword}<Icon icon="lock" size={20} />{:else}{t('拆')}{/if}</span>
+          <span class="coin" aria-hidden="true">{#if it.left === 0}<Icon icon="check" size={20} />{:else if waits(it)}<Icon icon="clock" size={22} />{:else if it.hasPassword}<Icon icon="lock" size={20} />{:else if it.kind === 'code'}<Icon icon="terminal" size={24} />{:else}{t('拆')}{/if}</span>
           <span class="foot"><Amount value={it.total} unit={it.currency} size={22} />
-            <span class="left"><span>{it.left > 0 ? t('还剩 {0} / {1} 份', it.left, it.count) : t('抢完了')}</span><i><b style="transform: scaleX({(it.count - it.left) / it.count})"></b></i></span></span>
+            <span class="left"><span>{it.kind === 'code' && it.left > 0 ? t('发前 {0} 名', it.count) : it.left > 0 ? t('还剩 {0} / {1} 份', it.left, it.count) : t('抢完了')}</span><i><b style="transform: scaleX({(it.count - it.left) / it.count})"></b></i></span></span>
         </a>
         {#if it.more}<button type="button" class="more" aria-expanded={!!rest[it.sender]} disabled={busy === it.sender} onclick={() => unfold(it.sender)}>{rest[it.sender] ? t('收起') : t('{0} 还有 {1} 个', it.sender, it.more)}<Icon icon={rest[it.sender] ? 'up' : 'down'} size={11} /></button>{/if}
         </div>

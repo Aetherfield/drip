@@ -1,6 +1,7 @@
 // The server the preview talks to: a handful of made-up people and amounts in memory. It behaves like the real one
 // where a screen shows a difference (a wrong 口令, the last share, a refund) and forgets everything on reload.
 import { ApiError, demo, type Claim, type Credit, type Me, type Notice, type Packet, type SquareItem } from '../lib/api';
+import type { Contest } from '../lib/contest';
 
 const now = Date.now();
 const none = () => ({ key: null as string | null, hasSecret: false });
@@ -39,10 +40,24 @@ export const done = (both = false): Partial<Packet> => ({
   mine: '6.66', fastest: king(both ? me : lan, both ? '6.66' : '0.31', 1840), luckiest: king(both ? me : dou, both ? '6.66' : '8.11', both ? 1840 : 5200),
   unluckiest: both ? king(kite, '1.46', 61200) : king(lan, '0.31', 1840), slowest: king(nan, '1.46', 247000), twins: ['nanfeng', 'kite'],
 });
+const race = (over: Partial<Contest> = {}): Contest => ({
+  statement: '给你一行字，判断它是不是回文。\n\n只看字母和数字，不分大小写。是就输出 yes，不是就输出 no。\n\n最长 100000 个字符。', score: 'short', tests: 8,
+  samples: [{ in: 'A man, a plan, a canal: Panama', out: 'yes' }, { in: 'drip', out: 'no' }], prizes: ['15.00', '10.00', '5.00'], settled: false, waiting: 1, people: 7, judge: true, left: 47,
+  board: [
+    { id: 'e1', place: 1, username: kite.username, avatar: kite.avatar, lang: 'js', points: 61, at: ago(12), amount: '15.00' }, { id: 'e2', place: 2, username: me.username, avatar: me.avatar, lang: 'js', points: 74, at: ago(9), amount: '10.00' },
+    { id: 'e3', place: 3, username: dou.username, avatar: dou.avatar, lang: 'cpp', points: 142, at: ago(31), amount: '5.00' }, { id: 'e4', place: 4, username: lan.username, avatar: lan.avatar, lang: 'rust', points: 188, at: ago(40), amount: null },
+  ],
+  mine: [
+    { id: 'm3', lang: 'js', bytes: 66, state: 'queued', passed: 0, total: 8, fuel: null, why: null, detail: null, at: ago(0.2), ahead: 2 },
+    { id: 'e2', lang: 'js', bytes: 74, state: 'done', passed: 8, total: 8, fuel: 3405489, why: null, detail: null, at: ago(9), ahead: null },
+    { id: 'm1', lang: 'cpp', bytes: 151, state: 'done', passed: 1, total: 8, fuel: null, why: 'wrong', detail: '你的输出：\nyes\n应该是：\nno', at: ago(20), ahead: null },
+  ], ...over,
+});
+export const contest = (over: Partial<Packet> = {}, more: Partial<Contest> = {}) => ({ packet: packet({ kind: 'code', rule: null, title: '最短的回文判断', total: '30.00', count: 3, left: 3, takers: [], fastest: null, luckiest: null, unluckiest: null, ...over }), contest: race(more) });
 const item = (code: string, title: string, sender: string, total: string, count: number, left: number, more: Partial<SquareItem> = {}): SquareItem =>
   ({ code, currency: 'drip', kind: 'lucky', title, total, count, left, openAt: ago(20), sender, avatar: Object.values(PEOPLE).find((p) => p.username === sender)?.avatar ?? null, hasPassword: false, minLevel: 0, ...more });
 export const SQUARE = [
-  item(CODE, '冬至快乐，见者有份', 'mori', '20.00', 8, 5), item('kite0001', '周末愉快', 'kite', '6.66', 6, 2, { kind: 'equal' }),
+  item(CODE, '冬至快乐，见者有份', 'mori', '20.00', 8, 5), item('code0001', '最短的回文判断', 'mori', '30.00', 3, 3, { kind: 'code' }), item('kite0001', '周末愉快', 'kite', '6.66', 6, 2, { kind: 'equal' }),
   item('lant0001', '新站开张，来踩踩', 'lan_tian', '100.00', 50, 31, { currency: 'ldc', more: 3 }), item('doud0001', '猜猜口令是什么', 'doudou', '12.00', 4, 4, { hasPassword: true }), item('nanf0001', '手慢无', 'nanfeng', '5.00', 5, 0),
 ];
 
@@ -59,6 +74,7 @@ export const CLAIM: Claim = { id: 'c1', pid: 'p1', no: '20261223007', name: '一
 export type World = ReturnType<typeof fresh>;
 export const fresh = () => ({
   user: { user: me, balance: '67.94', canMint: false, isAdmin: false, owed: null, held: null, notices: [], claims: [], disputes: 0, letters: 'on' } as Me,
+  contest: race(), judges: { waiting: 2, items: [{ id: 'j2', name: 'VM-0-7-ubuntu', pair: '4172' as string | null, online: false, seenAt: null as string | null, done: 0 }, { id: 'j1', name: 'shanghai', pair: null, online: true, seenAt: ago(0.5), done: 318 }] },
   packet: packet() as Packet | null, share: '2.68', live: false, square: SQUARE, ledger: LEDGER, more: false, credit,
   sent: [{ ...item(CODE, '谢谢大家', 'yuki', '20.00', 8, 5), over: false, amount: null as string | null, at: ago(45) }, { ...item('nanf0001', '手慢无', 'yuki', '5.00', 5, 2), over: true, amount: null, at: ago(1500) }, { ...item('lant0001', '晚安', 'yuki', '8.88', 8, 0), over: true, amount: null, at: ago(4300) }],
   got: [{ ...item('kite0001', '周末愉快', 'kite', '6.66', 6, 2), over: false, amount: '2.35' as string | null, at: ago(6) }, { ...item('lant0002', '新站开张，来踩踩', 'lan_tian', '100.00', 50, 31, { currency: 'ldc' }), over: false, amount: '1.72', at: ago(900) }],
@@ -106,6 +122,16 @@ const RULES: Rule[] = [
   ['POST', /^\/auth\/logout$/, (w) => { w.user = GUEST; return {}; }],
   ['GET', /^\/(?:square|topic\/\d+)$/, (w, m) => ({ items: m.input.includes('by=') ? [1, 2, 3].map((n) => ({ ...w.square[2], code: `lant000${n + 1}`, title: `${w.square[2].title} ${n + 1}`, left: 50 - n * 9, more: 0 })) : w.square })],
   ['GET', /^\/admin\/human$/, (w) => w.admin.human],
+  ['GET', /^\/admin\/judges$/, (w) => w.judges],
+  ['POST', /^\/admin\/judges\/(.+)$/, (w, [, id], b) => { if (b.on) Object.assign(w.judges.items.find((j) => j.id === id)!, { pair: null, online: true }); else w.judges.items = w.judges.items.filter((j) => j.id !== id); return {}; }],
+  ['GET', /^\/contests\/open$/, () => ({ open: true })],
+  ['POST', /^\/contests$/, (w, _, b) => { Object.assign(w, contest({ title: b.title, total: b.total, count: b.count, isSender: true, sender: me }, { statement: b.statement, score: b.score, tests: b.tests.length, samples: b.tests.filter((x: any) => x.show), prizes: Array(b.count).fill((b.total / b.count).toFixed(2)), board: [], mine: [], people: 0 })); return { code: CODE }; }],
+  ['GET', /^\/contests\/\w+$/, (w) => w.contest],
+  ['GET', /^\/contests\/\w+\/entries\/.+$/, () => ({ source: "s=input.toLowerCase().match(/\\w/g)\nprint(s+''==s.reverse()?'yes':'no')" })],
+  ['POST', /^\/contests\/\w+\/entries$/, (w, _, b) => {
+    const e = { id: `n${Date.now()}`, lang: b.lang, bytes: new TextEncoder().encode(b.source).length, state: 'queued' as 'queued' | 'done', passed: 0, total: 8, fuel: null as number | null, why: null, detail: null, at: new Date().toISOString(), ahead: null };
+    w.contest.mine.unshift(e); setTimeout(() => Object.assign(e, { state: 'done', passed: 8, fuel: 2900113 }), 4000); return { id: e.id };
+  }],
   ['GET', /^\/devices$/, (w) => ({ items: w.devices })],
   ['POST', /^\/devices\/out$/, (w, _, b) => { for (const d of w.devices) if (b.here || !d.here) end(d); if (b.here) w.user = GUEST; return { ok: true }; }],
   ['DELETE', /^\/devices\/(.+)$/, (w, [, id]) => { for (const d of w.devices) if (d.id === id) end(d); return { ok: true }; }],

@@ -1363,3 +1363,88 @@ test('a 红包 that is empty: known only once every share is really taken', { sk
   await assert.rejects(m.get('x', 1000, async () => { throw new Error('no'); })); assert.equal(await m.get('x', 1000, async () => 'yes'), 'yes');
   assert.deepEqual(touched('GET', '/api/packets/a'), []);
 });
+
+test('收银台: LDC to the seller, or changed into 💧 first', { skip: !sql }, async () => {
+  const db = sql!, open = async (s: string) => s, self = 'https://drip.abnt.it';
+  const { askLegs, grossFor, legOf, payWaiting, refundLdc, settleLeg, startLdc, startTopUp } = await import('../worker/cashier.ts');
+  const { submitOrder, payOrder, refundOrder, openDispute, wayBack } = await import('../worker/open.ts');
+  const { epaySign, epayVerify, feeOf, settleDeposit } = await import('../worker/credit.ts');
+  const S = 7200, B = 7201; for (const i of [S, B, 7202]) await upsertUser(db, user(i));
+  await mint(db, B, 5_00);
+  await db`insert into pay_apps (pid, owner_id, name, home_url, notify_url, return_url, secret_enc) values ('c1', ${S}, '烁', 'https://a.test/', 'https://a.test/n', 'https://a.test/back', 'sec')`;
+  let no = 0;
+  const order = async (money = '3') => { const q: Record<string, string> = { pid: 'c1', type: 'epay', out_trade_no: `C${++no}`, name: '贴纸', money }; const r = await submitOrder(db, open, { ...q, sign: epaySign(q, 'sec') }, self); assert.ok(r.ok); return r.id; };
+  const state = async (id: string) => (await db`select status, via, payer_id, notify_next is not null as tell from pay_orders where id = ${id}`)[0];
+  const ldc = async (id: string, who: number | null = null) => { const r = await startLdc(db, open, id, who, self); assert.ok(typeof r === 'object', String(r)); return r; };
+
+  // Not before the seller wants it and has an app at Credit.
+  const a = await order();
+  assert.equal(await startLdc(db, open, a, null, self), 'off');
+  await db`update pay_apps set ldc = true where pid = 'c1'`; assert.equal(await startLdc(db, open, a, null, self), 'off');
+  await db`insert into user_merchants (user_id, pid, secret_enc) values (${S}, 'credit-app', 'csec')`;
+  assert.equal(await startLdc(db, open, a, S, self), 'own');
+  const [x, y] = await Promise.all([ldc(a), ldc(a)]);
+  assert.equal(x.id, y.id, 'pressed twice: one order at Credit');
+  assert.ok(epayVerify(x.fields, 'csec')); assert.equal(x.fields.pid, 'credit-app'); assert.equal(x.fields.money, '3.00');
+  assert.ok(x.fields.notify_url.length <= 100 && x.fields.return_url.length <= 100, 'Credit takes no longer ones');
+
+  // Another sum is not our payment. Told many times, it counts once.
+  assert.equal(await settleLeg(db, x.id, 2_00, 'T1'), null); assert.equal((await state(a)).status, 'unpaid');
+  const told = await Promise.all(Array.from({ length: 6 }, () => settleLeg(db, x.id, 3_00, 'T1')));
+  assert.equal(told.filter((t) => t === 'done').length, 1); assert.equal(told.filter((t) => t === null).length, 5);
+  assert.deepEqual({ ...(await state(a)) }, { status: 'paid', via: 'ldc', payer_id: null, tell: true });
+  assert.equal((await legOf(db, x.id))!.secretEnc, null, 'the key is not kept');
+  assert.equal(await balanceOf(db, S), 0, 'no 💧 for LDC');
+  assert.equal(await wayBack(db, open, a, null), null); assert.equal(await wayBack(db, open, a, B), null);
+  assert.ok((await wayBack(db, open, a, null, x.id))!.startsWith('https://a.test/back?'));
+  assert.equal(await payOrder(db, a, B), 'done'); assert.equal(await refundOrder(db, 'c1', a, 3_00), 'missing', 'no 💧 is given back for LDC');
+  assert.equal(await openDispute(db, a, B, 'x'), false);
+
+  // Paid with 💧 and in LDC at the same moment: one of them pays, and LDC that came too late goes back.
+  let sent: string[] = [];
+  const credit = (answers: Record<string, any>) => (async (u: any, i: any) => {
+    const p = i?.method === 'POST' ? new URLSearchParams(String(i.body)) : new URL(String(u)).searchParams, act = p.get('act')!;
+    sent.push(`${act} ${p.get('trade_no') ?? p.get('out_trade_no')} ${p.get('money') ?? ''}`.trim());
+    const r = answers[act]; return Response.json(typeof r === 'function' ? r(p) : r);
+  }) as unknown as typeof fetch;
+  const paidAt = (p: URLSearchParams) => ({ code: 1, out_trade_no: p.get('out_trade_no'), money: '3.00', trade_no: '777', status: 1 });
+  for (let i = 0; i < 8; i++) {
+    const o = await order('0.10'), l = await ldc(o);
+    const [drip, leg] = await Promise.all([payOrder(db, o, B), settleLeg(db, l.id, 10, `R${i}`)]);
+    assert.ok((drip === 'ok' && leg === 'extra') || (drip === 'done' && leg === 'done'), `${drip} ${leg}`);
+  }
+  await db`update pay_legs set status = 'refunded', secret_enc = null where status = 'extra'`;
+  const b = await order(), l = await ldc(b); assert.equal(await payOrder(db, b, B), 'ok');
+  await askLegs(db, open, { order: b, limit: 2 }, credit({ order: paidAt, refund: { code: 1 } }));
+  assert.deepEqual(sent, [`order ${l.id}`, 'refund 777 3.00']); assert.equal((await legOf(db, l.id))!.status, 'refunded');
+  // Credit will not say: tried again later, never forgotten.
+  const c = await order('0.10'), lc = await ldc(c); await payOrder(db, c, B); assert.equal(await settleLeg(db, lc.id, 10, '888'), 'extra');
+  await askLegs(db, open, { order: c, limit: 2 }, credit({ order: (p: any) => ({ ...paidAt(p), money: '0.10' }), refund: { code: -1, msg: '余额不足' } }));
+  const [still] = await db`select status, note, secret_enc from pay_legs where id = ${lc.id}`; assert.deepEqual({ ...still }, { status: 'extra', note: '余额不足', secret_enc: 'csec' });
+
+  // Asked instead of told; and paid after the order ran out here.
+  const d = await order(), ld = await ldc(d, B); await db`update pay_orders set expires_at = now() - interval '1 minute' where id = ${d}`;
+  assert.equal(await startLdc(db, open, d, B, self), 'expired');
+  await askLegs(db, open, { order: d, limit: 2 }, credit({ order: { code: 1, out_trade_no: ld.id, status: 0 } })); assert.equal((await state(d)).status, 'unpaid');
+  sent = []; await askLegs(db, open, { order: d, limit: 2 }, credit({ order: paidAt })); assert.deepEqual(sent, [], 'not asked again at once');
+  await db`update pay_legs set checked_at = now() - interval '3 seconds' where id = ${ld.id}`;
+  await askLegs(db, open, { order: d, limit: 2 }, credit({ order: paidAt })); assert.equal((await state(d)).status, 'paid'); assert.equal(Number((await state(d)).payer_id), B);
+  // The seller gives it back at Credit.
+  assert.equal(await refundLdc(db, open, 'c1', d, 1_00), 'amount'); assert.deepEqual(await refundLdc(db, open, 'c1', d, 3_00, credit({ refund: { code: -1, msg: '订单不存在' } })), { msg: '订单不存在' });
+  assert.equal((await state(d)).status, 'paid'); assert.equal(await refundLdc(db, open, 'c1', d, 3_00, credit({ refund: { code: 1 } })), 'ok'); assert.equal((await state(d)).status, 'refunded');
+
+  // 换成雨额: just enough after the fee.
+  for (const pct of [0, 1, 12, 30]) for (let n = 1; n < 700; n++) { const g = grossFor(n, pct); assert.ok(g - feeOf(g, pct) >= n && (g === 1 || g - 1 - feeOf(g - 1, pct) < n), `${n} ${pct} ${g}`); }
+  const m = { pid: 'site', secretEnc: 's', feeIn: 12, feeOut: 12, dailyOut: 0, minAmount: 1, depositOn: true, withdrawOn: true };
+  const had = await balanceOf(db, B), big = await order('20'), g = grossFor(20_00 - had, 12);
+  const t = (await startTopUp(db, m, 's', B, big, g, self))!; assert.equal(t.fields.return_url, `${self}/pay/${big}`);
+  assert.deepEqual(await payWaiting(db, big), [], 'not before the LDC is in');
+  assert.ok(await settleDeposit(db, t.id, g, 'D1')); const got = await Promise.all([payWaiting(db, big), payWaiting(db, big)]);
+  assert.equal(got.flat().length, 1); assert.deepEqual({ ...(await state(big)) }, { status: 'paid', via: 'drip', payer_id: String(B), tell: true });
+  assert.ok(await balanceOf(db, B) < 5);
+  // Too late: the 💧 stays with the buyer, and is not taken later either.
+  const late = await order('2'), u = (await startTopUp(db, m, 's', B, late, grossFor(2_00, 12), self))!; await db`update pay_orders set expires_at = now() where id = ${late}`;
+  await settleDeposit(db, u.id, grossFor(2_00, 12), 'D2'); assert.deepEqual(await payWaiting(db, late), []);
+  await db`update pay_orders set expires_at = now() + interval '9 minutes' where id = ${late}`; assert.deepEqual(await payWaiting(db, late), []); assert.ok(await balanceOf(db, B) >= 2_00);
+  await ledgerOk(db);
+});

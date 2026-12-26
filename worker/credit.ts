@@ -74,7 +74,7 @@ const newOrderId = (dir: 'in' | 'out') => `drip_${dir}_${crypto.randomUUID().rep
 
 // ---------- 转入 ----------
 /** null = too many unpaid ones open. */
-export async function createDeposit(sql: Sql, m: Merchant, secret: string, userId: number, gross: number, origin: string) {
+export async function createDeposit(sql: Sql, m: Merchant, secret: string, userId: number, gross: number, origin: string, /** The order it is to pay, see cashier.ts. */ payFor: string | null = null) {
   const id = newOrderId('in');
   const net = gross - feeOf(gross, m.feeIn);
   // Counted while the person's row is held, so a burst cannot open more than the limit.
@@ -82,13 +82,13 @@ export async function createDeposit(sql: Sql, m: Merchant, secret: string, userI
     const t = tx as unknown as Sql;
     await t`select 1 from users where id = ${userId} for update`;
     if (await unpaidDeposits(t, userId) >= MAX_UNPAID) return false;
-    await t`insert into credit_orders (id, user_id, dir, gross, net, pid) values (${id}, ${userId}, 'in', ${gross}, ${net}, ${m.pid})`;
+    await t`insert into credit_orders (id, user_id, dir, gross, net, pid, pay_for, waiting) values (${id}, ${userId}, 'in', ${gross}, ${net}, ${m.pid}, ${payFor}, ${payFor !== null})`;
     return true;
   });
   if (!ok) return null;
   const fields: Record<string, string> = {
     pid: m.pid!, type: 'epay', out_trade_no: id, name: 'Drip 雨额转入', money: formatAmount(gross),
-    notify_url: `${origin}/api/credit/notify`, return_url: `${origin}/wallet`,
+    notify_url: `${origin}/api/credit/notify`, return_url: payFor ? `${origin}/pay/${payFor}` : `${origin}/wallet`,
   };
   fields.sign = epaySign(fields, secret);
   fields.sign_type = 'MD5';
@@ -290,6 +290,15 @@ export async function queryOrder(pid: string, secret: string, id: string, f: typ
   } catch (e) {
     return { state: 'unknown', why: e instanceof Error ? e.name : 'network' };
   }
+}
+
+/** Give a paid order back to its buyer, all of it. */
+export async function refundAtCredit(pid: string, secret: string, tradeNo: string, amount: number, f: typeof fetch = fetch): Promise<{ ok: true } | { ok: false; msg: string }> {
+  try {
+    const r = await f(`${BASE}/epay/api.php`, { method: 'POST', redirect: 'manual', signal: AbortSignal.timeout(10_000), headers: { Accept: 'application/json' }, body: new URLSearchParams({ act: 'refund', pid, key: secret, trade_no: tradeNo, money: formatAmount(amount) }) });
+    const d = (await r.json().catch(() => null)) as any;
+    return r.status === 200 && d?.code === 1 ? { ok: true } : { ok: false, msg: typeof d?.msg === 'string' && d.msg ? d.msg : `HTTP ${r.status}` };
+  } catch (e) { return { ok: false, msg: e instanceof Error ? e.name : 'network' }; }
 }
 
 /** Send a 转出. "sent" needs a trade number; every other answer is checked by queryOrder before any refund. */

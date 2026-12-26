@@ -39,6 +39,7 @@
 - **接入**（`worker/open.ts`）：人与人之间的每一笔记在 `transfers`，两边流水都指向它
   - **密钥**：实现 lafish 红包站的三方积分协议第一版，接口地址 `https://drip.abnt.it/api/hb`。库里只存哈希；可设每日上限；同一账号的同一单号只转一次
   - **收款应用**：形状同 LINUX DO Credit 的易支付，`/epay/pay/submit.php`、`/epay/api.php`（查单、全额退款），通知失败会重试 5 次。不收手续费
+  - **收银台**（`worker/cashier.ts`、`/pay/:id`）：买家自己选。付雨额；付 LDC，直接进卖家自己的 Credit 应用，Drip 只带路和传通知，不用登录；或者先把缺的那点用 LDC 换成雨额，到账自动付。同一单付重了，多出来的 LDC 自动退
   - **new-api**：`web/public/new-api.sh` 给它的源码加一个 `drip` 付款方式，跟原来的易支付并排，能撤。v0.8.6.0 到 v1.0.0-rc.53 每个版本都试过打上和撤掉
 - **比代码**（`worker/contest.ts`）：红包的每一份就是一个名次的奖金，截止后按榜发，没人拿的名次退给发的人
   - 程序由站长自己的机器判（`web/public/judge/`），它只报「过了几个、多少条指令」，名次和钱都在 Worker 里算

@@ -3,27 +3,90 @@
   import { onMount } from 'svelte';
   import Icon from '../lib/Icon.svelte';
   import Amount from '../lib/Amount.svelte';
-  import { scale } from 'svelte/transition';
+  import { scale, slide } from 'svelte/transition';
   import { backOut } from 'svelte/easing';
-  import { api, ApiError, avatar, loginUrl, money, toCents } from '../lib/api';
+  import { api, ApiError, avatar, demo, loginUrl, money, toCents } from '../lib/api';
   import { mark } from '../lib/mark';
   import Oops_ from '../lib/Oops.svelte';
   import { oopsOf, type Oops } from '../lib/oops';
-  import { dur, shake } from '../lib/motion';
+  import { dur, shake, unfold } from '../lib/motion';
+  import type { IconName } from '../lib/icons';
+  import Tile from '../lib/Tile.svelte';
   import { session, refreshMe } from '../lib/state.svelte';
 
   let { id }: { id: string } = $props();
-  type O = { name: string; amount: string; app: string; site: string; owner: { username: string; avatar: string | null }; status: 'unpaid' | 'paid' | 'refunded'; expired: boolean; mine: boolean; own: boolean; /** 随机立减: up to this much, if paid now. */ promo?: string | null; /** What it came to. */ off?: string | null; back: string | null; canDispute: boolean; dispute: { reason: string; end: 'withdrawn' | 'refused' | 'refunded' | null; reply: string | null; due: string } | null };
+  type O = { name: string; amount: string; app: string; site: string; owner: { username: string; avatar: string | null }; status: 'unpaid' | 'paid' | 'refunded'; expired: boolean; mine: boolean; own: boolean; /** 随机立减: up to this much, if paid now. */ promo?: string | null; /** What it came to. */ off?: string | null; back: string | null; via: 'drip' | 'ldc'; /** Takes LDC, straight to its own Credit app. */ ldc?: boolean; /** LDC that brings the 💧 I lack. */ topUp?: { need: string; gross: string } | null; canDispute: boolean; dispute: { reason: string; end: 'withdrawn' | 'refused' | 'refunded' | null; reply: string | null; due: string } | null };
   let o = $state<O | null>(null);
   let bad = $state<Oops | null>(null);
   let busy = $state(false);
   let msg = $state('');
   let button = $state<HTMLButtonElement>();
   const short = $derived(!!o && !!session.me?.user && Number(session.me.balance ?? 0) < Number(o.amount) && !o.own);
-  const ERR: Record<string, string> = { balance: t('雨额不够'), frozen: t('有争议没还清，先不能付'), held: t('有一部分雨额因为争议冻结了，不够付'), expired: t('这笔订单过期了，回原来的站重新下单'), done: t('这笔已经付过了'), missing: t('这笔订单不在了') };
+  const ERR: Record<string, string> = { balance: t('雨额不够'), frozen: t('有争议没还清，先不能付'), held: t('有一部分雨额因为争议冻结了，不够付'), expired: t('这笔订单过期了，回原来的站重新下单'), done: t('这笔已经付过了'), missing: t('这笔订单不在了'), off: t('这家店现在不收 LDC 了'), own: t('不能付给自己'), too_many: t('这笔试太多次了，回原来的站重新下单'), changed: t('要付的数变了，看一眼新的再点'), unpaid: t('你有太多转入没付，过一会儿再来') };
 
-  async function load() { try { o = await api<O>(`/pay/${id}`); } catch (e) { if (!o) bad = oopsOf(e, 'order'); else msg = t('没连上，刷新再试'); } }
-  onMount(async () => { if (session.loading) await refreshMe(); await load(); if (o && o.status === 'unpaid' && session.me?.user && !o.own) { await mark(); if (o.status === 'unpaid' && !busy) load(); } });
+  // How to pay. The buyer's pick stands; until then, whatever works right now.
+  type Way = 'drip' | 'ldc' | 'topup';
+  let picked = $state<Way | null>(null);
+  let more = $state(false);
+  const user = $derived(!!session.me?.user);
+  const ways = $derived.by(() => {
+    if (!o) return [];
+    const w: { id: Way; icon: IconName; tint: string; name: string; sub: string; off?: boolean }[] = [];
+    w.push({ id: 'drip', icon: 'drop', tint: '#0a84ff', name: t('雨额'), off: short, sub: !user ? t('要先登录') : short ? t('你有 {0}，不够付', session.me!.balance) : t('你有 {0}', session.me!.balance) });
+    if (o.ldc && !o.own) w.push({ id: 'ldc', icon: 'card', tint: '#34c759', name: 'LDC', sub: t('去 Credit 付，直接到收款人的号') });
+    // Seldom wanted where LDC goes straight there.
+    if (o.topUp && (more || !o.ldc)) w.push({ id: 'topup', icon: 'swap', tint: '#ff9500', name: t('LDC 换成雨额再付'), sub: t('补 {0} 雨额，要付 {1} LDC（含 Credit 手续费）', o.topUp.need, o.topUp.gross) });
+    return w;
+  });
+  const way = $derived<Way>(ways.find((w) => w.id === picked && !w.off)?.id ?? (user && !short ? 'drip' : ways.find((w) => w.id !== 'drip')?.id ?? 'drip'));
+
+  // The number of my own Credit order: it shows that I paid, logged in or not.
+  const LEG = () => `drip.leg.${id}`, GONE = () => `drip.gone.${id}`;
+  const leg = () => { try { return localStorage.getItem(LEG()); } catch { return null; } };
+  let asked = $state(false);
+  async function away(path: 'ldc' | 'topup') {
+    if (busy || !o) return;
+    busy = true; msg = '';
+    try {
+      const r = await api<{ id: string; action: string; fields: Record<string, string> }>(`/pay/${id}/${path}`, { body: path === 'topup' ? { gross: o.topUp!.gross } : {} });
+      try { if (path === 'ldc') localStorage.setItem(LEG(), r.id); sessionStorage.setItem(GONE(), '1'); } catch {}
+      if (demo.on) { busy = false; await load(); return; }
+      const f = document.createElement('form');
+      f.method = 'POST'; f.action = r.action;
+      for (const [name, value] of Object.entries(r.fields)) f.append(Object.assign(document.createElement('input'), { type: 'hidden', name, value }));
+      document.body.append(f); f.submit();
+      // Still busy: this page is leaving. If the back button brings it up again, it asks what became of the payment.
+    } catch (e) {
+      busy = false; msg = (e instanceof ApiError && ERR[e.code]) || t('没连上，再试一次'); shake(button);
+      if (e instanceof ApiError && ['changed', 'done', 'off', 'expired'].includes(e.code)) load();
+    }
+  }
+  /** Back from Credit: it may take a moment until it says so. */
+  async function followUp() {
+    let was: string | null = null;
+    try { was = sessionStorage.getItem(GONE()); sessionStorage.removeItem(GONE()); } catch {}
+    if (!was || !o) return;
+    busy = false;
+    // Drip may have heard of it before the buyer is back.
+    asked = o.status === 'unpaid';
+    for (let i = 0; i < 6 && o.status === 'unpaid'; i++) {
+      if (i) await new Promise((ok) => setTimeout(ok, 2200));
+      const r = await api<{ status: string }>(`/pay/${id}/check`, { body: {} }).catch(() => null);
+      if (r?.status === 'paid') { await Promise.all([load(), refreshMe()]); break; }
+    }
+    asked = false;
+    if ((o as O).status === 'paid') { fresh = true; const to = o.back; if (to) setTimeout(() => { if (!asking) location.assign(to); }, 1800); }
+    else { await Promise.all([load(), refreshMe()]); msg = t('还没看到付款。付了的话，过几分钟刷新这个页面'); }
+  }
+
+  async function load() { const c = leg(); try { o = await api<O>(`/pay/${id}${c ? `?c=${c}` : ''}`); } catch (e) { if (!o) bad = oopsOf(e, 'order'); else msg = t('没连上，刷新再试'); } }
+  onMount(() => {
+    const shown = (e: PageTransitionEvent) => { if (e.persisted) { busy = false; followUp(); } };
+    addEventListener('pageshow', shown);
+    begin();
+    return () => removeEventListener('pageshow', shown);
+  });
+  async function begin() { if (session.loading) await refreshMe(); await load(); await followUp(); if (o && o.status === 'unpaid' && session.me?.user && !o.own) { await mark(); if (o.status === 'unpaid' && !busy) load(); } }
   /** Just paid here: the sum rolls down to what it really cost. */
   let fresh = $state(false);
   const paid = $derived(o?.off ? money(toCents(o.amount) - toCents(o.off)) : o?.amount ?? '');
@@ -67,11 +130,12 @@
         <span class="off" in:scale={{ start: 0.3, duration: dur(fresh ? 620 : 0), delay: dur(120), easing: backOut }}><Icon icon="gift" size={14} /> {t('随机立减')} <Amount value={o.off} /></span>
         <div class="sum"><Amount value={paid} size={52} tween from={fresh ? o.amount : undefined} /></div>
         <s class="footnote">{t('原价 {0}', o.amount)}</s>
-      {:else}<div class="sum"><Amount value={o.amount} size={52} /></div>{/if}
+      {:else}<div class="sum"><Amount value={o.amount} size={52} unit={o.status === 'unpaid' ? (way === 'ldc' ? 'ldc' : 'drip') : o.via} /></div>{/if}
       <p class="subhead">{o.name}</p>
       {#if o.status === 'paid'}
         <p class="done"><Icon icon="check" size={14} /> {o.mine ? (o.off ? t('付好了，立减已退回你的雨额') : t('付好了')) : t('这笔已经付过了')}</p>
         {#if o.back}<a class="btn btn-dark" href={o.back}>{t('回到 {0}', new URL(o.back).host)}</a>{/if}
+        {#if o.via === 'ldc' && o.mine}<p class="footnote">{t('付的是 LDC，直接到了收款人的 Credit。有问题去 Credit 的订单里发起争议。')}</p>{/if}
         {#if o.dispute}
           <div class="say">
             <span class="headline">{o.dispute.end === null ? t('争议中') : o.dispute.end === 'refused' ? t('卖家拒绝了争议') : t('争议已撤销')}</span>
@@ -89,13 +153,35 @@
         {/if}
       {:else if o.status === 'refunded'}<p class="done">{t('已退款')}</p>
       {:else if o.expired}<p class="footnote">{t('这笔订单过期了，回原来的站重新下单。')}</p>
-      {:else if !session.me?.user}
-        {#if !session.loading}<a class="btn btn-dark" href={loginUrl()}>{t('用 LINUX DO 登录后付款')}</a>{/if}
-      {:else}
-        {#if o.promo && !short}<span class="off may" in:scale={{ start: 0.7, duration: dur(420), easing: backOut }}><Icon icon="gift" size={14} /> {t('今天随机立减，最高')} <Amount value={o.promo} /></span>{/if}
-        {#if short}<p class="footnote">{t('你有 {0}，不够付', session.me.balance)}</p><a class="btn btn-dark" href="/wallet">{t('去转入')}</a>
-        {:else}<button class="btn btn-dark" bind:this={button} disabled={busy} onclick={pay}>{busy ? t('在付…') : t('确认付款')}</button>{/if}
-        <p class="footnote">{o.own ? t('这是你自己的应用，付了余额不变，适合试一下。') : t('雨额直接付给收款人。有问题，7 天内可以在这个页面发起争议。')}</p>
+      {:else if asked}
+        <p class="done wait" role="status"><i class="spin"></i>{t('在问 Credit 付好没有…')}</p>
+      {:else if !session.loading}
+        {#if ways.length > 1}
+          <div class="ways" role="radiogroup" aria-label={t('怎么付')}>
+            {#each ways as w (w.id)}
+              <button class={['way', { on: way === w.id }]} role="radio" aria-checked={way === w.id} disabled={w.off || busy} onclick={() => { picked = w.id; msg = ''; }} transition:slide={unfold()}>
+                <Tile icon={w.icon} tint={w.tint} /><span class="grow"><span>{w.name}</span><span class="footnote">{w.sub}</span></span>
+                <span class="dot">{#if way === w.id}<span in:scale={{ start: 0.2, duration: dur(320), easing: backOut }}><Icon icon="check" size={13} /></span>{/if}</span>
+              </button>
+            {/each}
+          </div>
+          {#if o.ldc && o.topUp && !more}<button class="link" onclick={() => (more = true)}>{t('还有别的付法')}</button>{/if}
+        {/if}
+        {#if way === 'drip'}
+          {#if !user}<a class="btn btn-dark" href={loginUrl()}>{t('用 LINUX DO 登录后付款')}</a>
+          {:else if short}{#if ways.length < 2}<p class="footnote">{t('你有 {0}，不够付', session.me!.balance)}</p>{/if}<a class="btn btn-dark" href="/wallet">{t('去转入')}</a>
+          {:else}
+            {#if o.promo}<span class="off may" in:scale={{ start: 0.7, duration: dur(420), easing: backOut }}><Icon icon="gift" size={14} /> {t('今天随机立减，最高')} <Amount value={o.promo} /></span>{/if}
+            <button class="btn btn-dark" bind:this={button} disabled={busy} onclick={pay}>{busy ? t('在付…') : t('确认付款')}</button>
+          {/if}
+          <p class="footnote">{o.own ? t('这是你自己的应用，付了余额不变，适合试一下。') : t('雨额直接付给收款人。有问题，7 天内可以在这个页面发起争议。')}</p>
+        {:else if way === 'ldc'}
+          <button class="btn btn-dark" bind:this={button} disabled={busy} onclick={() => away('ldc')}>{busy ? t('在去 Credit…') : t('去 Credit 付 {0} LDC', o.amount)}</button>
+          <p class="footnote">{t('LDC 不经过 Drip。付完会自己回来，有问题在 Credit 里发起争议。')}</p>
+        {:else}
+          <button class="btn btn-dark" bind:this={button} disabled={busy} onclick={() => away('topup')}>{busy ? t('在去 Credit…') : t('去 Credit 付 {0} LDC', o.topUp!.gross)}</button>
+          <p class="footnote">{t('先换成你的雨额，到账就自动付掉这笔。要是订单那时过期了，雨额留在你这里。')}</p>
+        {/if}
       {/if}
       {#if msg}<p class="footnote bad" role="status">{msg}</p>{/if}
     </section>
@@ -116,6 +202,18 @@
   .may :global(.drop) { filter: none; }
   .done { display: inline-flex; align-items: center; gap: 6px; margin-top: 12px; font-weight: 600; }
   .say { display: flex; flex-direction: column; gap: 4px; width: 100%; margin-top: 16px; padding: 14px 16px; border-radius: 16px; background: var(--fill); text-align: left; overflow-wrap: anywhere; }
+  .ways { display: flex; flex-direction: column; gap: 8px; width: 100%; margin-top: 18px; }
+  .way { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 60px; padding: 9px 14px; border-radius: 18px; background: var(--fill); text-align: left; box-shadow: inset 0 0 0 0 var(--blue); transition: box-shadow 0.25s ease, transform 0.35s cubic-bezier(0.3, 1.6, 0.5, 1), opacity 0.25s ease; }
+  .way.on { box-shadow: inset 0 0 0 2px var(--blue); }
+  .way:active { transform: scale(0.98); }
+  .way:disabled { opacity: 0.45; }
+  .grow { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+  .dot { flex: none; display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; box-shadow: inset 0 0 0 1.5px var(--label3, var(--label2)); color: #fff; }
+  .on .dot { background: var(--blue); box-shadow: none; }
+  .dot span { display: grid; }
+  .wait { gap: 10px; min-height: 50px; }
+  .spin { width: 18px; height: 18px; border-radius: 50%; border: 2.5px solid var(--fill); border-top-color: var(--blue); animation: spin 0.8s linear infinite; }
+  @keyframes spin { to { transform: rotate(1turn); } }
   .link { min-height: 44px; margin-top: 4px; color: var(--blue); font-size: 15px; }
   textarea { width: 100%; margin-top: 12px; padding: 12px 14px; border: 0; border-radius: 16px; background: var(--fill); font: inherit; resize: vertical; }
   .bad { color: var(--red); }

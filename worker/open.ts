@@ -200,9 +200,9 @@ export async function payOrder(sql: Sql, id: string, payer: number, device: stri
 export async function refundOrder(sql: Sql, pid: string, tradeNo: string, amount: number | null, silent = false): Promise<'ok' | 'missing' | 'amount' | 'balance'> {
   return settled(sql, async (t) => {
     const [o] = await t`
-      select o.status, o.name, o.amount, o.payer_id, o.transfer_id, o.off, o.off_transfer_id, a.owner_id, (select from_id from transfers where id = o.off_transfer_id) as sponsor, o.dispute_end is null and o.dispute_at <= now() - make_interval(days => ${DISPUTE_DAYS}) as due, a.name as app from pay_orders o join pay_apps a on a.pid = o.pid
+      select o.status, o.via, o.name, o.amount, o.payer_id, o.transfer_id, o.off, o.off_transfer_id, a.owner_id, (select from_id from transfers where id = o.off_transfer_id) as sponsor, o.dispute_end is null and o.dispute_at <= now() - make_interval(days => ${DISPUTE_DAYS}) as due, a.name as app from pay_orders o join pay_apps a on a.pid = o.pid
       where o.id = ${tradeNo} and o.pid = ${pid} for update of o`;
-    if (!o || o.status === 'unpaid' || (silent && !o.due)) return 'missing';
+    if (!o || o.status === 'unpaid' || o.via !== 'drip' || (silent && !o.due)) return 'missing';
     if (amount !== Number(o.amount)) return 'amount';
     if (o.status === 'refunded') return 'ok';
     if (Number(o.off)) await lockWallets(t, [Number(o.owner_id), Number(o.payer_id), Number(o.sponsor)]);
@@ -223,7 +223,7 @@ export const DISPUTE_DAYS = 7;
 export async function openDispute(sql: Sql, id: string, payer: number, reason: string): Promise<boolean> {
   const r = await sql`
     update pay_orders o set dispute_at = now(), dispute_reason = ${reason}, dispute_end = null, dispute_reply = null
-    from pay_apps a where a.pid = o.pid and o.id = ${id} and o.payer_id = ${payer} and a.owner_id <> ${payer} and o.status = 'paid'
+    from pay_apps a where a.pid = o.pid and o.id = ${id} and o.payer_id = ${payer} and a.owner_id <> ${payer} and o.status = 'paid' and o.via = 'drip' -- LDC is disputed at Credit
       and o.paid_at > now() - make_interval(days => ${DISPUTE_DAYS}) and (o.dispute_at is null or o.dispute_end = 'withdrawn')
     returning o.id`;
   return r.length > 0;
@@ -265,8 +265,9 @@ function paidQuery(url: string, o: any, secret: string): string {
   for (const [k, v] of Object.entries({ ...p, sign: epaySign(p, secret), sign_type: 'MD5' })) u.searchParams.set(k, v);
   return u.toString();
 }
-export async function wayBack(sql: Sql, open: Open, id: string, payer: number): Promise<string | null> {
-  const [o] = await sql`select o.*, a.secret_enc from pay_orders o join pay_apps a on a.pid = o.pid where o.id = ${id} and o.payer_id = ${payer} and o.status = 'paid'`;
+/** For the one who paid: known by login, or by the number of their own Credit order (`leg`). */
+export async function wayBack(sql: Sql, open: Open, id: string, payer: number | null, leg: string | null = null): Promise<string | null> {
+  const [o] = await sql`select o.*, a.secret_enc from pay_orders o join pay_apps a on a.pid = o.pid where o.id = ${id} and (o.payer_id = ${payer} or exists (select 1 from pay_legs l where l.id = ${leg} and l.order_id = o.id and l.status = 'done')) and o.status = 'paid'`;
   return o ? paidQuery(o.return_url, o, await open(o.secret_enc)) : null;
 }
 

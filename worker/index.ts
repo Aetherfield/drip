@@ -10,6 +10,7 @@ import { ban, banOf, block, blocksOf, unblock } from './blocks.ts';
 import { failWithdraw, finishWithdraw, createDeposit, epayVerify, feeOf, getMerchant, openSecret, payOut, queryOrder, reconcile, reserve, sealSecret, settleDeposit, startWithdraw, watchDeposits, collectOwed, giveBack, withdrawnToday, orderApp, rememberApp, today, type Merchant } from './credit.ts';
 import { createLdcPacket, forgetSecrets, grabLdc, payShare, retryPayouts } from './ldc.ts';
 import { appOf, createKey, newPid, newSecret, MAX_APPS, openDispute, withdrawDispute, refuseDispute, refundSilent, DISPUTE_DAYS, payOrder, pointsBalance, pointsQuery, pointsTransfer, readUrl, refundOrder, sendNotifies, submitOrder, wayBack } from './open.ts';
+import { askLegs, grossFor, legOf, payWaiting, refundLdc, settleLeg, startLdc, startTopUp } from './cashier.ts';
 import { BadTests, boardOf, createContest, enter, entryDone, hello, judgeOf, judgesOnline, judgesUp, LANGS, MAX_ENTRIES, MAX_SOURCE, nextEntry, readContest, settleContests, testsOf } from './contest.ts';
 import { readPromo, room } from './promo.ts';
 import { heldFor, namesOf, noticesFor, traceDisputes } from './trace.ts';
@@ -115,10 +116,16 @@ app.get('/epay/api.php', async (c) => {
   if (!pid) return c.json({ code: -1, msg: 'pid 或 key 不对' }, 401);
   const [o] = await sql`select * from pay_orders where pid = ${pid} and (out_trade_no = ${q.out_trade_no ?? ''} or id = ${q.trade_no ?? ''}) limit 1`;
   if (!o) return c.json({ code: -1, msg: '订单不存在' }, 404);
+  // Paid in LDC: whether it still stands is known at Credit.
+  let stands = o.status === 'paid' && !(o.dispute_at && !o.dispute_end);
+  if (stands && o.via === 'ldc') {
+    const [l] = await sql`select l.id, l.pid, m.secret_enc from pay_legs l join pay_apps a on a.pid = ${pid} join user_merchants m on m.user_id = a.owner_id and m.pid = l.pid where l.order_id = ${o.id} and l.status = 'done'`;
+    if (l && (await queryOrder(l.pid, await opener(c.env)(l.secret_enc), l.id)).state === 'unpaid') stands = false;
+  }
   return c.json({
     code: 1, msg: '查询订单号成功！', trade_no: o.id, out_trade_no: o.out_trade_no, type: o.type, pid,
     addtime: beijing(o.created_at), endtime: beijing(o.paid_at), name: o.name, money: formatAmount(o.amount), // As at Credit: 0 while the buyer disputes it.
-    status: o.status === 'paid' && !(o.dispute_at && !o.dispute_end) ? 1 : 0,
+    status: stands ? 1 : 0,
   });
 });
 app.post('/epay/api.php', async (c) => {
@@ -126,7 +133,14 @@ app.post('/epay/api.php', async (c) => {
   const sql = c.get('sql');
   const pid = await appOf(sql, opener(c.env), q.pid ?? '', q.key ?? '');
   if (!pid) return c.json({ code: -1, msg: 'pid 或 key 不对' }, 401);
-  const r = await refundOrder(sql, pid, q.trade_no ?? '', parseAmount(q.money ?? ''));
+  // Either number will do; Credit takes only trade_no.
+  const [o] = await sql`select id, via from pay_orders where pid = ${pid} and (id = ${q.trade_no ?? ''} or (${q.trade_no ?? ''} = '' and out_trade_no = ${q.out_trade_no ?? ''}))`;
+  if (o?.via === 'ldc') {
+    const l = await refundLdc(sql, opener(c.env), pid, o.id, parseAmount(q.money ?? ''));
+    if (l === 'ok') return c.json({ code: 1, msg: '退款成功' });
+    return c.json({ code: -1, msg: typeof l === 'object' ? `Credit 没退：${l.msg}` : { missing: '订单不存在或没付过', amount: '只能全额退款，money 要等于原数量', key: '收这笔的 Credit 应用已经换掉或删了，去 Credit 那边退' }[l] }, 400);
+  }
+  const r = await refundOrder(sql, pid, o?.id ?? '', parseAmount(q.money ?? ''));
   if (r === 'ok') return c.json({ code: 1, msg: '退款成功' });
   return c.json({ code: -1, msg: { missing: '订单不存在或没付过', amount: '只能全额退款，money 要等于原数量', balance: '你的雨额不够退' }[r] }, r === 'missing' ? 404 : 400);
 });
@@ -536,10 +550,26 @@ app.post('/api/credit/check/:id', async (c) => {
   return c.json({ status: n.status });
 });
 
+/** A 转入 made for an order came in: pay the order and tell the shop. */
+async function paidWaiting(env: Env, sql: postgres.Sql, order: string) {
+  if ((await payWaiting(sql, order)).length) await sendNotifies(sql, opener(env), { id: order, limit: 1 });
+}
 /** Credit's async callback. Signed with the app secret; safe to receive any number of times. */
 app.get('/api/credit/notify', async (c) => {
   const q = c.req.query();
   const sql = c.get('sql');
+  // An order at 收银台, paid to the seller's own app.
+  if (q.out_trade_no?.startsWith('drip_c_')) {
+    const l = await legOf(sql, q.out_trade_no);
+    // Settled and the key forgotten: it has been heard.
+    if (l && !l.secretEnc && l.status !== 'dead') return c.text('success');
+    if (!l?.secretEnc || q.pid !== l.pid || !epayVerify(q, await opener(c.env)(l.secretEnc))) return c.text('bad sign', 400);
+    const paid = parseAmount(q.money ?? '');
+    if (q.trade_status !== 'TRADE_SUCCESS' || !paid || paid !== l.amount) return c.text('ignored', 400);
+    const how = await settleLeg(sql, q.out_trade_no, paid, q.trade_no ?? '');
+    c.executionCtx.waitUntil((how === 'done' ? sendNotifies(sql, opener(c.env), { id: l.order, limit: 1 }) : askLegs(sql, opener(c.env), { order: l.order, limit: 2 })).catch((e) => console.error('leg', e)));
+    return c.text('success');
+  }
   const a = await orderApp(sql, q.out_trade_no ?? '');
   if (!a || q.pid !== a.pid || !epayVerify(q, await opener(c.env)(a.secretEnc))) return c.text('bad sign', 400);
   const paid = parseAmount(q.money ?? '');
@@ -548,6 +578,8 @@ app.get('/api/credit/notify', async (c) => {
     const [o] = await sql`select status from credit_orders where id = ${q.out_trade_no} and dir = 'in' and gross = ${paid}`;
     if (o?.status !== 'done') { console.error('credit notify mismatch', q.out_trade_no, q.money); return c.text('mismatch', 400); }
   }
+  const [w] = await sql`select pay_for from credit_orders where id = ${q.out_trade_no} and waiting`;
+  if (w) c.executionCtx.waitUntil(paidWaiting(c.env, sql, w.pay_for).catch((e) => console.error('waiting', e)));
   return c.text('success');
 });
 
@@ -605,16 +637,19 @@ app.delete('/api/blocks/:id', async (c) => {
 app.get('/api/connect', async (c) => {
   const uid = needUser(c);
   const sql = c.get('sql');
-  const [keys, apps, tokens] = await Promise.all([
+  const [keys, apps, tokens, own] = await Promise.all([
     sql`select id, name, tail, daily_limit, created_at, used_at from api_keys where user_id = ${uid} and revoked_at is null order by created_at desc`,
     sql`select a.*, (select count(*)::int from pay_orders where pid = a.pid and status = 'paid') as paid,
-          (select coalesce(sum(amount), 0)::bigint from pay_orders where pid = a.pid and status = 'paid') as sum
+          (select coalesce(sum(amount), 0)::bigint from pay_orders where pid = a.pid and status = 'paid' and via = 'drip') as sum,
+          (select coalesce(sum(amount), 0)::bigint from pay_orders where pid = a.pid and status = 'paid' and via = 'ldc') as sum_ldc
         from pay_apps a where owner_id = ${uid} and closed_at is null order by created_at desc`,
-    sql`select id, name, tail, daily_limit, used_at from tokens where user_id = ${uid} and revoked_at is null order by created_at desc`]);
+    sql`select id, name, tail, daily_limit, used_at from tokens where user_id = ${uid} and revoked_at is null order by created_at desc`,
+    sql`select 1 from user_merchants where user_id = ${uid}`]);
   return c.json({
     tokens: tokens.map((k) => ({ id: k.id, name: k.name, tail: k.tail, limit: k.daily_limit === null ? null : formatAmount(k.daily_limit), usedAt: k.used_at })),
     keys: keys.map((k) => ({ id: k.id, name: k.name, tail: k.tail, limit: k.daily_limit === null ? null : formatAmount(k.daily_limit), at: k.created_at, usedAt: k.used_at })),
-    apps: apps.map((a) => ({ pid: a.pid, name: a.name, homeUrl: a.home_url, notifyUrl: a.notify_url, returnUrl: a.return_url, paid: a.paid, sum: formatAmount(a.sum) })),
+    apps: apps.map((a) => ({ pid: a.pid, name: a.name, homeUrl: a.home_url, notifyUrl: a.notify_url, returnUrl: a.return_url, paid: a.paid, sum: formatAmount(a.sum), ldc: a.ldc, sumLdc: Number(a.sum_ldc) ? formatAmount(a.sum_ldc) : null })),
+    merchant: own.length > 0,
   });
 });
 
@@ -670,15 +705,15 @@ const readApp = (b: any, self: string) => {
   const name = typeof b?.name === 'string' ? b.name.trim() : '';
   const home = readUrl(b?.homeUrl, self), notify = readUrl(b?.notifyUrl, self), back = readUrl(b?.returnUrl, self);
   if (!name || [...name].length > 30 || !home || !notify || !back) throw new HttpError(400, 'bad_input');
-  return { name, home, notify, back };
+  return { name, home, notify, back, ldc: b?.ldc === true };
 };
 app.post('/api/apps', async (c) => {
   const uid = needUser(c);
   const a = readApp(await c.req.json().catch(() => null), c.env.APP_ORIGIN);
   const pid = newPid(), secret = newSecret();
   const r = await c.get('sql')`
-    insert into pay_apps (pid, owner_id, name, home_url, notify_url, return_url, secret_enc)
-    select ${pid}, ${uid}, ${a.name}, ${a.home}, ${a.notify}, ${a.back}, ${await sealSecret(c.env.SESSION_SECRET, secret)}
+    insert into pay_apps (pid, owner_id, name, home_url, notify_url, return_url, ldc, secret_enc)
+    select ${pid}, ${uid}, ${a.name}, ${a.home}, ${a.notify}, ${a.back}, ${a.ldc}, ${await sealSecret(c.env.SESSION_SECRET, secret)}
     where (select count(*) from pay_apps where owner_id = ${uid} and closed_at is null) < ${MAX_APPS} returning pid`;
   if (!r.length) throw new HttpError(409, 'too_many');
   return c.json({ pid, secret });
@@ -686,7 +721,7 @@ app.post('/api/apps', async (c) => {
 app.post('/api/apps/:pid', async (c) => {
   const uid = needUser(c);
   const a = readApp(await c.req.json().catch(() => null), c.env.APP_ORIGIN);
-  const r = await c.get('sql')`update pay_apps set name = ${a.name}, home_url = ${a.home}, notify_url = ${a.notify}, return_url = ${a.back}
+  const r = await c.get('sql')`update pay_apps set name = ${a.name}, home_url = ${a.home}, notify_url = ${a.notify}, return_url = ${a.back}, ldc = ${a.ldc}
     where pid = ${c.req.param('pid')} and owner_id = ${uid} and closed_at is null returning pid`;
   if (!r.length) throw new HttpError(404, 'missing');
   return c.json({ ok: true });
@@ -711,7 +746,7 @@ app.get('/api/apps/:pid/orders', async (c) => {
     select o.*, o.dispute_at is not null and o.dispute_end is null as disputed, u.username from pay_orders o join pay_apps a on a.pid = o.pid left join users u on u.id = o.payer_id
     where o.pid = ${c.req.param('pid')} and a.owner_id = ${uid} and o.status <> 'unpaid' order by o.paid_at desc limit 30`;
   return c.json({ items: rows.map((o) => ({
-    id: o.id, no: o.out_trade_no, name: o.name, amount: formatAmount(o.amount), status: o.status, disputed: o.disputed, payer: o.username, at: o.paid_at,
+    id: o.id, no: o.out_trade_no, name: o.name, amount: formatAmount(o.amount), via: o.via, status: o.status, disputed: o.disputed, payer: o.username, at: o.paid_at,
     notified: o.notified_at !== null, note: o.notify_note, retrying: o.notify_next !== null,
   })) });
 });
@@ -720,8 +755,13 @@ app.post('/api/apps/:pid/refund/:id', async (c) => {
   const uid = needUser(c);
   const sql = c.get('sql');
   const pid = c.req.param('pid'), id = c.req.param('id');
-  const [o] = await sql`select o.amount from pay_orders o join pay_apps a on a.pid = o.pid where o.id = ${id} and o.pid = ${pid} and a.owner_id = ${uid}`;
+  const [o] = await sql`select o.amount, o.via from pay_orders o join pay_apps a on a.pid = o.pid where o.id = ${id} and o.pid = ${pid} and a.owner_id = ${uid}`;
   if (!o) throw new HttpError(404, 'missing');
+  if (o.via === 'ldc') {
+    const l = await refundLdc(sql, opener(c.env), pid, id, Number(o.amount));
+    if (l !== 'ok') return c.json({ error: typeof l === 'object' ? 'credit' : l, note: typeof l === 'object' ? l.msg : null }, 409);
+    return c.json({ balance: formatAmount(await balanceOf(sql, uid)) });
+  }
   const r = await refundOrder(sql, pid, id, Number(o.amount));
   if (r !== 'ok') throw new HttpError(409, r);
   await collectOwed(sql); // it pays the payer's debt at once, which is what unfreezes the seller
@@ -748,15 +788,72 @@ app.post('/api/apps/:pid/notify/:id', async (c) => {
 });
 
 // ---------- /pay/:id, where the visitor decides ----------
+/** null: nothing is missing, or 转入 would not help. */
+async function topUpFor(sql: postgres.Sql, uid: number, amount: number) {
+  const [w] = await sql`select balance, owed from wallets where user_id = ${uid}`;
+  const free = Math.max(0, Number(w?.balance ?? 0) - await heldFor(sql, uid)), need = amount - free;
+  if (need <= 0 || Number(w?.owed ?? 0) > 0) return null;
+  const m = await getMerchant(sql);
+  if (!m.depositOn) return null;
+  return { need, gross: Math.max(m.minAmount, grossFor(need, m.feeIn)), m };
+}
+/** To Credit, to pay the seller's own app. Nobody has to be logged in for that. */
+app.post('/api/pay/:id/ldc', async (c) => {
+  const r = await startLdc(c.get('sql'), opener(c.env), c.req.param('id'), c.get('uid'), c.env.APP_ORIGIN);
+  if (typeof r === 'string') throw new HttpError(r === 'missing' ? 404 : 409, r);
+  return c.json(r);
+});
+/** To Credit, to change just enough LDC into 💧; the order is paid when it is in. */
+app.post('/api/pay/:id/topup', async (c) => {
+  const uid = needUser(c);
+  const sql = c.get('sql');
+  const id = c.req.param('id');
+  const [o] = await sql`select o.amount, o.status, o.expires_at <= now() as expired, a.owner_id from pay_orders o join pay_apps a on a.pid = o.pid where o.id = ${id} and a.closed_at is null`;
+  if (!o) throw new HttpError(404, 'missing');
+  if (o.status !== 'unpaid') throw new HttpError(409, 'done');
+  if (o.expired) throw new HttpError(409, 'expired');
+  const top = Number(o.owner_id) === uid ? null : await topUpFor(sql, uid, Number(o.amount));
+  // Asked for what the page showed: never send someone to pay another sum.
+  const b = (await body(c)) as { gross?: unknown };
+  if (!top || b.gross !== formatAmount(top.gross)) throw new HttpError(409, 'changed');
+  const d = await startTopUp(sql, top.m, await secretOf(c.env, top.m), uid, id, top.gross, c.env.APP_ORIGIN);
+  if (!d) throw new HttpError(409, 'unpaid');
+  return c.json(d);
+});
+/** Back from Credit: ask there ourselves instead of waiting to be told. */
+app.post('/api/pay/:id/check', async (c) => {
+  const sql = c.get('sql');
+  const id = c.req.param('id'), uid = c.get('uid');
+  const read = async () => (await sql`select status from pay_orders where id = ${id}`)[0]?.status as string | undefined;
+  if ((await read()) === 'unpaid') {
+    await askLegs(sql, opener(c.env), { order: id, limit: 2 });
+    if (uid) {
+      const [d] = await sql`
+        update credit_orders set checked_at = now() where id = (select id from credit_orders where pay_for = ${id} and user_id = ${uid} and status = 'pending' and (checked_at is null or checked_at < now() - interval '2 seconds') order by created_at desc limit 1) returning id`;
+      const a = d ? await orderApp(sql, d.id) : null;
+      const q = a ? await queryOrder(a.pid, await opener(c.env)(a.secretEnc), d.id) : null;
+      if (q?.state === 'paid') await settleDeposit(sql, d.id, q.money, q.tradeNo);
+      await payWaiting(sql, id);
+    }
+    if ((await read()) === 'paid') c.executionCtx.waitUntil(sendNotifies(sql, opener(c.env), { id, limit: 1 }).catch((e) => console.error('notify', e)));
+  }
+  const status = await read();
+  if (!status) throw new HttpError(404, 'missing');
+  return c.json({ status });
+});
 app.get('/api/pay/:id', async (c) => {
   const uid = c.get('uid');
   const sql = c.get('sql');
   const id = c.req.param('id');
   const [o] = await sql`
-    select o.name, o.amount, o.status, o.payer_id, o.paid_at, o.dispute_at, o.dispute_reason, o.dispute_end, o.dispute_reply, o.expires_at, o.pid, o.off, o.expires_at <= now() as expired, a.name as app, a.home_url, a.owner_id, a.closed_at, u.username, u.avatar
+    select o.name, o.amount, o.status, o.via, a.ldc and u.banned_at is null and exists (select 1 from user_merchants m where m.user_id = a.owner_id) as ldc, o.payer_id, o.paid_at, o.dispute_at, o.dispute_reason, o.dispute_end, o.dispute_reply, o.expires_at, o.pid, o.off, o.expires_at <= now() as expired, a.name as app, a.home_url, a.owner_id, a.closed_at, u.username, u.avatar
     from pay_orders o join pay_apps a on a.pid = o.pid join users u on u.id = a.owner_id where o.id = ${id}`;
   if (!o || (o.closed_at && o.status === 'unpaid')) throw new HttpError(404, 'missing');
-  const mine = uid !== null && Number(o.payer_id) === uid;
+  const leg = /^drip_c_[0-9a-f]{32}$/.exec(c.req.query('c') ?? '')?.[0] ?? null;
+  const back = o.status === 'paid' ? await wayBack(sql, opener(c.env), id, uid, leg) : null;
+  const mine = back !== null || (uid !== null && Number(o.payer_id) === uid);
+  const open = o.status === 'unpaid' && !o.expired, own = Number(o.owner_id) === uid;
+  const top = open && uid && !own ? await topUpFor(sql, uid, Number(o.amount)) : null;
   let promo: string | null = null;
   if (uid && o.status === 'unpaid' && !o.expired) {
     const p = await readPromo(sql);
@@ -765,12 +862,13 @@ app.get('/api/pay/:id', async (c) => {
   }
   return c.json({
     name: o.name, amount: formatAmount(o.amount), app: o.app, site: new URL(o.home_url).host, owner: { username: o.username, avatar: o.avatar },
-    status: o.status, expired: o.expired, expiresAt: o.expires_at, mine, /** 随机立减: at most this much, if paid now; and what it was. */ promo, off: mine && Number(o.off) ? formatAmount(o.off) : null, own: Number(o.owner_id) === uid,
+    status: o.status, expired: o.expired, expiresAt: o.expires_at, mine, /** 随机立减: at most this much, if paid now; and what it was. */ promo, off: mine && Number(o.off) ? formatAmount(o.off) : null, own,
+    via: o.via, /** Takes LDC straight to its own Credit app. */ ldc: open && o.ldc, /** What is missing, and the LDC that brings it. */ topUp: top && { need: formatAmount(top.need), gross: formatAmount(top.gross) },
     // Between buyer and seller only.
     dispute: (mine || Number(o.owner_id) === uid) && o.dispute_at
       ? { reason: o.dispute_reason, end: o.dispute_end, reply: o.dispute_reply, due: new Date(+new Date(o.dispute_at) + DISPUTE_DAYS * 86400_000) } : null,
-    canDispute: mine && Number(o.owner_id) !== uid && o.status === 'paid' && (!o.dispute_at || o.dispute_end === 'withdrawn') && Date.now() - +new Date(o.paid_at) < DISPUTE_DAYS * 86400_000,
-    back: mine ? await wayBack(sql, opener(c.env), id, uid!) : null,
+    canDispute: mine && o.via === 'drip' && Number(o.owner_id) !== uid && o.status === 'paid' && (!o.dispute_at || o.dispute_end === 'withdrawn') && Date.now() - +new Date(o.paid_at) < DISPUTE_DAYS * 86400_000,
+    back,
   });
 });
 app.post('/api/pay/:id/dispute', async (c) => {
@@ -1384,7 +1482,8 @@ app.post('/api/merchant', async (c) => {
   await sql`
     insert into user_merchants (user_id, pid, secret_enc) values (${uid}, ${pid}, ${enc})
     on conflict (user_id) do update set pid = excluded.pid, secret_enc = excluded.secret_enc, updated_at = now()`;
-  // The same app with a new secret: 红包 already out need the new one too.
+  // The same app with a new secret: 红包 and orders already out need the new one too.
+  await sql`update pay_legs set secret_enc = ${enc} where pid = ${pid} and secret_enc is not null and order_id in (select o.id from pay_orders o join pay_apps a on a.pid = o.pid where a.owner_id = ${uid})`;
   await sql`update packets set secret_enc = ${enc} where sender_id = ${uid} and currency = 'ldc' and pid = ${pid} and secret_enc is not null`;
   return c.json({ pid });
 });
@@ -1396,10 +1495,14 @@ app.delete('/api/merchant', async (c) => {
     select exists (select 1 from packets p where p.sender_id = ${uid} and p.currency = 'ldc' and (
       (p.refunded_at is null and p.expires_at > now() and exists (select 1 from shares s where s.packet_id = p.id and s.taker_id is null))
       or exists (select 1 from payouts o where o.packet_id = p.id and o.status in ('pending', 'failed')
-        and o.created_at > now() - interval '14 days'))) as busy`; // older ones are given up, see forgetSecrets
+        and o.created_at > now() - interval '14 days')))
+      -- somebody may be paying at Credit right now, or is owed what they paid twice
+      or exists (select 1 from pay_legs l join pay_orders o on o.id = l.order_id join pay_apps a on a.pid = o.pid
+        where a.owner_id = ${uid} and l.secret_enc is not null and (l.status = 'extra' or (l.status = 'pending' and l.created_at > now() - interval '30 minutes'))) as busy`; // older ones are given up, see forgetSecrets
   if (r.busy) throw new HttpError(409, 'busy');
   await sql`delete from user_merchants where user_id = ${uid}`;
   await sql`update packets set secret_enc = null where sender_id = ${uid} and currency = 'ldc'`;
+  await sql`update pay_legs set secret_enc = null where secret_enc is not null and order_id in (select o.id from pay_orders o join pay_apps a on a.pid = o.pid where a.owner_id = ${uid})`;
   return c.json({ ok: true });
 });
 
@@ -1550,7 +1653,9 @@ export async function tick(env: Env) {
   await step('refundExpired', () => refundExpired(sql));
   await step('settleContests', async () => { for (const code of await settleContests(sql)) await env.ROOM.get(env.ROOM.idFromName(code)).publish({ over: true }).catch(() => {}); });
   await step('reconcile', () => reconcile(sql, open));
-  await step('watchDeposits', () => watchDeposits(sql, open, { limit: 20 }));
+  await step('watchDeposits', () => watchDeposits(sql, open, { limit: 16 }));
+  await step('askLegs', () => askLegs(sql, open, { limit: 2 }));
+  await step('payWaiting', () => payWaiting(sql));
   await step('collectOwed', () => collectOwed(sql));
   await step('retryPayouts', () => retryPayouts(sql, open, { limit: 6, waitSeconds: 1500 }));
   await step('forgetSecrets', () => forgetSecrets(sql));

@@ -35,7 +35,7 @@
     if (!sure) { sure = true; setTimeout(() => (sure = false), 4000); return; }
     busy = true; msg = ''; bad = false; sure = false;
     try { await api('/merchant', { method: 'DELETE', body: {} }); pid = ''; await load(); msg = t('删掉了，密钥也清了'); }
-    catch (e) { bad = true; msg = e instanceof ApiError && e.code === 'busy' ? t('还有 LDC 红包没抢完或没付清，等它们结束再删') : t('没删掉，再试一次'); }
+    catch (e) { bad = true; msg = e instanceof ApiError && e.code === 'busy' ? t('还有 LDC 红包没抢完或没付清，或者有人正在付你店里的订单，等它们结束再删') : t('没删掉，再试一次'); }
     finally { busy = false; }
   }
   const FIELDS = [[t('应用主页 URL'), 'https://drip.abnt.it'], [t('通知 URL'), 'https://drip.abnt.it/api/credit/notify']] as const;
@@ -49,7 +49,7 @@
     <div class="bone" style="height: 200px; margin-top: 20px" aria-busy="true"></div>
   {:else}
     <div class="cols"><div class="col">
-    <p class="subhead lead">{t('填自己的 Credit 应用，发红包时就能选 LDC：别人抢到，LDC 从你的号直接付给他，不经过本站。')}</p>
+    <p class="subhead lead">{t('填自己的 Credit 应用，发红包时就能选 LDC，你的店也能在收银台收 LDC。都是从你的号直接进出，不经过本站。')}</p>
     <form onsubmit={save}>
       <!-- An app key, not a login: with a real password box, password managers cover the fields with their icons. -->
       <div class="group">

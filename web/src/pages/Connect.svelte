@@ -15,10 +15,11 @@
 
   type Key = { id: string; name: string; tail: string; limit: string | null; at: string; usedAt: string | null };
   type Token = Omit<Key, 'at'>;
-  type App = { pid: string; name: string; homeUrl: string; notifyUrl: string; returnUrl: string; paid: number; sum: string };
-  type Order = { id: string; no: string; name: string; amount: string; status: 'paid' | 'refunded'; disputed: boolean; payer: string; at: string; notified: boolean; note: string | null; retrying: boolean };
-  let tab = $state<'keys' | 'apps' | 'tokens'>(new URLSearchParams(location.search).get('tab') === 'tokens' ? 'tokens' : 'keys');
-  let d = $state<{ keys: Key[]; apps: App[]; tokens: Token[] } | null>(null);
+  type App = { pid: string; name: string; homeUrl: string; notifyUrl: string; returnUrl: string; paid: number; sum: string; ldc: boolean; sumLdc: string | null };
+  type Order = { id: string; no: string; name: string; amount: string; via: 'drip' | 'ldc'; status: 'paid' | 'refunded'; disputed: boolean; payer: string | null; at: string; notified: boolean; note: string | null; retrying: boolean };
+  const TABS = ['keys', 'apps', 'tokens'] as const;
+  let tab = $state<(typeof TABS)[number]>(TABS.find((x) => x === new URLSearchParams(location.search).get('tab')) ?? 'keys');
+  let d = $state<{ keys: Key[]; apps: App[]; tokens: Token[]; /** Has a Credit app of their own saved. */ merchant: boolean } | null>(null);
   let made = $state<[string, string][] | null>(null);
   let busy = $state(false);
   let msg = $state('');
@@ -32,7 +33,7 @@
   let tokenLimit = $state('20');
   let changing = $state('');
   let newLimit = $state('');
-  const BLANK = { name: '', homeUrl: '', notifyUrl: '', returnUrl: '' };
+  const BLANK = { name: '', homeUrl: '', notifyUrl: '', returnUrl: '', ldc: false };
   let form = $state({ ...BLANK });
   let editing = $state<string | null>(null);
   let shown = $state<string | null>(null);
@@ -135,14 +136,16 @@
           <button class="btn btn-dark" bind:this={button} disabled={busy || !tokenName.trim() || (maySend && !tokenLimit.trim())}>{t('建一个令牌')}</button>
         </form>
       {:else}
-        <Intro icon="store" tint="#34c759" title={t('收款应用')} text={t('让你的站能收雨额，用的是易支付接口，跟 LINUX DO Credit 一个样子。付的雨额直接进你的余额，不收手续费。')} />
+        <Intro icon="store" tint="#34c759" title={t('收款应用')} text={t('让你的站能收雨额，用的是易支付接口，跟 LINUX DO Credit 一个样子。买家在收银台自己选付雨额还是 LDC，Drip 不收手续费。')} />
         <form onsubmit={saveApp}>
           <div class="group">
             <label class="row"><span class="k">{t('名字')}</span><input bind:value={form.name} maxlength="30" placeholder={t('付款的人会看到')} /></label>
             <label class="row"><span class="k">{t('主页')}</span><input bind:value={form.homeUrl} inputmode="url" placeholder="https://" /></label>
             <label class="row"><span class="k">{t('通知地址')}</span><input bind:value={form.notifyUrl} inputmode="url" placeholder="https://" /></label>
             <label class="row"><span class="k">{t('付完回到')}</span><input bind:value={form.returnUrl} inputmode="url" placeholder="https://" /></label>
+            <label class="row"><span class="grow"><span>{t('也收 LDC')}</span><span class="footnote">{#if d.merchant}{t('直接进你自己的 Credit，不经过 Drip')}{:else}{t('要先')}<a href="/merchant" class="go">{t('填好自己的 Credit 应用')}</a>{/if}</span></span><input type="checkbox" class="switch" disabled={!d.merchant} bind:checked={form.ldc} /></label>
           </div>
+          {#if form.ldc && d.merchant}<p class="footnote warn" transition:slide={unfold()}>{t('LDC 按 Credit 的费率扣手续费，跟你自己接一样。同一笔要是既付了雨额又付了 LDC，多出来的 LDC 会自动退给买家，那一笔的手续费算你的。')}</p>{/if}
           <button class="btn btn-dark" bind:this={button} disabled={busy || !form.name.trim() || !form.homeUrl || !form.notifyUrl || !form.returnUrl}>{editing ? t('保存改动') : t('建一个应用')}</button>
           {#if editing}<button type="button" class="btn btn-plain" onclick={() => { editing = null; form = { ...BLANK }; }}>{t('不改了')}</button>{/if}
         </form>
@@ -156,10 +159,11 @@
       {:else}
         {#each d.apps as a (a.pid)}
           <section class="group" transition:slide={unfold()}>
-            <div class="row"><Tile icon="store" tint="#34c759" /><span class="grow"><span>{a.name}</span><span class="footnote code v">pid <span class="copy whole">{a.pid}</span></span></span><span class="end"><Amount value={a.sum} /><span class="footnote">{t('{0} 笔', a.paid)}</span></span></div>
+            <div class="row"><Tile icon="store" tint="#34c759" /><span class="grow"><span>{a.name}</span><span class="footnote code v">pid <span class="copy whole">{a.pid}</span></span></span><span class="end"><Amount value={a.sum} />{#if a.sumLdc}<Amount value={a.sumLdc} unit="ldc" />{/if}<span class="footnote">{t('{0} 笔', a.paid)}</span></span></div>
+            {#if a.ldc && !d.merchant}<p class="footnote bad under">{t('你的 Credit 应用删了，现在只收雨额。')}</p>{/if}
             <div class="four">
               <button onclick={() => showOrders(a)} aria-expanded={shown === a.pid}><Icon icon="history" size={19} />{t('订单')}</button>
-              <button onclick={() => { editing = a.pid; form = { name: a.name, homeUrl: a.homeUrl, notifyUrl: a.notifyUrl, returnUrl: a.returnUrl }; scrollTo({ top: 0, behavior: 'smooth' }); }}><Icon icon="wrench" size={19} />{t('改')}</button>
+              <button onclick={() => { editing = a.pid; form = { name: a.name, homeUrl: a.homeUrl, notifyUrl: a.notifyUrl, returnUrl: a.returnUrl, ldc: a.ldc }; scrollTo({ top: 0, behavior: 'smooth' }); }}><Icon icon="wrench" size={19} />{t('改')}</button>
               <button disabled={busy} onclick={() => reset(a)}><Icon icon="key" size={19} />{sure === 'r' + a.pid ? t('确认') : t('换 key')}</button>
               <button class="del" disabled={busy} onclick={() => twice(a.pid, async () => { await api(`/apps/${a.pid}`, { method: 'DELETE', body: {} }); })}><Icon icon="xmark" size={19} />{sure === a.pid ? t('确认') : t('删除')}</button>
             </div>
@@ -167,8 +171,8 @@
             {#if shown === a.pid}<div transition:slide={unfold()}>
               {#if !orders}<div class="row footnote">{t('在读…')}</div>
               {:else}{#each orders as o (o.id)}
-                <div class="row"><span class="grow"><span class="copy">{o.name}</span><span class="footnote">{o.payer} · {when(o.at)} · {o.status === 'refunded' ? t('已退款') : o.disputed ? t('买家发起了争议，去雨额页处理') : o.notified ? t('已通知') : t('没通知到（{0}）{1}', o.note ?? t('在发'), o.retrying ? t('，会重试') : '')}</span></span>
-                  {#if o.status === 'paid' && !o.notified}<button class="small" onclick={() => tell(a, o)}>{t('再通知')}</button>{/if}<Amount value={o.amount} /></div>
+                <div class="row"><span class="grow"><span class="copy">{o.name}</span><span class="footnote">{o.payer ?? t('没登录的人')} · {when(o.at)} · {o.status === 'refunded' ? t('已退款') : o.disputed ? t('买家发起了争议，去雨额页处理') : o.notified ? t('已通知') : t('没通知到（{0}）{1}', o.note ?? t('在发'), o.retrying ? t('，会重试') : '')}</span></span>
+                  {#if o.status === 'paid' && !o.notified}<button class="small" onclick={() => tell(a, o)}>{t('再通知')}</button>{/if}<Amount value={o.amount} unit={o.via} /></div>
               {:else}<div class="row footnote">{t('还没有人付过。')}</div>{/each}{/if}
               {#if told}<p class="footnote under" role="status">{told}</p>{/if}
             </div>{/if}
@@ -180,7 +184,7 @@
             <div class="row"><span class="grow"><span class="footnote">{k}</span><span class="code v copy whole">{v}</span></span></div>
           {/each}
           <div class="row"><span class="grow"><span class="footnote">{t('new-api 站长：在源码目录运行，跟原来的易支付并排，先看看脚本再跑')}</span><span class="code v copy whole">curl -fsSLO https://drip.abnt.it/new-api.sh</span></span></div>
-          <div class="row small-text">{t('type 填 epay，签名用 MD5。付完会 GET 你的通知地址，要回 success，没回会再试 5 次。没付的订单 30 分钟过期。买家 7 天内可以发起争议，你 7 天没处理就自动退款；争议中查单的 status 是 0。')}</div>
+          <div class="row small-text">{t('type 填 epay，签名用 MD5。付完会 GET 你的通知地址，要回 success，没回会再试 5 次。没付的订单 30 分钟过期。买家 7 天内可以发起争议，你 7 天没处理就自动退款；争议中查单的 status 是 0。付 LDC 的那些，争议和退款都在 Credit。')}</div>
         </div>
       {/if}
       </div></div>

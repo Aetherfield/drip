@@ -3,6 +3,7 @@
 import { createHash, timingSafeEqual } from 'node:crypto';
 import type { Sql } from 'postgres';
 import { payOrder, type PayResult } from './open.ts';
+import { usualDevice } from './promo.ts';
 
 export type Tier = 'drip' | 'pro' | 'max';
 export type Look = Exclude<Tier, 'drip'> | 'staff';
@@ -20,9 +21,9 @@ const letters = (n: number) => Array.from(crypto.getRandomValues(new Uint8Array(
 export async function cardOf(sql: Sql, uid: number) {
   for (let i = 0; i < 5; i++) {
     const [c] = await sql`
-      select c.number, c.tier, c.given, c.greeted_at, c.cvv_enc is not null as cvv, case when c.locked_until > now() then c.locked_until end as locked, i.username as inviter, u.created_at as since
+      select c.number, c.tier, c.given, c.face, c.sign, c.greeted_at, c.cvv_enc is not null as cvv, case when c.locked_until > now() then c.locked_until end as locked, i.username as inviter, u.created_at as since
       from cards c join users u on u.id = c.user_id left join users i on i.id = c.inviter_id where c.user_id = ${uid}`;
-    if (c) return { number: c.number as string, tier: c.tier as Tier, given: c.given as Tier, greeted: !!c.greeted_at, cvv: c.cvv as boolean, locked: (c.locked ?? null) as string | null, inviter: (c.inviter ?? null) as string | null, since: c.since as string };
+    if (c) return { number: c.number as string, tier: c.tier as Tier, face: (c.face ?? null) as string | null, sign: (c.sign ?? null) as string | null, given: c.given as Tier, greeted: !!c.greeted_at, cvv: c.cvv as boolean, locked: (c.locked ?? null) as string | null, inviter: (c.inviter ?? null) as string | null, since: c.since as string };
     // Taken by somebody else's: drawn again.
     await sql`insert into cards (user_id, number) values (${uid}, ${`0254${digits(8)}`}) on conflict do nothing`;
   }
@@ -32,9 +33,16 @@ export const greeted = (sql: Sql, uid: number) => sql`update cards set greeted_a
 
 /** Down, or back up to what they were once given. */
 export async function setTier(sql: Sql, uid: number, tier: Tier): Promise<boolean> {
+  // A 卡面 goes with a tier; back down, the card looks as it did.
   const may = (Object.keys(RANK) as Tier[]).filter((x) => RANK[x] >= RANK[tier]);
-  return (await sql`update cards set tier = ${tier} where user_id = ${uid} and given = any(${`{${may.join()}}`}::text[]) returning 1`).length > 0;
+  return (await sql`update cards set tier = ${tier}, face = null where user_id = ${uid} and given = any(${`{${may.join()}}`}::text[]) returning 1`).length > 0;
 }
+
+export const setFace = (sql: Sql, uid: number, face: string | null) => sql`update cards set face = ${face} where user_id = ${uid}`;
+
+/** Strokes of whole points and nothing else (web/src/lib/sign.ts). It is only for its owner to look at; nothing is paid by it. */
+export const isSign = (s: string) => s.length <= 6000 && /^\d{1,3},\d{1,3}(?:[ ;]\d{1,3},\d{1,3})*$/.test(s);
+export const setSign = (sql: Sql, uid: number, sign: string | null) => sql`update cards set sign = ${sign} where user_id = ${uid}`;
 
 type Seal = (s: string) => Promise<string>;
 type Open = (s: string) => Promise<string>;
@@ -83,7 +91,7 @@ export async function checkCvv(sql: Sql, open: Open, who: string, cvv: string): 
 
 export type CardPay = { r: PayResult | 'card' | 'card_once' | 'card_day'; uid?: number };
 export async function payByCard(sql: Sql, open: Open, id: string, who: string, cvv: string): Promise<CardPay> {
-  const [o] = await sql`select o.status, o.amount, o.expires_at <= now() as expired, a.closed_at from pay_orders o join pay_apps a on a.pid = o.pid where o.id = ${id}`;
+  const [o] = await sql`select o.status, o.amount, (o.expires_at <= now() or o.cancelled_at is not null) as expired, a.closed_at from pay_orders o join pay_apps a on a.pid = o.pid where o.id = ${id}`;
   // Said before the CVV is looked at, so that these answers say nothing about it.
   if (!o || o.closed_at) return { r: 'missing' };
   if (o.status !== 'unpaid') return { r: 'done' };
@@ -91,7 +99,7 @@ export async function payByCard(sql: Sql, open: Open, id: string, who: string, c
   if (Number(o.amount) > CARD_ONCE) return { r: 'card_once' };
   const uid = await checkCvv(sql, open, who, cvv);
   if (!uid) return { r: 'card' };
-  return { r: await payOrder(sql, id, uid, null, undefined, CARD_DAY), uid };
+  return { r: await payOrder(sql, id, uid, await usualDevice(sql, uid), undefined, CARD_DAY), uid };
 }
 
 /** Wrong CVVs from one place, and from everywhere together: the count on a card does not see somebody who tries a few on each. */

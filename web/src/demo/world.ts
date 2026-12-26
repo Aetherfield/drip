@@ -2,6 +2,10 @@
 // where a screen shows a difference (a wrong 口令, the last share, a refund) and forgets everything on reload.
 import { ApiError, demo, type Claim, type Credit, type Me, type Notice, type Packet, type SquareItem } from '../lib/api';
 import type { Contest } from '../lib/contest';
+import { valuesOf, type Param, type Referee, type RefereePage, type Riddle } from '../lib/riddle';
+import guessSource from '../samples/guess-number/judge.js?raw';
+import guessTests from '../samples/guess-number/tests.json?raw';
+import bombPage from '../samples/number-bomb/page.html?raw';
 import type { Look } from '../lib/card';
 import type { Invite } from '../lib/Invites.svelte';
 
@@ -63,7 +67,7 @@ export const contest = (over: Partial<Packet> = {}, more: Partial<Contest> = {})
 const item = (code: string, title: string, sender: string, total: string, count: number, left: number, more: Partial<SquareItem> = {}): SquareItem =>
   ({ code, currency: 'drip', kind: 'lucky', title, total, count, left, openAt: ago(20), sender, avatar: Object.values(PEOPLE).find((p) => p.username === sender)?.avatar ?? null, hasPassword: false, minLevel: 0, ...more });
 export const SQUARE = [
-  item(CODE, '冬至快乐，见者有份', 'mori', '20.00', 8, 5), item('code0001', '最短的回文判断', 'mori', '30.00', 3, 3, { kind: 'code' }), item('kite0001', '周末愉快', 'kite', '6.66', 6, 2, { kind: 'equal' }),
+  item(CODE, '冬至快乐，见者有份', 'mori', '20.00', 8, 5), item('code0001', '最短的回文判断', 'mori', '30.00', 3, 3, { kind: 'code', cover: 'night' }), item('kite0001', '周末愉快', 'kite', '6.66', 6, 2, { kind: 'equal' }),
   item('lant0001', '新站开张，来踩踩', 'lan_tian', '100.00', 50, 31, { currency: 'ldc', more: 3 }), item('doud0001', '猜猜口令是什么', 'doudou', '12.00', 4, 4, { hasPassword: true }), item('nanf0001', '手慢无', 'nanfeng', '5.00', 5, 0),
 ];
 
@@ -77,16 +81,39 @@ const credit: Credit = { held: null, depositOn: true, withdrawOn: true, feeIn: 1
 export const NOTICE: Notice = { payer: 'nanfeng', held: '6.05', via: ['doudou'], packets: [{ code: CODE, title: '谢谢大家' }], orders: [{ id: 'o1', pid: 'p1', no: '20261224001', name: '一个月会员', app: '小店', buyer: 'doudou', amount: '5.00' }] };
 export const CLAIM: Claim = { id: 'c1', pid: 'p1', no: '20261223007', name: '一个月会员', app: '小店', buyer: 'kite', amount: '5.00', reason: '付了没到账', due: later(6 * 1440) };
 
+const seen = (id: string, answer: string, say: string, min: number, amount: string | null = null) => ({ id, answer, lang: null, state: 'done' as const, why: null, say, added: amount ?? '0.00', pending: '0.00', settled: !!amount, amount, at: ago(min), ahead: null });
+const PARAMS: Param[] = [
+  { key: 'max', label: '最大', hint: '从 1 猜到这个数', type: 'integer', min: 2, max: 1000000, default: 100 }, { key: 'answer', label: '答案', hint: '1 到最大之间', type: 'integer', min: 1, max: 1000000, revealAtEnd: true },
+  { key: 'tries', label: '每人最多猜几次', type: 'integer', min: 1, max: 100, default: 5 }, { key: 'winners', label: '几个人能领', hint: '奖池按这么多份平均分', type: 'integer', min: 1, max: 1000, default: 5 }, { key: 'back', label: '还想再用的口令', type: 'text', required: false, revealAtEnd: true },
+];
+const G = '00000000-0000-4000-8000-000000000001';
+const ref = (n: number, name: string, about: string, u: { username: string; avatar: string | null }, more: Partial<Referee> = {}): Referee => ({ id: G.slice(0, -1) + n, name, about, author: { username: u.username, avatar: u.avatar }, open: true, listed: true, picked: false, down: false, n: 1, takes: 'text', page: false, params: 2, used: 3, judged: 214, paid: 31, ...more });
+const REFEREES = () => [
+  ref(1, '猜数字', '猜 1 到最大值之间的整数，猜中的领一份', mori, { n: 3, picked: true, params: 5, used: 12, judged: 1840, paid: 57 }), ref(2, '数字炸弹', '1 到最大里藏一颗炸弹，大家轮流猜，踩中的领一份', lan, { page: true, picked: true, used: 9, judged: 960 }), ref(3, '刮刮乐', '5×5 的卡，每人刮一格，刮到奖的领那一格的钱', kite, { page: true, params: 1, used: 4, judged: 133, paid: 18 }),
+  ref(4, '最短的代码', '打印对了就能领，每个都要比前面的短', dou, { takes: 'code', judged: 88, paid: 9 }), ref(5, '每日一题', '一天一道题，当天答对的领，每天有名额', nan, { params: 3, used: 2, judged: 61, paid: 12 }), ref(6, '限时口令', '口令按时间轮换，只有当时的口令算数', mori, { params: 4, used: 1, judged: 40, paid: 6 }),
+];
+export const riddle = (over: Partial<Riddle> = {}): Riddle => ({
+  id: 'demo', page: '', note: '答案在帖子里藏着，每次会告诉你大了还是小了。', referee: { id: G, name: '猜数字', author: 'mori', n: 3 }, takes: 'text', prompt: '猜一个整数', params: PARAMS.filter((p) => p.key !== 'back').map((p) => ({ key: p.key, label: p.label, type: p.type, when: p.key === 'answer' ? 'end' as const : 'now' as const })), values: { max: 1000, tries: 10, winners: 5 },
+  seal: '9f3c2a7e41b8d05c6e1f0a94b7d2c83e5a6f19047cbd32e8f1a0956b4dc7e213', seedSeal: '41d0c7b95e2f8a63d1907cbe54fa3e218b6d0f72c9a4e85137fd26ba0c91e4d8', opened: null, source: guessSource, site: null, lang: 'js', network: null, paused: false, raise: null, raised: '0.00', raises: [], over: false, judged: 23, waiting: 0, people: 9, judge: true, broken: false, wrong: null, unclaimed: '12.00', view: null, notes: [],
+  me: { param: null, unpaid: null, pending: '0.00', settled: false, paid: null, view: null }, mine: [seen('t2', '600', '大了，还能猜 8 次', 1), seen('t1', '500', '小了，还能猜 9 次', 2)], ...over,
+});
+const FIELD = { max: 100, bombs: 5, low: 23, high: 71, guessed: [12, 22, 72, 88, 40], round: 2 };
+export const bomb = (): Riddle => riddle({ page: bombPage, note: '1 到最大里藏着一颗炸弹，大家轮流猜，猜过的数和安全区间都公开。踩中的领一份，接着埋下一颗。', referee: { id: G.slice(0, -1) + '2', name: '数字炸弹', author: 'lan_tian', n: 1 }, seal: null, params: [{ key: 'max', label: '最大', type: 'integer', when: 'now' }, { key: 'bombs', label: '几颗炸弹', type: 'integer', when: 'now' }], values: { max: 100, bombs: 5 }, unclaimed: '16.00',
+  view: { summary: '第 2 颗炸弹 · 安全区间 23–71', data: FIELD, at: ago(1) }, notes: [{ n: 9, text: '猜 40，安全', at: ago(1), username: 'kite', avatar: kite.avatar }, { n: 8, text: '踩中了 57，领到 4.00', at: ago(4), username: 'doudou', avatar: dou.avatar }], mine: [] });
+/** 527, as the preview says. */
+const guess = (a: string) => { const x = Number(a); return !Number.isInteger(x) ? { ok: false, say: '请输入 1 到 1000 之间的整数' } : x === 527 ? { ok: true, say: '猜中了！' } : { ok: false, say: `${x > 527 ? '大了' : '小了'}，还能猜 7 次` }; };
 export type World = ReturnType<typeof fresh>;
 export const fresh = () => ({
-  user: { user: me, balance: '67.94', canMint: false, isAdmin: false, owed: null, held: null, notices: [], claims: [], disputes: 0, letters: 'on', card: { number: '025438176042', tier: 'drip', given: 'drip', greeted: true, cvv: true, locked: null, inviter: null, since: '2026-12-22T04:00:00Z' } } as Me,
+  user: { user: me, balance: '67.94', canMint: false, isAdmin: false, owed: null, held: null, notices: [], claims: [], disputes: 0, letters: 'on', card: { number: '025438176042', tier: 'drip', given: 'drip', greeted: true, cvv: true, locked: null, inviter: null, since: '2026-12-22T04:00:00Z' }, features: ['cover'] } as Me,
+  riddle: riddle(), flags: { write: 'max', riddle: 'pro', contest: 'max', cover: 'all', link: 'pro', face: 'pro' } as Record<string, string>, trial: null as unknown, referees: REFEREES(),
+  points: { items: [{ id: 'star', name: '星星', unit: '星星', step: '1', url: 'https://stars.example.com/hb', on: true, used: 4, tested: ['错的密钥要被认出来', '查余额', '没发过的单查不到', '发一个最小单位', '同一单再发，不会转两次'].map((name) => ({ name, ok: true, said: '' })), testedAt: ago(900) }] },
   cvv: '306184', invites: [] as Invite[], invited: { look: 'pro' as Look, by: 'lan_tian', stand: 'ok' as string | null },
   staff: { items: [{ id: 1, username: me.username, avatar: me.avatar, owner: true, me: true, since: null as string | null, by: null as string | null }, { id: 5, username: dou.username, avatar: dou.avatar, owner: false, me: false, since: ago(2900), by: me.username }],
     log: [{ id: 3, user: 'doudou', what: 'POST ban', body: '{"userId":6,"reason":"小号刷红包"}', status: 200, at: ago(55) }, { id: 2, user: 'yuki', what: 'POST merchant', body: '{"pid":"demo-client-id","secret":"***"}', status: 200, at: ago(700) }, { id: 1, user: 'doudou', what: 'POST adjust', body: '{"userId":4,"amount":"-900","reason":"扣错了"}', status: 409, at: ago(1400) }] },
   contest: race(), judges: { waiting: 2, news: '判得更快了', items: [{ id: 'j2', name: 'VM-0-7-ubuntu', pair: '4172' as string | null, online: false, seenAt: null as string | null, done: 0, update: null as string | null, note: null as string | null }, { id: 'j1', name: 'shanghai', pair: null, online: true, seenAt: ago(0.5), done: 318, update: 'new', note: null }] },
   packet: packet() as Packet | null, share: '2.68', live: false, square: SQUARE, ledger: LEDGER, more: false, credit,
   sent: [{ ...item(CODE, '谢谢大家', 'yuki', '20.00', 8, 5), over: false, amount: null as string | null, at: ago(45) }, { ...item('nanf0001', '手慢无', 'yuki', '5.00', 5, 2), over: true, amount: null, at: ago(1500) }, { ...item('lant0001', '晚安', 'yuki', '8.88', 8, 0), over: true, amount: null, at: ago(4300) }],
-  got: [{ ...item('kite0001', '周末愉快', 'kite', '6.66', 6, 2), over: false, amount: '2.35' as string | null, at: ago(6) }, { ...item('lant0002', '新站开张，来踩踩', 'lan_tian', '100.00', 50, 31, { currency: 'ldc' }), over: false, amount: '1.72', at: ago(900) }],
+  got: [{ ...item('kite0001', '周末愉快', 'kite', '6.66', 6, 2, { cover: 'wine' }), over: false, amount: '2.35' as string | null, at: ago(6) }, { ...item('lant0002', '新站开张，来踩踩', 'lan_tian', '100.00', 50, 31, { currency: 'ldc' }), over: false, amount: '1.72', at: ago(900) }],
   devices: [
     { id: 'd1', browser: 'Chrome', system: 'Windows', country: 'JP' as string | null, city: 'Tokyo' as string | null, at: ago(4300), seenAt: ago(0), online: true, on: true, ended: null as string | null, here: true },
     { id: 'd2', browser: 'Safari', system: 'iPhone', country: 'CN', city: 'Shanghai', at: ago(9000), seenAt: ago(2), online: true, on: true, ended: null, here: false },
@@ -107,9 +134,9 @@ export const fresh = () => ({
     tokens: [{ id: 't1', name: 'hb', tail: 'c07e', limit: '20.00' as string | null, usedAt: ago(3) as string | null }, { id: 't2', name: '只看看', tail: '91bd', limit: null, usedAt: null }],
   },
   orders: [{ id: 'o1', no: '20261224001', name: '一个月会员', amount: '5.00', via: 'drip', status: 'paid', disputed: false, payer: 'doudou' as string | null, at: ago(80), notified: true, note: null as string | null, retrying: false }, { id: 'o2', no: '20261223007', name: '一个月会员', amount: '5.00', via: 'drip', status: 'paid', disputed: true, payer: 'kite', at: ago(1700), notified: false, note: 'HTTP 502' as string | null, retrying: true }],
-  pay: { name: '一个月会员', amount: '5.00', app: '小店', site: 'shop.example', owner: { username: lan.username, avatar: lan.avatar }, status: 'unpaid', expired: false, mine: false, own: false, promo: null as string | null, off: null as string | null, back: null as string | null, via: 'drip', ldc: false, topUp: null as null | { need: string; gross: string }, canDispute: false, dispute: null as null | { reason: string; end: 'withdrawn' | 'refused' | 'refunded' | null; reply: string | null; due: string } },
+  pay: { name: '一个月会员', amount: '5.00', app: '小店', site: 'shop.example', owner: { username: lan.username, avatar: lan.avatar }, status: 'unpaid', expired: false, cancelled: false, still: true, home: 'https://shop.example/', mine: false, own: false, promo: null as string | null, off: null as string | null, noPromo: null as string | null, back: null as string | null, via: 'drip', ldc: false, topUp: null as null | { need: string; gross: string }, canDispute: false, dispute: null as null | { reason: string; end: 'withdrawn' | 'refused' | 'refunded' | null; reply: string | null; due: string } },
   admin: {
-    overview: { users: 109, usersToday: 12, packets: 38, packetsLive: 4, grabsToday: 57, inWallets: '1204.36', inPackets: '88.20', issued: '1292.56', keep: { total: '1348.31', available: '1200.00', wallets: '1204.36', packets: '88.20', sending: '43.00', disputed: '12.75', owed: '3.20' } },
+    overview: { users: 109, usersToday: 12, packets: 38, packetsLive: 4, grabsToday: 57, inWallets: '1204.36', inPackets: '88.20', issued: '1292.56', keep: { total: '1348.31', available: '1200.00', wallets: '1204.36', packets: '88.20', sending: '43.00', disputed: '12.75', owed: '3.20' }, purse: null as null | { trouble: null | 'login' | 'shield' | 'other' | 'down' | 'silent'; heardAt: string; readAt: string; available: string; soon: string; free: string; short: boolean } },
     users: [me, mori, lan, kite, dou, nan].map((u, i) => ({ ...u, trust: [2, 3, 1, 2, 4, 1][i], seenAt: ago(i * 47 + 2), balance: ['67.94', '320.15', '4.02', '88.80', '16.60', '0.00'][i], owed: i === 5 ? '3.20' : null as string | null, banned: i === 5 ? { reason: '小号刷红包' } : null as { reason: string } | null })),
     ledger: [{ id: 5, user: 'doudou', delta: '6.05', after: '16.60', kind: 'grab', ref: CODE, at: ago(4) }, { id: 4, user: 'mori', delta: '-20.00', after: '320.15', kind: 'send', ref: CODE, at: ago(5) }, { id: 3, user: 'kite', delta: '86.00', after: '88.80', kind: 'deposit', ref: null, at: ago(140) }, { id: 2, user: 'nanfeng', delta: '-12.75', after: '0.00', kind: 'dispute', ref: null, at: ago(600) }],
     disputes: [{ userId: 6, username: 'nanfeng', gross: '100.00', owed: '3.20', at: ago(2000), released: false, crumbs: '0.08' as string | null, cut: false, more: 0, holders: [{ username: 'yuki', here: '6.05', gone: '0.00', held: '6.05' as string | null, path: ['doudou', 'yuki'] }, { username: 'kite', here: '3.18', gone: '1.40', held: '3.18', path: ['kite'] }] }],
@@ -167,7 +194,7 @@ const RULES: Rule[] = [
   ['POST', /^\/packets\/\w+\/resume$/, (w) => { Object.assign(w.packet!, { paused: false, pausedWhy: null, unpaid: 0 }); return { paused: null, unpaid: 0, tried: 1 }; }],
   ['POST', /^\/packets$/, (w, _, b) => {
     if (b.currency !== 'ldc') w.user.balance = add(w.user.balance, -Number(b.total));
-    w.packet = packet({ title: b.title, total: Number(b.total).toFixed(2), count: b.count, left: b.count, kind: b.kind, rule: b.kind === 'lucky' ? b.rule ?? 'double' : null, spread: b.spread ?? null, currency: b.currency, sender: me, isSender: true, takers: [], fastest: null, luckiest: null, unluckiest: null, openAt: b.openAt ?? new Date().toISOString(), hasPassword: b.passwords.length > 0, passwordCount: b.passwords.length, minLevel: b.minLevel, tokensOk: b.tokensOk, checks: [...b.checks] });
+    w.packet = packet({ title: b.title, total: Number(b.total).toFixed(2), count: b.count, left: b.count, kind: b.kind, cover: b.cover, rule: b.kind === 'lucky' ? b.rule ?? 'double' : null, spread: b.spread ?? null, currency: b.currency, sender: me, isSender: true, takers: [], fastest: null, luckiest: null, unluckiest: null, openAt: b.openAt ?? new Date().toISOString(), hasPassword: b.passwords.length > 0, passwordCount: b.passwords.length, minLevel: b.minLevel, tokensOk: b.tokensOk, checks: [...b.checks] });
     return { code: CODE, again: false };
   }],
   ['GET', /^\/mine$/, (w, m) => { const items = m.input.includes('kind=got') ? w.got : w.sent; return { items, more: false, sum: !items.length ? { n: 0, drip: '0.00', ldc: '0.00' } : m.input.includes('kind=got') ? { n: 27, drip: '86.40', ldc: '12.72' } : { n: 12, drip: '143.88', ldc: '0.00' } }; }],
@@ -178,10 +205,34 @@ const RULES: Rule[] = [
   ['POST', /^\/credit\/deposit$/, () => no('off')],
   ['POST', /^\/letters$/, () => ({})],
   ['POST', /^\/card\/greeted$/, (w) => { w.user.card!.greeted = true; return {}; }],
+  ['POST', /^\/card\/sign$/, (w, _, b) => { w.user.card!.sign = b.sign; return {}; }],
   ['POST', /^\/card\/cvv$/, (w, _, b) => { if (b.fresh) { w.cvv = String(Math.random()).slice(2, 8); w.user.card!.locked = null; } return { cvv: w.cvv }; }],
   ['POST', /^\/card\/tier$/, (w, _, b) => { w.user.card!.tier = b.tier; return {}; }],
   ['GET', /^\/card\/\d+$/, () => mori],
   ['POST', /^\/transfer$/, (w, _, b) => { const n = add(w.user.balance, -Number(b.amount)); if (Number(n) < 0) no('balance'); w.user.balance = n; w.ledger = [{ id: Date.now(), delta: `-${Number(b.amount).toFixed(2)}`, after: n, kind: 'transfer_out', at: ago(0), title: null, code: null, order: null, note: `@${[mori, lan, kite, dou, nan].find((u) => u.id === b.to)?.username}${b.remark ? `（${b.remark}）` : ''}` } as any, ...w.ledger]; return { balance: n }; }],
+  ['POST', /^\/card\/face$/, (w, _, b) => { w.user.card!.face = b.face; return {}; }],
+  ['GET', /^\/admin\/flags$/, (w) => ({ items: w.flags })],
+  ['POST', /^\/admin\/flags$/, (w, _, b) => { w.flags = { ...w.flags, [b.name]: b.level }; return { items: w.flags }; }],
+  ['GET', /^\/contests\/open$/, () => ({ open: true })],
+  ['GET', /^\/riddles\/ready$/, () => ({ open: true })],
+  ['GET', /^\/referees$/, (w, m) => ({ items: m.input.includes('tab=picked') ? w.referees.filter((r) => r.picked) : m.input.includes('tab=mine') ? [ref(7, '接龙', '说一个跟上一个首尾相接的词', me, { listed: false, open: false, n: 2, used: 0, judged: 0, paid: 0, params: 1 })] : w.referees })],
+  ['GET', /^\/referees\/[\w-]+$/, (w, m): RefereePage => { const own = m.input.endsWith('7'), r = own ? ref(7, '接龙', '说一个跟上一个首尾相接的词', me, { listed: false, open: false, n: 2, used: 0, judged: 0, paid: 0, params: 1 }) : w.referees.find((x) => m.input.includes(x.id)) ?? w.referees[0]; return { ...r, own, downWhy: null, at: ago(9000), source: guessSource, tests: own ? guessTests : null, pageSource: null, from: null, decl: { params: PARAMS, never: ['back'], rules: { prompt: '猜一个整数' }, check: true, explain: true, takes: 'text' }, versions: [{ n: 3, at: ago(900), used: 8 }, { n: 2, at: ago(6000), used: 3 }, { n: 1, at: ago(9000), used: 1 }], packets: [{ code: CODE, title: '猜数字', total: '20.00', cover: 'night', sender: 'mori', over: false }, { code: 'kite0001', title: '猜我的幸运数字', total: '8.88', cover: 'gold', sender: 'kite', over: true }] }; }],
+  ['POST', /^\/referees$/, (w, _, b) => { const bad = !/export (?:async )?function judge/.test(b.source); w.trial = bad ? { ok: false, problems: ['judge.js 没有导出 judge 函数'], runs: [] } : { ok: true, problems: [], runs: (JSON.parse(b.tests).tests as any[]).map((x) => ({ name: x.name, passed: true, problem: null, logs: [] })), id: b.dry ? null : G, n: 1 }; return { id: 'demo' }; }],
+  ['POST', /^\/(?:admin\/)?referees\/.+$/, () => ({ ok: true })],
+  ['POST', /^\/riddles\/(fill|try|open)$/, (w, [, k], b) => { const v = valuesOf(PARAMS, b.params) as any, x = b.params, wrong = x.answer > x.max ? [{ key: 'answer', message: `答案不能大于最大（${x.max}）` }] : []; w.trial = k === 'open' ? (wrong.length ? { problems: wrong } : { ok: true }) : k === 'fill' ? { problems: wrong, hints: { winners: `每份 ${(Number(b.total) / (x.winners || 1)).toFixed(2)}` }, warnings: {}, summary: [`最多 ${x.winners} 个人能领`] } : Number(b.input) === x.answer ? { added: Math.floor((Number(b.total) * 100) / x.winners), settled: true, message: '猜中了！', view: null, own: null, logs: [] } : { added: 0, settled: false, message: Number(b.input) > x.answer ? '大了，还能猜 4 次' : '小了，还能猜 4 次', view: null, own: null, logs: [] }; void v; return { id: 'demo' }; }],
+  ['GET', /^\/trials\/\w+$/, (w) => ({ state: 'done', result: w.trial })],
+  ['POST', /^\/riddles$/, (w, _, b) => { w.user.balance = add(w.user.balance, -Number(b.total)); w.packet = packet({ kind: 'riddle', rule: null, title: b.title, total: b.total, count: 1, left: 1, cover: b.cover, sender: me, isSender: true, takers: [], fastest: null, luckiest: null, unluckiest: null }); w.riddle = riddle({ note: b.note, unclaimed: b.total, judged: 0, people: 0, mine: [], me: null, values: { ...w.riddle.values, answer: 527 } }); return { code: CODE }; }],
+  ['GET', /^\/riddles\/\w+/, (w) => w.riddle],
+  ['POST', /^\/riddles\/\w+\/tries$/, (w, _, b) => {
+    const e = { ...seen(`t${Date.now()}`, b.answer, '', 0), state: 'running' as 'running' | 'done', say: null as string | null }; w.riddle.mine = [e as any, ...w.riddle.mine];
+    setTimeout(() => {
+      const x = Number(b.answer);
+      if (w.riddle.page) { const f = w.riddle.view!.data as typeof FIELD; f.guessed = [...f.guessed, x]; if (x < 57) f.low = Math.max(f.low, x + 1); else f.high = Math.min(f.high, x - 1); w.riddle = { ...w.riddle, view: { summary: `第 2 颗炸弹 · 安全区间 ${f.low}–${f.high}`, data: { ...f }, at: ago(0) }, judged: w.riddle.judged + 1, notes: [{ n: Date.now(), text: `猜 ${x}，安全`, at: ago(0), username: me.username, avatar: me.avatar }, ...w.riddle.notes] }; Object.assign(w.riddle.mine[0], { state: 'done', say: `安全，炸弹在 ${f.low} 到 ${f.high} 之间` }); return; }
+      const g = guess(b.answer), p = w.packet!; Object.assign(e, { state: 'done', say: g.say, ...(g.ok ? { added: '4.00', amount: '4.00', settled: true } : {}) }); w.riddle.judged++;
+      if (g.ok) { p.mine = '4.00'; w.riddle.me = { param: null, unpaid: null, pending: '0.00', settled: true, paid: '4.00', view: null }; w.riddle.unclaimed = add(w.riddle.unclaimed, -4); p.takers = [{ username: me.username, avatar: me.avatar, amount: '4.00', at: new Date().toISOString() }, ...p.takers]; w.user.balance = add(w.user.balance, 4); }
+    }, 500);
+    return { id: e.id };
+  }],
   ['GET', /^\/invites$/, (w) => ({ may: w.user.isAdmin ? (['pro', 'max', 'staff'] as const).map((look) => ({ look, left: null })) : w.user.card!.tier === 'max' ? [{ look: 'pro', left: 7 }, { look: 'max', left: 2 }] : w.user.card!.tier === 'pro' ? [{ look: 'pro', left: 3 - w.invites.reduce((n, x) => n + (x.ended ? x.taken.length : x.most), 0) }] : [], items: w.invites })],
   ['POST', /^\/invites$/, (w, _, b) => { const x: Invite = { id: `i${Date.now()}`, look: b.look, who: b.who, most: b.most, endsAt: Date.now() + b.minutes * 60_000, ended: false, link: 'https://drip.abnt.it/i/demo2345demo2345', taken: [] }; w.invites = [x, ...w.invites]; return x; }],
   ['POST', /^\/invites\/(\w+)\/time$/, (w, m, b) => { w.invites.find((x) => x.id === m[1])!.endsAt = Date.now() + b.minutes * 60_000; return {}; }],
@@ -190,6 +241,13 @@ const RULES: Rule[] = [
   ['POST', /^\/invites\/\w+\/accept$/, (w) => { const l = w.invited.look; if (l === 'staff') w.user.isAdmin = true; else Object.assign(w.user.card!, { tier: l, given: l, inviter: w.invited.by }); return {}; }],
   ['GET', /^\/admin\/staff$/, (w) => w.staff],
   ['POST', /^\/admin\/staff\/end$/, (w, _, b) => { w.staff.items = w.staff.items.filter((x) => x.id !== b.id); if (b.id === me.id) w.user.isAdmin = false; return {}; }],
+  ['GET', /^\/points$/, () => ({ items: [{ id: 'star', name: '星星', unit: '星星', step: 100, host: 'stars.example.com', account: null }] })],
+  ['POST', /^\/points\/\w+\/key$/, () => ({ account: me.username, available: '3200' })],
+  ['GET', /^\/admin\/points$/, (w) => w.points], ['POST', /^\/admin\/points/, (w) => w.points],
+  ['POST', /^\/riddles\/\w+\/raise$/, (w, _, b) => { const p = w.packet!; p.total = add(p.total, Number(b.amount)); Object.assign(w.riddle, { unclaimed: add(w.riddle.unclaimed, Number(b.amount)), raised: add(w.riddle.raised, Number(b.amount)), raises: [{ n: w.riddle.raises.length + 1, username: me.username, avatar: me.avatar, amount: b.amount, at: ago(0) }, ...w.riddle.raises] }); return { total: p.total }; }],
+  ['POST', /^\/packets\/\w+\/collect$/, () => ({ pay: 'failed', note: '收款人不存在' })],
+  ['POST', /^\/admin\/purse$/, () => ({ key: `drip_purse_${SECRET}` })],
+  ['DELETE', /^\/admin\/purse$/, (w) => { w.admin.overview.purse = null; return {}; }],
   ['POST', /^\/admin\/spare$/, () => ({ key: `drip_spare_${SECRET}` })],
   ['POST', /^\/pay\/\w+\/card$/, (w, _, b) => { if (b.cvv !== w.cvv) no('card'); const back = location.href.split('#')[0] + '#'; Object.assign(w.pay, { status: 'paid', mine: true, back }); return { back }; }],
   ['GET', /^\/users$/, (w, m) => { const q = new URLSearchParams(m.input.split('?')[1]).get('q') ?? ''; return { items: [mori, lan, kite, dou, nan].filter((u) => u.username.startsWith(q) && !w.blocks.some((x) => x.id === u.id)) }; }],
@@ -216,6 +274,7 @@ const RULES: Rule[] = [
   ['POST', /^\/pay\/\w+$/, (w) => { const off = w.pay.promo ? '0.88' : null; w.user.balance = add(w.user.balance, Number(off ?? 0) - Number(w.pay.amount)); const back = location.href.split('#')[0] + '#'; Object.assign(w.pay, { status: 'paid', mine: true, back, canDispute: true, off }); return { back, off, balance: w.user.balance }; }],
   ['POST', /^\/pay\/\w+\/(ldc|topup)$/, (w, m) => { Object.assign(w.pay, { status: 'paid', via: m[1] === 'ldc' ? 'ldc' : 'drip', mine: true, back: location.href.split('#')[0] + '#' }); return { id: 'demo', action: '', fields: {} }; }],
   ['POST', /^\/pay\/\w+\/dispute$/, (w, _, b) => { w.pay.dispute = { reason: b.reason, end: null, reply: null, due: later(7 * 1440) }; w.pay.canDispute = false; return {}; }],
+  ['POST', /^\/pay\/\w+\/cancel$/, (w, _, b) => { w.pay.cancelled = w.pay.expired = !b.undo; return {}; }],
   ['DELETE', /^\/pay\/\w+\/dispute$/, (w) => { w.pay.dispute!.end = 'withdrawn'; return {}; }],
   ['GET', /^\/admin\/overview$/, (w) => w.admin.overview],
   ['GET', /^\/admin\/users$/, (w, m) => { const s = new URLSearchParams(m.input.split('?')[1]), q = s.get('q') ?? ''; return { items: w.admin.users.filter((u) => (!s.get('banned') || u.banned) && (u.username.includes(q) || String(u.id) === q)) }; }],

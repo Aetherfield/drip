@@ -40,12 +40,13 @@
   - **密钥**：实现 lafish 红包站的三方积分协议第一版，接口地址 `https://drip.abnt.it/api/hb`。库里只存哈希；可设每日上限；同一账号的同一单号只转一次
   - **收款应用**：形状同 LINUX DO Credit 的易支付，`/epay/pay/submit.php`、`/epay/api.php`（查单、全额退款），通知失败会重试 5 次。不收手续费
   - **收银台**（`worker/cashier.ts`、`/pay/:id`）：买家自己选。付雨额；付 LDC，直接进卖家自己的 Credit 应用，Drip 只带路和传通知，不用登录；或者先把缺的那点用 LDC 换成雨额，到账自动付。同一单付重了，多出来的 LDC 自动退
+  - **取消**：没付的单，拿着付款链接就能取消（`cancelled_at`），订单过期前能反悔，商家用同一个单号重新下单也会恢复。取消前会先问一遍 Credit；取消后才到的 LDC 仍算付好
   - **new-api**：`web/public/new-api.sh` 给它的源码加一个 `drip` 付款方式，跟原来的易支付并排，能撤。v0.8.6.0 到 v1.0.0-rc.53 每个版本都试过打上和撤掉
-- **比代码**（`worker/contest.ts`）：红包的每一份就是一个名次的奖金，截止后按榜发，没人拿的名次退给发的人。已经停了：不能再出题，最后两场 2027-01-02 比完就删
+- **比代码**（`worker/contest.ts`）：红包的每一份就是一个名次的奖金，截止后按榜发，没人拿的名次退给发的人。现在原生跑，见「判定器和比代码」
 - **判题机更新**：`npm run build` 生成 `judge/version.json`（`tools/judge-version.ts`），后台「判题」里点「更新」，机器自己下载、核对、自检，不行就退回（`web/public/judge/update.py`）。改了给机器跑的东西，就在 `web/public/judge/news.txt` 第一行写一句；改了 `judge.sh` 里的系统部分，把 `SETUP` 加一，后台会提示重跑命令
   - 程序由站长自己的机器判（`web/public/judge/`），它只报「过了几个、多少条指令」，名次和钱都在 Worker 里算
   - 装一台：Ubuntu 24.04 上 `curl -fsSL https://drip.abnt.it/judge.sh | sudo sh`，再到后台「判题」对四位数点允许。再跑一遍是更新，`| sudo sh -s remove` 是卸载
-  - 每份代码编译成 WebAssembly，在一次性的 systemd 沙箱里跑：没网、看不到密钥、只读系统、限内存和时间。指令数每次跑都一样
+  - 旧的比代码（`native=false`）：每份代码编译成 WebAssembly，在一次性的 systemd 沙箱里跑：没网、看不到密钥、只读系统、限内存和时间。指令数每次跑都一样
   - `judge/build.sh` 重新编 `js.wasm`，`judge/try.py` 是一组捣乱的程序
 - 任何时候，每个钱包的余额 = 它所有流水之和
 
@@ -54,10 +55,38 @@
 ## 卡、邀请、管理员
 
 - **卡**：每人一张，12 位卡号，别人能照着转账。CVV 6 位，系统随机生成，加密存库，第一次点开才有，换新的旧的就作废
+- **签名**：在卡背面手写，随时能换能擦。只存笔画的坐标（`cards.sign`、`web/src/lib/sign.ts`），只给本人看，付款不认
 - **用卡付**：付款页没登录时，用户名（或卡号）加 CVV 就能付。单笔最多 20 雨额，一天最多 50。同一张卡错 5 次停 1 小时；同一个网络一小时最多错 10 次，全站一小时最多错 100 次（后两个只在内存里数）
 - **邀请**：Pro 能带 3 个 Pro，Max 能带 10 个 Pro 和 2 个 Max，管理员不限。没用掉的名额，邀请结束后退回。退回普通版随时可以，以后还能自己开回来
 - **管理员**：站长写在 `ADMIN_IDS` 里，谁也移不掉。其他管理员靠指定到人的邀请，权限和站长一样，做的每一步先记进 `admin_log` 再执行。Max 不等于管理员
 - **用户脚本**（`web/public/drip-credit.user.js`）：站长在 Credit 上看自己能花多少。密钥在后台「商户」里生成，只能读 `/api/spare`
+- **余额容器**（`tools/credit-box`）：站长家里一直登录着 Credit 的浏览器，每 5 分钟把余额报到 `/api/purse`。不够留，或者读不到了，私信站长。密钥只能报余额
+
+## 判定器和比代码
+
+**判定器**是一份 `judge.js`，决定谁能拿、拿多少。写一次，谁都能拿去发红包。写法就是 [lafish 红包站](https://github.com/LeUKi/hb/blob/main/kit/AGENTS.md)的代码协议第五版，那边的判定器基本能直接搬过来；自己带网页的，把 SDK 换成 `https://drip.abnt.it/sdk/v1.js`，后端验令牌时把 `iss` 换成 `https://drip.abnt.it`。
+
+- **写**（`/judges/new`）：代码加 `tests.json`，测试全过才能存，每存一次是一个新版本。可以带一个自己的页面，页面里有 `hb`（`web/src/lib/sdk.js`、`frame.ts`）
+- **用 Python 写**：存成 `judge.py`，写法一样，返回字典。随机数、金额、`fetch()` 都由 `box.mjs` 那边算，两种语言结果一致；`random` 和 `time.time()` 也接上了（`judge/hb/box.py`）
+- **发**（`/send`）：挑一个判定器，填奖池和变量。`check()`、`explain()` 边填边算，`setup()` 在塞进红包前跑。红包一直用发的时候那一版
+- **变量**：默认「展示」；`revealAtEnd: true` 是「结束后展示」，先公布封存值；`reveal: "never"` 是「秘密」，只有发的人看得到，这个是 Drip 加的
+- **交代码**：`export const drip = { takes: "code" }`，交的程序先跑一遍，`submission.output` 是它打印的。这个也是 Drip 加的
+- **钱**（`worker/riddle.ts`、`core.ts` 的 `settlePlayers`）：代码只说加减多少、什么时候结算，钱在 Worker 里动。每人攒着的加起来不会超过奖池，结算只有一次，红包结束时一起结。发的人自己玩不给钱，写判定器的人不能领别人用它发的
+- **广场**（`/judges`）：列发过红包的。上广场的代码必须公开。站长能放进精选、能下架
+- **联网**（`worker/net.ts`）：`network` 列地址，判定时 `fetch()`。箱子里没网，请求经判题机交给 Worker，由 Worker 核对地址、数次数（每次判定 3 个）、加上发红包的人的密钥和 `X-Hb-Token`，再发出去。判题机看不到密钥。密钥加密存库，红包结束就删。联网的判定有单独的两只手，慢的网站拖不住别人
+- **自己网站上的页面**（`meta.page`）：第一次要点「打开」，因为那边会看到 IP。`hb.identity()` 和替人提交要本人点允许。令牌是 ES256，10 分钟，公钥在 `/api/page-identity/keys`，由 `SESSION_SECRET` 派生；红包信息在 `/api/hongbao/<code>`
+- **加注**（`meta.raise`、`worker/raise.ts`）：发的人随时能加，打开「大家都能加注」后谁都能加。每次至少 1，每人 10 次，一个红包 100 次。没发完的都归发的人。争议追踪按各人放进奖池的比例算
+- **链接参数**：代码写 `player.param`，他分享的链接就带 `?p=`，别人从那里进来交的 `submission.param` 就是它
+
+**三方积分**（`worker/points.ts`）：别的网站的积分，普通红包和写了 `meta.points` 的判定器能用。协议是 lafish 那套第一版。站长在后台「三方积分」里加，真跑一遍接口测试才能开。发的人填自己在那边的密钥，抢到或结算时从他的账户直接转，走的是 LDC 红包那条路（`payouts`、同一单号、重试）。对方没有账户：普通红包放回去，判定器赢的留着，开好账户再领
+
+**内嵌图**（`worker/picture.ts`）：`/r/<code>.svg`，贴在帖子里显示还剩多少，最多缓存 1 分钟。红包页「贴到帖子里」能复制 Markdown
+
+**比代码**：原生跑 C、C++、Rust、JS、Python。按谁先做出来排，之前每错一次多算 20 分钟（编译不过不算），或者比代码长短。
+
+**在哪跑**：判题机的 `run.py`，每次一个新箱子。systemd 那层没网、独立用户、看不到钥匙；`run.py` 再禁掉起进程、开连接、建文件、读别的进程的内存。`judge/hb/` 是 lafish 的运行时（MIT），一个字没改，Drip 的入口是里面的 `box.mjs`。判题机要重跑一次 `judge.sh`（`SETUP=2`）才认得这些。
+
+**功能开关**（`worker/flags.ts`）：新功能先给 Max，再给 Pro，再给所有人。现在写判定器和比代码给 Max，用判定器发给 Pro，在后台「功能」里改，不用部署。
 
 ## API
 
@@ -93,12 +122,6 @@ DATABASE_URL=postgres://localhost/drip_test npm test
 
 `ALLOW_MINT=1` 会开放「领 100 测试雨额」，只写在本地的 `.dev.vars` 里，线上没有。
 
-## 还没做
-
-- Cap 人机验证
-- 直接转账
-- 内嵌图（SVG）
-
 ## 致谢
 
 - 社区：[LINUX DO](https://linux.do)，本项目认可并感谢 LINUX DO 社区
@@ -106,6 +129,7 @@ DATABASE_URL=postgres://localhost/drip_test npm test
 - 字体：苹果设备用系统自带的，其他设备用 [Inter](https://rsms.me/inter/)，SIL OFL 1.1
 - 会折射的玻璃和按下去的手感：想法来自 [glassy-liquid](https://github.com/9und30/glassy-liquid)，MIT；代码是自己写的
 - 人机验证：[Cap](https://github.com/tiagozip/cap)（Apache-2.0，自己算，不找第三方），也能在后台换成 Turnstile 或 hCaptcha
+- 判定器的协议、运行时和三个模板：[lafish 的 hb](https://github.com/LeUKi/hb/tree/main/kit)，MIT
 - 首页背景图：[Pexels](https://www.pexels.com)
 
 ## 许可证

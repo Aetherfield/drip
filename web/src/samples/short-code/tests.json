@@ -1,0 +1,7 @@
+{
+  "tests": [
+    { "name": "对了", "input": "print('Hello, Drip!')", "output": "Hello, Drip!\n", "expect": { "message": "21 字节", "settled": 2000 } },
+    { "name": "打印的不对", "input": "print(1)", "output": "1\n", "expect": { "message": "打印的不对", "settled": null } },
+    { "name": "要更短", "input": "print('Hello, Drip!')", "output": "Hello, Drip!", "state": { "best": 21 }, "expect": { "message": "21 字节，要少于 21", "settled": null } }
+  ]
+}

@@ -9,14 +9,29 @@
   import Stepper from '../lib/Stepper.svelte';
   import When from '../lib/When.svelte';
   import Slider from '../lib/Slider.svelte';
-  import { onMount } from 'svelte';
+  import { onMount, untrack } from 'svelte';
   import { slide } from 'svelte/transition';
   import { shake, unfold } from '../lib/motion';
   import { api, ApiError, avatar, loginUrl } from '../lib/api';
   import { session, refreshMe, go } from '../lib/state.svelte';
+  import Dress from '../lib/Dress.svelte';
+  import Coin from '../lib/Coin.svelte';
+  import { inPoints, type Points } from '../lib/points';
+  import Seg from '../lib/Seg.svelte';
+  import NewRiddle from './NewRiddle.svelte';
+  import NewContest from './NewContest.svelte';
+  import { rainOf, type Cover } from '../lib/cover';
 
-  let currency = $state<'drip' | 'ldc'>('drip');
-  const ldc = $derived(currency === 'ldc');
+  let { referee = null }: { /** The 判定器 to begin with. */ referee?: string | null } = $props();
+  // Kinds that not everybody has yet.
+  type What = 'packet' | 'riddle' | 'contest';
+  const kinds = $derived([['packet', t('红包')], ...(session.me?.features?.includes('riddle') ? [['riddle', t('判定器')]] : []), ...(session.me?.features?.includes('contest') ? [['contest', t('比代码')]] : [])] as [What, string][]);
+  let what = $state<What>(untrack(() => referee) ? 'riddle' : 'packet');
+  let cover = $state<Cover>('red'), link = $state(''), linkBad = $state('');
+
+  let currency = $state('drip'), coin = $state<Points | null>(null);
+  /** Paid by an account elsewhere: nothing is taken here. */
+  const ldc = $derived(currency === 'ldc'), away = $derived(ldc || !!coin), k = $derived(coin?.step ?? 1);
   let hasMerchant = $state<boolean | null>(null);
   onMount(async () => { try { hasMerchant = !!(await api<{ pid: string | null }>('/merchant')).pid; } catch {} });
   let kind = $state<'lucky' | 'equal'>('lucky');
@@ -63,13 +78,16 @@
   const problem = $derived(
     !(cents > 0) ? t('先填个总额')
     : cents > 1e8 ? t('一个红包最多 1000000')
-    : cents < count ? t('每份至少 0.01，{0} 份至少要 {1}', count, f(count))
+    : coin && !coin.account ? t('先填 {0} 的密钥', coin.host)
+    : coin && cents % k ? t('总额要是 {0} 的整数倍', inPoints(k, k))
+    : cents < count * k ? t('每份至少 {0}，{1} 份至少要 {2}', coin ? inPoints(k, k) : '0.01', count, coin ? inPoints(count * k, k) : f(count))
     : ldc && hasMerchant === false ? t('先配置你的 LDC 商户')
-    : !ldc && cents > bal ? t('雨额不够，还差 {0}', f(cents - bal))
+    : !away && cents > bal ? t('雨额不够，还差 {0}', f(cents - bal))
     : pwOn && pwBad ? pwBad
     : timeOn && !openAt ? t('选个开抢时间')
     : timeOn && +new Date(openAt) < Date.now() - 60_000 ? t('开抢时间已经过了')
     : timeOn && +new Date(openAt) > Date.now() + 7 * 86400_000 ? t('开抢时间最多定在 7 天内')
+    : linkBad ? linkBad
     : topic.trim() && !topicId ? t('帖子链接认不出来')
     : '');
   const step = (d: number) => (count = Math.min(1000, Math.max(1, count + d)));
@@ -82,9 +100,9 @@
     busy = true; err = '';
     try {
       const body = {
-          currency, kind, rule, spread, total: f(cents), count, title: title.trim() || WISH, public: pub,
+          currency: coin ? 'points' : currency, ...(coin ? { points: coin.id } : {}), kind, rule, spread, total: f(cents), count, title: title.trim() || WISH, public: pub,
           passwords: pwOn ? pws : [], hint: pwOn ? hint.trim() : '', ttlHours: Number(ttl), topicId, openAt: timeOn && openAt ? new Date(openAt).toISOString() : null,
-          minLevel: Number(level), tokensOk, checks,
+          minLevel: Number(level), tokensOk, checks, cover, link,
       };
       const form = JSON.stringify(body);
       if (form !== last.form) last = { form, id: crypto.randomUUID() };
@@ -92,7 +110,7 @@
       refreshMe();
       go(`/r/${r.code}`); // the envelope on this page becomes the one on the next
     } catch (e) {
-      err = e instanceof ApiError && e.code === 'balance' ? t('雨额不够') : e instanceof ApiError && e.code === 'no_merchant' ? t('先配置你的 LDC 商户') : e instanceof ApiError && e.code === 'held' ? t('有一部分雨额因为争议冻结了，去雨额页看看') : e instanceof ApiError && e.code === 'check_off' ? t('选的验证刚被站长关了，重新选一下') : e instanceof ApiError && e.code === 'banned' ? t('你的号被站长封了') : e instanceof ApiError && e.code === 'frozen' ? t('有争议没还清，先不能发红包') : t('没发出去，再试一次');
+      err = e instanceof ApiError && e.code === 'link' ? t('这个链接有人用了，换一个') : e instanceof ApiError && e.code === 'balance' ? (coin ? t('你在 {0} 的余额不够，要算上别的还没发完的', coin.host) : t('雨额不够')) : e instanceof ApiError && e.code === 'no_key' ? t('密钥不对了，换一个') : e instanceof ApiError && e.code === 'points_down' ? t('{0} 没回答，等会再试', coin?.host ?? '') : e instanceof ApiError && e.code === 'no_points' ? t('这种积分站长刚关了') : e instanceof ApiError && e.code === 'no_merchant' ? t('先配置你的 LDC 商户') : e instanceof ApiError && e.code === 'held' ? t('有一部分雨额因为争议冻结了，去雨额页看看') : e instanceof ApiError && e.code === 'check_off' ? t('选的验证刚被站长关了，重新选一下') : e instanceof ApiError && e.code === 'banned' ? t('你的号被站长封了') : e instanceof ApiError && e.code === 'frozen' ? t('有争议没还清，先不能发红包') : t('没发出去，再试一次');
       shake(button);
     } finally { busy = false; }
   }
@@ -105,10 +123,12 @@
     <a class="btn btn-dark" href={loginUrl()}>{t('用 LINUX DO 登录')}</a>
   {:else}
   {#if session.me?.banned}<p class="subhead ban">{t('你的号被站长封了，不能抢也不能发红包：{0}。雨额还是你的，可以转出。', session.me.banned.reason)}</p>{/if}
+  {#if kinds.length > 1}<div class="what"><Seg label={t('发什么')} bind:value={what} options={kinds} /></div>{/if}
+  {#if what === 'riddle'}<div class="other"><NewRiddle start={referee} /></div>{:else if what === 'contest'}<div class="other"><NewContest /></div>{:else}
   <form onsubmit={submit}><div class="cols">
     <div class="col hero">
       <!-- What they will get. The wish is written right on it. -->
-      <div class="env" style="view-transition-name: packet">
+      <div class="env" data-cover={cover} style:--rain={rainOf(cover)} style="view-transition-name: packet">
         <div class="front"></div>
         <div class="flap">
           {#if avatar(session.me?.user?.avatar ?? null, 96)}<img src={avatar(session.me!.user!.avatar, 96)} alt="" width="44" height="44" />{/if}
@@ -118,9 +138,9 @@
         <span class="coin" aria-hidden="true">{t('拆')}</span>
       </div>
       <label class="sum">
-        <input inputmode="decimal" aria-label={t('总额')} bind:value={total} style="width:{Math.max(1, total.length) + 0.12}ch" autocomplete="off" />{#if ldc}<span class="ldc">LDC</span>{:else}<span class="drop" aria-hidden="true"></span>{/if}
+        <input inputmode="decimal" aria-label={t('总额')} bind:value={total} style="width:{Math.max(1, total.length) + 0.12}ch" autocomplete="off" />{#if away}<span class="ldc">{coin?.unit ?? 'LDC'}</span>{:else}<span class="drop" aria-hidden="true"></span>{/if}
       </label>
-      <SplitDemo {kind} {rule} {spread} {cents} {count} />
+      {#if k === 1}<SplitDemo {kind} {rule} {spread} {cents} {count} />{/if}
     </div>
 
     <div class="col main">
@@ -132,11 +152,11 @@
           <Menu label={t('怎么分')} bind:value={() => way, setWay} options={WAYS} /></div>
         {#if way === 'band'}<label class="row" transition:slide={unfold()}><span class="k num">±{spread}%</span>
           <Slider min={1} max={100} bind:value={spread} label={t('上下浮动百分比')} /></label>{/if}
-        <div class="row"><Tile icon="card" tint="#34c759" /><span class="k grow">{t('用什么发')}{#if ldc}<span class="footnote sub">{#if hasMerchant === false}{t('要先')}<a href="/merchant" class="go">{t('填好自己的 Credit 应用')}</a>{:else}{t('从你的 Credit 直接付，对方到账要扣手续费')}{/if}</span>{/if}</span>
-          <Menu label={t('用什么发')} bind:value={currency} options={[['drip', t('雨额')], ['ldc', 'LDC']]} /></div>
+        <Coin bind:currency bind:coin ldc {hasMerchant} />
       </div>
 
       <div class="group">
+        <Dress bind:cover bind:link bind:problem={linkBad} />
         <label class="row"><Tile icon="grid" tint="#5e5ce6" /><span class="k grow">{t('出现在广场')}</span><input type="checkbox" class="switch" bind:checked={pub} /></label>
         <label class="row"><Tile icon="key" tint="#ff375f" /><span class="k grow">{t('口令')}{#if pwOn}<span class="footnote sub">{t('几个口令开同一个红包，每人只能抢一次。粘贴多行会拆开')}</span>{/if}</span><input type="checkbox" class="switch" bind:checked={pwOn} /></label>
         {#if pwOn}<div transition:slide={unfold()}>
@@ -154,7 +174,7 @@
         <label class="row"><Tile icon="clock" tint="#ff3b30" /><span class="k grow">{t('定时开抢')}</span><input type="checkbox" class="switch" bind:checked={timeOn} onchange={() => { if (timeOn && !openAt) openAt = nextHour(); }} /></label>
         {#if timeOn}<div class="row" transition:slide={unfold()}><span class="k grow">{t('开抢时间')}</span>
           <When label={t('开抢时间')} bind:value={openAt} days={7} /></div>{/if}
-        <div class="row"><Tile icon="back" tint="#af52de" /><span class="k">{ldc ? t('多久后结束') : t('没抢完就退回')}</span>
+        <div class="row"><Tile icon="back" tint="#af52de" /><span class="k">{away ? t('多久后结束') : t('没抢完就退回')}</span>
           <Menu label={t('多久后退回')} bind:value={ttl} options={TTL} /></div>
         <label class="row"><Tile icon="link" tint="#007aff" /><span class="k">{t('帖子')}</span><input bind:value={topic} inputmode="url" placeholder={t('可选：linux.do/t/… 帖子链接')} /></label>
       </div>
@@ -163,30 +183,29 @@
     <div class="col tail">
       <div class="cta">
         <button class="btn btn-send" bind:this={button} disabled={!!problem || busy}>{t('塞进红包')}</button>
-        <p class={["status footnote", { bad: err || (!ldc && cents > bal) }]} role="status">
-          {#if err}{err}{:else if problem}{problem}{:else if ldc}{t('有人抢到才从你的 Credit 扣，先确认余额够 {0}', f(cents))}{:else}{t('发完雨额还剩')} <Amount value={f(bal - cents)} />{/if}
+        <p class={["status footnote", { bad: err || (!away && cents > bal) }]} role="status">
+          {#if err}{err}{:else if problem}{problem}{:else if ldc}{t('有人抢到才从你的 Credit 扣，先确认余额够 {0}', f(cents))}{:else if coin}{t('有人抢到才从你在 {0} 的账户扣，先留够', coin.host)}{:else}{t('发完雨额还剩')} <Amount value={f(bal - cents)} />{/if}
         </p>
       </div>
     </div>
   </div></form>
-  {/if}
+  {/if}{/if}
 </main>
 
 <style>
-  form { margin-top: 16px; }
+  form, .other { margin-top: 16px; } .what { max-width: 420px; margin-top: 14px; }
   .col { --gap: 20px; }
   .group + .group { margin-top: 20px; }
   .main { margin-top: 24px; }
   .ban { margin: 12px 0 0; color: var(--red); }
-  .go { color: var(--blue); }
   .k { flex: none; }
   .grow { flex: 1; min-width: 0; display: flex; flex-direction: column; }
   .sub { margin-top: 2px; }
   .row input:not([type=checkbox], [type=range]) { flex: 1; min-width: 0; border: 0; outline: none; background: transparent; font-size: 17px; text-align: right; padding: 6px 0; }
   .row input.count { flex: none; text-align: center; padding: 0; }
 
-  .env { position: relative; width: 100%; max-width: 420px; height: 300px; margin: 0 auto; border-radius: 30px; overflow: hidden; color: #fff; background: linear-gradient(180deg, #b3241a 30%, #cf3024 60%, #c22a1f); box-shadow: 0 18px 44px light-dark(rgba(170, 30, 20, 0.26), rgba(0, 0, 0, 0.5)); }
-  .flap { position: absolute; inset: 0 0 auto; height: 72%; padding: 26px 24px 0; display: flex; flex-direction: column; align-items: center; gap: 6px; text-align: center; background: linear-gradient(180deg, #ee5145, #dc372b); clip-path: ellipse(98% 100% at 50% 0); }
+  .env { position: relative; width: 100%; max-width: 420px; height: 300px; margin: 0 auto; border-radius: 30px; overflow: hidden; color: #fff; background: linear-gradient(180deg, var(--e3) 30%, var(--e4) 60%, var(--e5)); box-shadow: 0 18px 44px light-dark(color-mix(in srgb, var(--e6) 30%, transparent), rgba(0, 0, 0, 0.5)); }
+  .flap { position: absolute; inset: 0 0 auto; height: 72%; padding: 26px 24px 0; display: flex; flex-direction: column; align-items: center; gap: 6px; text-align: center; background: linear-gradient(180deg, var(--e1), var(--e2)); z-index: 0; clip-path: ellipse(98% 100% at 50% 0); }
   .flap img { border-radius: 50%; }
   .from { font-size: 15px; opacity: 0.9; }
   textarea { width: 100%; margin: 4px 0 0; padding: 0; resize: none; border: 0; outline: none; background: transparent; color: #fff; font: inherit; font-size: 26px; line-height: 32px; font-weight: 700; text-align: center; caret-color: #ffe2a8; field-sizing: content; max-height: 64px; }

@@ -1,12 +1,12 @@
 #!/bin/sh
-# Makes this computer a judge machine for Drip (比代码, 游戏):   curl -fsSL https://drip.abnt.it/judge.sh | sudo sh
+# Makes this computer a judge machine for Drip (比代码, 判定器):   curl -fsSL https://drip.abnt.it/judge.sh | sudo sh
 # New versions of the program come when the 站长 presses 更新 in the admin page. This is run again only if that page says so.
 # Off: curl -fsSL https://drip.abnt.it/judge.sh | sudo sh -s remove
 # Ubuntu 24.04. What it does is all below; the program is in https://github.com/Aetherfield/drip (web/public/judge).
 set -eu
 URL=${DRIP_URL:-https://drip.abnt.it}
 # Goes up when something below changes that the machine cannot fetch by itself (update.py): then this has to be run again.
-SETUP=1
+SETUP=2
 DIR=/opt/drip-judge ETC=/etc/drip-judge UNITS=/etc/systemd/system
 
 say() { printf '\n\033[1;34m==>\033[0m %s\n' "$*"; }
@@ -17,8 +17,8 @@ main() {
   [ -d /run/systemd/system ] || die '这台机器没有 systemd'
 
   if [ "${1:-}" = remove ]; then
-    systemctl disable --now drip-judge-update.path drip-judge.service drip-judge-box.socket drip-judge-game.socket 2>/dev/null || true
-    rm -rf "$DIR" "$ETC" /var/lib/drip-judge "$UNITS"/drip-judge-update.path "$UNITS"/drip-judge-update.service "$UNITS"/drip-judge-game.socket "$UNITS"/drip-judge-game@.service "$UNITS"/drip-judge.service "$UNITS"/drip-judge-box.socket "$UNITS"/drip-judge-box@.service
+    systemctl disable --now drip-judge-update.path drip-judge.service drip-judge-box.socket drip-judge-run.socket drip-judge-game.socket 2>/dev/null || true
+    rm -rf "$DIR" "$ETC" /var/lib/drip-judge "$UNITS"/drip-judge-update.path "$UNITS"/drip-judge-update.service "$UNITS"/drip-judge-game.socket "$UNITS"/drip-judge-game@.service "$UNITS"/drip-judge.service "$UNITS"/drip-judge-box.socket "$UNITS"/drip-judge-box@.service "$UNITS"/drip-judge-run.socket "$UNITS"/drip-judge-run@.service
     systemctl daemon-reload
     say '卸掉了。编译器还留着，Drip 后台里也把它移除一下'
     exit 0
@@ -35,7 +35,7 @@ main() {
   apt-get -o DPkg::Lock::Timeout=300 update -q >/dev/null || die '软件源更新失败'
   # From stdin comes this script: nothing here may read it.
   apt-get -o DPkg::Lock::Timeout=300 install -y -q --no-install-recommends ca-certificates curl python3-venv clang lld wasi-libc \
-    libc++-dev-wasm32 libc++abi-18-dev-wasm32 libclang-rt-dev-wasm32 rustc-1.97 libstd-rust-1.97-dev-wasm32 </dev/null >/tmp/drip-judge-apt.log 2>&1 || {
+    libc++-dev-wasm32 libc++abi-18-dev-wasm32 libclang-rt-dev-wasm32 rustc-1.97 libstd-rust-1.97-dev-wasm32 gcc g++ nodejs python3 </dev/null >/tmp/drip-judge-apt.log 2>&1 || {
     tail -15 /tmp/drip-judge-apt.log >&2; die '编译器没装上，上面是原因'; }
 
   say '装 Python 库和更新器'
@@ -86,6 +86,79 @@ CollectMode=inactive-or-failed
 
 [Service]
 ExecStart=$DIR/env/bin/python -I $DIR/current/box.py
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal
+Environment=PATH=/usr/bin HOME=/tmp LANG=C.UTF-8
+DynamicUser=yes
+WorkingDirectory=/tmp
+RuntimeMaxSec=180
+MemoryMax=1100M
+MemorySwapMax=256M
+TasksMax=64
+CPUWeight=50
+Nice=5
+OOMScoreAdjust=800
+LimitCORE=0
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX
+IPAddressDeny=any
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateUsers=yes
+PrivateIPC=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectProc=invisible
+ProcSubset=pid
+ProtectClock=yes
+ProtectHostname=yes
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+InaccessiblePaths=-$ETC -/run/drip-judge -/run/dbus -/run/systemd/private -/var/log -/var/lib -/root -/srv -/mnt -/media -/etc/ssh
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+RemoveIPC=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources @mount @keyring @debug
+SystemCallFilter=setrlimit prlimit64 sched_setaffinity sched_getaffinity
+SystemCallErrorNumber=EPERM
+UMask=0077
+UNIT
+
+  cat >"$UNITS/drip-judge-run.socket" <<UNIT
+[Unit]
+Description=Drip judge: a connection makes a box for a program as it is
+
+[Socket]
+ListenStream=/run/drip-judge/run.sock
+SocketUser=root
+SocketGroup=drip-judge
+SocketMode=0660
+DirectoryMode=0755
+Accept=yes
+MaxConnections=5
+
+[Install]
+WantedBy=sockets.target
+UNIT
+
+  # The same for programs that run as they are, not as WebAssembly. run.py takes more away from them than what stands here.
+  cat >"$UNITS/drip-judge-run@.service" <<UNIT
+[Unit]
+Description=Drip judge: one program, run as it is
+CollectMode=inactive-or-failed
+
+[Service]
+ExecStart=$DIR/env/bin/python -I $DIR/current/run.py
 StandardInput=socket
 StandardOutput=socket
 StandardError=journal
@@ -211,9 +284,9 @@ UNIT
   cat >"$UNITS/drip-judge.service" <<UNIT
 [Unit]
 Description=Drip judge machine
-After=network-online.target drip-judge-box.socket drip-judge-game.socket
+After=network-online.target drip-judge-box.socket drip-judge-run.socket drip-judge-game.socket
 Wants=network-online.target
-Requires=drip-judge-box.socket drip-judge-game.socket
+Requires=drip-judge-box.socket drip-judge-run.socket drip-judge-game.socket
 
 [Service]
 ExecStart=$DIR/env/bin/python -I $DIR/current/judge.py
@@ -272,12 +345,12 @@ ProtectControlGroups=yes
 RestrictSUIDSGID=yes
 UNIT
   systemctl daemon-reload
-  systemctl enable -q drip-judge-box.socket drip-judge-game.socket drip-judge.service drip-judge-update.path
+  systemctl enable -q drip-judge-box.socket drip-judge-run.socket drip-judge-game.socket drip-judge.service drip-judge-update.path
   systemctl stop drip-judge.service 2>/dev/null || true
-  systemctl restart drip-judge-box.socket drip-judge-game.socket
+  systemctl restart drip-judge-box.socket drip-judge-run.socket drip-judge-game.socket
 
-  say '下判题程序，试一遍：C、C++、Rust、JS 各跑一份，开一局游戏，再确认箱子里上不了网、看不到钥匙'
-  DRIP_URL=$URL "$DIR/env/bin/python" -I "$DIR/update.py" first </dev/null || { journalctl -n 30 --no-pager -u 'drip-judge-box@*' -u 'drip-judge-game@*' >&2; die '没装成，把上面这些贴给我'; }
+  say '下判题程序，试一遍：C、C++、Rust、JS、Python 各跑一份，试一次判定器，再确认箱子里上不了网、看不到钥匙'
+  DRIP_URL=$URL "$DIR/env/bin/python" -I "$DIR/update.py" first </dev/null || { journalctl -n 30 --no-pager -u 'drip-judge-box@*' -u 'drip-judge-run@*' -u 'drip-judge-game@*' >&2; die '没装成，把上面这些贴给我'; }
   # Where the program lived before it could be updated.
   rm -rf "$DIR"/inc "$DIR"/box.py "$DIR"/judge.py "$DIR"/games.py "$DIR"/game.py "$DIR"/game.js "$DIR"/js.*wasm "$DIR"/game.*wasm
 

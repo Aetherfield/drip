@@ -61,6 +61,8 @@ async function follow(sql: Sql, starts: Start[]) {
   const sales = new Map<number, Set<string>>(), crumbs = new Map<number, number>();
   const small = new Map<number, Arrive[]>();
   const takers = new Map<string, { id: number; user: number; amount: number }[]>();
+  /** What went into a 红包: more than its sender's, where others added to it (加注). */
+  const pools = new Map<string, number>();
   const events = new Queue<Arrive | Leave>();
   let cut = false, rowsRead = 0;
   const payerOf = (k: number) => starts[k].payer;
@@ -78,7 +80,8 @@ async function follow(sql: Sql, starts: Start[]) {
       select l.id, l.user_id, -l.delta as amount, l.balance_after, l.created_at, l.kind, l.ref, row_number() over (partition by l.user_id order by l.id) as rn
       from ledger l left join credit_orders o on o.id = l.ref and l.kind = 'withdraw'
       where l.user_id = any(${pgArray(fresh)}::bigint[]) and l.id > ${id} and l.delta < 0 and o.status is distinct from 'failed'
-        and not (l.kind = 'send' and exists (select 1 from ledger b where b.ref = l.ref and b.kind = 'refund' and b.delta = -l.delta))
+        and not (l.kind = 'send' and exists (select 1 from ledger b where b.ref = l.ref and b.kind = 'refund' and b.delta = -l.delta and b.user_id = l.user_id)
+          and not exists (select 1 from ledger b where b.ref = l.ref and (b.kind = 'grab' or (b.kind = 'send' and b.id <> l.id))))
         and not (l.kind = 'dispute' and l.ref is not null and exists (select 1 from ledger b where b.ref = l.ref and b.kind = 'dispute' and b.user_id = l.user_id and b.delta > 0 and b.id > l.id))`;
     const rows = await sql`
       with r as (${out}) select r.*, t.to_id, t.via, t.undoes from r left join transfers t on t.id = r.ref where rn <= ${each + 1} order by r.id`;
@@ -92,15 +95,16 @@ async function follow(sql: Sql, starts: Start[]) {
     shown.forEach(add);
     // Who got the 红包 among them; what nobody took goes back to the sender.
     const refs = shown.filter((r) => r.kind === 'send' && r.ref).map((r) => r.ref as string);
-    if (refs.length) for (const g of await sql`select id, user_id, delta, ref from ledger where ref = any(${pgArray(refs)}::text[]) and kind in ('grab', 'refund') order by id`)
-      get(takers, g.ref, () => []).push({ id: Number(g.id), user: Number(g.user_id), amount: Number(g.delta) });
+    const fresh_ = refs.filter((r) => !pools.has(r));
+    if (fresh_.length) for (const g of await sql`select id, user_id, delta, ref, kind from ledger where ref = any(${pgArray([...new Set(fresh_)])}::text[]) and kind in ('send', 'grab', 'refund') order by id`)
+      if (g.kind === 'send') pools.set(g.ref, (pools.get(g.ref) ?? 0) - Number(g.delta)); else get(takers, g.ref, () => []).push({ id: Number(g.id), user: Number(g.user_id), amount: Number(g.delta) });
     // The long tail: one sum for each person it went to, as if it had all left at the first of them.
     if (over) for (const r of await sql`
       with r as (${out}), rest as (select * from r where rn > ${each})
       select min(r.id) as id, r.user_id, sum(r.amount)::bigint as amount, min(r.balance_after) as balance_after, min(r.created_at) as created_at, 'transfer_out' as kind, t.to_id
         from rest r join transfers t on t.id = r.ref where r.kind = 'transfer_out' group by r.user_id, t.to_id
       union all
-      select min(r.id), r.user_id, sum(g.delta)::bigint, min(r.balance_after), min(r.created_at), 'transfer_out', g.user_id
+      select min(r.id), r.user_id, sum(g.delta * r.amount / (select -sum(s.delta) from ledger s where s.ref = r.ref and s.kind = 'send'))::bigint, min(r.balance_after), min(r.created_at), 'transfer_out', g.user_id
         from rest r join ledger g on g.ref = r.ref and g.kind = 'grab' where r.kind = 'send' and g.user_id <> r.user_id group by r.user_id, g.user_id
       union all
       select min(r.id), r.user_id, sum(r.amount)::bigint, min(r.balance_after), min(r.created_at), r.kind, null
@@ -175,11 +179,11 @@ async function follow(sql: Sql, starts: Start[]) {
       events.push({ id: e.id, user: e.to, parts: moved, from: e.user, ref: e.ref });
     } else if (e.kind === 'send' && e.ref) {
       // Everyone who took a share got the same mix. Rounded on the running total, so no 分 is lost on the way.
-      const rows = takers.get(e.ref) ?? [];
+      const rows = takers.get(e.ref) ?? [], pool = Math.max(e.amount, pools.get(e.ref) ?? 0);
       const wait = new Map<number, number>();
       let before = 0;
       const arrivals = rows.map((r) => {
-        const parts: Parts = new Map([...moved].map(([k, v]) => [k, Math.floor((v * (before + r.amount)) / e.amount) - Math.floor((v * before) / e.amount)]));
+        const parts: Parts = new Map([...moved].map(([k, v]) => [k, Math.floor((v * (before + r.amount)) / pool) - Math.floor((v * before) / pool)]));
         before += r.amount;
         wait.set(r.user, (wait.get(r.user) ?? 0) + sum(parts));
         return { id: r.id, user: r.user, parts, from: e.user, ref: e.ref };

@@ -6,6 +6,7 @@ import type { Sql } from 'postgres';
 import { createDeposit, epaySign, feeOf, queryOrder, refundAtCredit, SUBMIT_URL, type Merchant } from './credit.ts';
 import { formatAmount } from './money.ts';
 import { payOrder } from './open.ts';
+import { usualDevice } from './promo.ts';
 
 type Open = (sealed: string) => Promise<string>;
 export type Form = { id: string; action: string; fields: Record<string, string> };
@@ -17,7 +18,7 @@ export async function startLdc(sql: Sql, open: Open, id: string, userId: number 
   const r = await sql.begin(async (tx) => {
     const t = tx as unknown as Sql;
     const [o] = await t`
-      select o.status, o.name, o.amount, o.expires_at <= now() as expired, a.owner_id, a.ldc, a.closed_at, m.pid, m.secret_enc, u.banned_at is not null as banned
+      select o.status, o.name, o.amount, (o.expires_at <= now() or o.cancelled_at is not null) as expired, a.owner_id, a.ldc, a.closed_at, m.pid, m.secret_enc, u.banned_at is not null as banned
       from pay_orders o join pay_apps a on a.pid = o.pid join users u on u.id = a.owner_id left join user_merchants m on m.user_id = a.owner_id
       where o.id = ${id} for update of o`;
     if (!o || o.closed_at) return 'missing' as const;
@@ -61,7 +62,7 @@ export async function settleLeg(sql: Sql, id: string, paid: number, tradeNo: str
       update pay_legs set status = ${how}, trade_no = ${tradeNo}, done_at = now(), checked_at = null, secret_enc = case when ${how === 'extra'} then secret_enc end
       where id = ${id} and status in ('pending', 'dead') and amount = ${paid} returning user_id`;
     if (!l) return null;
-    if (how === 'done') await t`update pay_orders set status = 'paid', via = 'ldc', payer_id = ${l.user_id}, paid_at = now(), notify_next = now() where id = ${o.id}`;
+    if (how === 'done') await t`update pay_orders set status = 'paid', via = 'ldc', payer_id = ${l.user_id}, cancelled_at = null, paid_at = now(), notify_next = now() where id = ${o.id}`;
     return how;
   }) as Promise<'done' | 'extra' | null>;
 }
@@ -126,7 +127,7 @@ export async function payWaiting(sql: Sql, order?: string): Promise<string[]> {
   const rows = await sql`select id, user_id, pay_for from credit_orders where waiting and status = 'done' and ${order ? sql`pay_for = ${order}` : sql`true`} order by done_at limit 20`;
   const paid: string[] = [];
   for (const d of rows) {
-    if ((await payOrder(sql, d.pay_for, Number(d.user_id))) === 'ok') paid.push(d.pay_for);
+    if ((await payOrder(sql, d.pay_for, Number(d.user_id), await usualDevice(sql, Number(d.user_id)))) === 'ok') paid.push(d.pay_for);
     await sql`update credit_orders set waiting = false where id = ${d.id}`;
   }
   return paid;

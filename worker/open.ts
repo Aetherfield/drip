@@ -173,7 +173,7 @@ export async function submitOrder(sql: Sql, open: Open, q: Record<string, string
     insert into pay_orders (id, pid, out_trade_no, name, amount, type, notify_url, return_url, expires_at)
     values (${id}, ${app.pid}, ${q.out_trade_no || id}, ${name}, ${amount}, ${type}, ${notify}, ${back}, now() + make_interval(mins => ${ORDER_MINUTES}))
     on conflict (pid, out_trade_no) do update
-      set expires_at = case when pay_orders.status = 'unpaid' then excluded.expires_at else pay_orders.expires_at end
+      set expires_at = case when pay_orders.status = 'unpaid' then excluded.expires_at else pay_orders.expires_at end, cancelled_at = null
       where pay_orders.amount = excluded.amount
     returning id`;
   return o ? { ok: true, id: o.id } : no('这个 out_trade_no 用过了，数量不一样');
@@ -184,7 +184,7 @@ export type PayResult = 'ok' | 'missing' | 'expired' | 'done' | 'balance' | 'hel
 export async function payOrder(sql: Sql, id: string, payer: number, device: string | null = null, pick: typeof draw = draw, cardDay: number | null = null): Promise<PayResult> {
   return settled(sql, async (t) => {
     const [o] = await t`
-      select o.status, o.name, o.amount, o.expires_at <= now() as expired, o.pid, a.owner_id, a.name as app, a.closed_at
+      select o.status, o.name, o.amount, (o.expires_at <= now() or o.cancelled_at is not null) as expired, o.pid, a.owner_id, a.name as app, a.closed_at
       from pay_orders o join pay_apps a on a.pid = o.pid where o.id = ${id} for update of o`;
     if (!o || o.closed_at) return 'missing';
     if (o.status !== 'unpaid') return 'done';
@@ -202,7 +202,7 @@ export async function payOrder(sql: Sql, id: string, payer: number, device: stri
     if (may?.ok) await lockWallets(t, [payer, Number(o.owner_id), Number(promo!.payer_id)]);
     const m = await move(t, { from: payer, to: Number(o.owner_id), amount: Number(o.amount), via: 'pay', remark: `${cardDay === null ? '' : '用卡付 · '}${o.app} · ${o.name}` });
     if (!m.ok) return m.reason === 'no_recipient' ? 'missing' : m.reason;
-    await t`update pay_orders set status = 'paid', payer_id = ${payer}, transfer_id = ${m.id}, paid_at = now(), notify_next = now(), by_card = ${cardDay !== null}, off_why = ${may && !may.ok ? may.why ?? null : null} where id = ${id}`;
+    await t`update pay_orders set status = 'paid', payer_id = ${payer}, transfer_id = ${m.id}, paid_at = now(), notify_next = now(), by_card = ${cardDay !== null}, off_why = ${may && !may.ok ? may.why ?? null : null}, off_say = ${may && !may.ok ? may.say ?? null : null}, cancelled_at = null where id = ${id}`;
     if (may?.ok) {
       const off = pick(Number(promo!.min_off), may.max);
       // The 站长 has too little: the payment stands, only without it.
@@ -211,6 +211,15 @@ export async function payOrder(sql: Sql, id: string, payer: number, device: stri
     }
     return 'ok';
   });
+}
+
+/** The buyer does not want it after all. Nothing was paid, so whoever holds the link may, just as they may pay. `undo` takes that back
+ *  while there is still time. LDC already on its way at Credit pays the order all the same (settleLeg). */
+export async function cancelOrder(sql: Sql, id: string, undo = false): Promise<'ok' | 'missing' | 'done' | 'expired'> {
+  const [r] = await sql`update pay_orders set cancelled_at = ${undo ? null : sql`coalesce(cancelled_at, now())`} where id = ${id} and status = 'unpaid' and expires_at > now() returning id`;
+  if (r) return 'ok';
+  const [o] = await sql`select status from pay_orders where id = ${id}`;
+  return !o ? 'missing' : o.status === 'unpaid' ? 'expired' : 'done';
 }
 
 /** Whole refunds only, from the owner back to the payer. `silent`: only if the buyer's dispute is still open and overdue by now. */

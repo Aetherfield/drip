@@ -34,7 +34,7 @@
   {/if}
 </main>
 {#if x?.stand === 'ok' && !bad && session.me?.user && session.me.card}
-  <CardIssue look={x.look} inviter={x.by} name={session.me.user.username} number={session.me.card.number} balance={session.me.balance ?? '0.00'} to={undefined}
+  <CardIssue look={x.look} inviter={x.by} name={session.me.user.username} number={session.me.card.number} to={undefined}
     onaccept={accept} ondone={(yes) => { if (!bad) go(yes ? (x!.look === 'staff' ? '/admin' : '/wallet') : '/'); }} />
 {/if}
 

@@ -1,0 +1,26 @@
+# A browser at home that stays logged in to credit.linux.do. How to: README.md
+services:
+  credit-box:
+    image: lscr.io/linuxserver/chromium:latest
+    container_name: credit-box
+    environment:
+      PUID: "1000"
+      PGID: "1000"
+      TZ: Asia/Shanghai
+      LC_ALL: zh_CN.UTF-8
+      TITLE: Drip 余额
+      CUSTOM_USER: ${BOX_USER:-drip}
+      PASSWORD: ${BOX_PASSWORD:?在 .env 里写 BOX_PASSWORD}
+      # No terminal, no sudo, no file transfer in the desktop: only the browser.
+      HARDEN_DESKTOP: "true"
+      RESTART_APP: "true"
+      CHROME_CLI: --load-extension=/drip-extension --hide-crash-restore-bubble https://credit.linux.do/home
+    volumes:
+      - ./config:/config
+      - ./extension:/drip-extension:ro
+    ports:
+      # Whoever opens this page has your Credit login. Never 0.0.0.0, never a public address.
+      - "${BOX_IP:-127.0.0.1}:3001:3001"
+    shm_size: 1gb
+    mem_limit: 2g
+    restart: unless-stopped

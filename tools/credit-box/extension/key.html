@@ -1,0 +1,11 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><title>Drip 余额</title>
+<style>
+  :root { color-scheme: light dark; } body { max-width: 30rem; margin: 12vh auto; padding: 0 20px; font: 16px/1.5 system-ui, sans-serif; }
+  h1 { font-size: 24px; } input, button { box-sizing: border-box; width: 100%; min-height: 44px; margin-top: 10px; padding: 0 14px; border-radius: 12px; border: 1px solid #8886; font: inherit; }
+  button { border: 0; background: #0a64d8; color: #fff; font-weight: 600; } p { min-height: 3em; }
+</style>
+<h1>Drip 余额</h1>
+<form><label>Drip 后台「商户 → 余额容器」里生成的密钥<input id="key" type="password" autocomplete="off" spellcheck="false" placeholder="drip_purse_…"></label><button>保存，现在读一次</button></form>
+<p id="say" role="status"></p>
+<script src="key.js"></script></html>

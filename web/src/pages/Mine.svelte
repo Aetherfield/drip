@@ -7,7 +7,7 @@
   import Tile from '../lib/Tile.svelte';
   import { byDay } from '../lib/days';
   import Seg from '../lib/Seg.svelte';
-  import { api, loginUrl, type SquareItem } from '../lib/api';
+  import { unitOf, api, loginUrl, type SquareItem } from '../lib/api';
   import { session, refreshMe } from '../lib/state.svelte';
 
   type Item = SquareItem & { over: boolean; amount: string | null; at: string };
@@ -32,7 +32,7 @@
   $effect(() => { if (session.me?.user) for (const k of wide.now ? (['sent', 'got'] as const) : [kind]) untrack(() => { if (!lists[k].items) load(k); }); });
   onMount(async () => { if (session.loading) await refreshMe(); });
   const at = (s: string) => new Date(s).toLocaleTimeString(locale(), { hour: '2-digit', minute: '2-digit' });
-  const progress = (it: Item) => it.left === 0 ? t('抢完了') : it.over ? t('已结束，抢走 {0} / {1} 份', it.count - it.left, it.count) : t('还剩 {0} / {1} 份', it.left, it.count);
+  const progress = (it: Item) => it.kind === 'riddle' ? (it.left === 0 || it.over ? t('结束了') : t('奖池还剩 {0}', it.pool)) : it.left === 0 ? t('抢完了') : it.over ? t('已结束，抢走 {0} / {1} 份', it.count - it.left, it.count) : t('还剩 {0} / {1} 份', it.left, it.count);
 </script>
 
 <main class="page split">
@@ -56,7 +56,7 @@
               <a class="row rise" style="--i:{Math.min(i, 12)}" href="/r/{it.code}">
                 <Tile round icon={k === 'sent' ? 'mail' : 'gift'} tint={k === 'sent' ? (it.over || !it.left ? '#8e8e93' : '#ff3b30') : '#ff9500'} />
                 <span class="grow"><span class="nm">{it.title}</span><span class="footnote">{at(it.at)} · {k === 'got' ? `@${it.sender}` : progress(it)}</span></span>
-                <Amount value={it.amount ?? it.total} unit={it.currency} />
+                <Amount value={it.amount ?? it.total} unit={unitOf(it)} />
               </a>
             {/each}
           </div>

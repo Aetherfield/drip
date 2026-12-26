@@ -1,9 +1,10 @@
-"""The judge machine of Drip. Waits for word over a WebSocket, fetches entries, has each judged in a box (box.py) and sends
+"""The judge machine of Drip. Waits for word over a WebSocket, fetches entries, has each judged in a box (run.py; box.py for
+the contests of before that counted WebAssembly) and sends
 back how it did. It only ever calls out: nothing listens on the network here."""
 import asyncio, gzip, json, os, socket, sys, time, urllib.error, urllib.request
 import websockets
 from collections import OrderedDict
-from threading import Lock
+from threading import Lock, Thread
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -13,9 +14,9 @@ STATE = os.environ.get('STATE_DIRECTORY', '/var/lib/drip-judge')
 VERSION = games.VERSION
 URL = os.environ.get('DRIP_URL', 'https://drip.abnt.it')
 KEY = open(os.environ.get('DRIP_KEY', '/etc/drip-judge/key')).read().strip()
-BOX = '/run/drip-judge/box.sock'
+BOX, RUN = '/run/drip-judge/box.sock', '/run/drip-judge/run.sock'
 AT_ONCE = max(1, min(2, os.cpu_count() or 1))
-HEAD = {'Authorization': 'Bearer ' + KEY, 'User-Agent': 'drip-judge/3', 'Content-Type': 'application/json'}
+HEAD = {'Authorization': 'Bearer ' + KEY, 'User-Agent': 'drip-judge/4', 'Content-Type': 'application/json'}
 
 
 def log(*a):
@@ -94,48 +95,85 @@ def tests_of(contest):
         return raw
 
 
-def box(job, tests):
-    """One connection is one box. If it dies without a word, it was the entry that killed it."""
+def talk(sock, line, net=None):
+    """One connection is one box. None: it died without a word. `net`: what to do with a request to another site."""
+    hold = Lock()
+    def go(s, q):
+        try:
+            r = net(q)
+        except (OSError, ValueError) as e:
+            log('net', e)
+            r = {'refused': '连不上对方'}
+        try:
+            with hold:
+                s.sendall(json.dumps({**r, 'n': q['n']}).encode() + b'\n')
+        except OSError:
+            pass
     with socket.socket(socket.AF_UNIX) as s:
         s.settimeout(200)
-        s.connect(BOX)
-        s.sendall(json.dumps({k: job[k] for k in ('lang', 'source')}).encode()[:-1] + b', "tests": ' + tests + b'}\n')
+        s.connect(sock)
+        s.sendall(line + b'\n')
         raw = b''
         while not raw.endswith(b'\n'):
             x = s.recv(65536)
             if not x or len(raw) > 1 << 20:
                 break
             raw += x
+            while net and raw.startswith(b'{"net":') and b'\n' in raw:
+                one, raw = raw.split(b'\n', 1)
+                Thread(target=go, args=(s, json.loads(one)['net']), daemon=True).start()
     try:
         return json.loads(raw)
     except ValueError:
-        return {'passed': 0, 'why': 'memory', 'detail': '编译或运行时把箱子撑爆了'}
+        return None
 
 
-def one():
-    """Judge one entry. False: there was none."""
-    job = call('next', {'v': 2})
+def box(job, tests):
+    """An entry: the box for WebAssembly, or for a contest judged as it is (run.py), the other one."""
+    ask = {k: job[k] for k in ('lang', 'source')}
+    if job.get('ms'):
+        ask |= {'do': 'entry', 'ms': job['ms']}
+    r = talk(RUN if job.get('ms') else BOX, json.dumps(ask).encode()[:-1] + b', "tests": ' + tests + b'}')
+    return r or {'passed': 0, 'why': 'memory', 'detail': '编译或运行时把箱子撑爆了'}
+
+
+def check(job):
+    """判定器: a judge.js is asked. If what was handed in is a program, it runs first, in a box of its own."""
+    if job.get('code'):
+        sub = job['asks'][-1]['submission']
+        o = talk(RUN, json.dumps({'do': 'once', 'lang': job['code'], 'source': sub['input'], 'ms': 2000}).encode()) or {'why': 'memory', 'out': ''}
+        if o['why']:
+            return {'why': o['why'], 'say': o.get('detail', '')}
+        sub |= {'lang': job['code'], 'output': o['out']}
+    r = talk(RUN, json.dumps({'do': 'hb', **{k: job[k] for k in ('source', 'lang', 'asks', 'tests', 'carry') if k in job}}).encode(),
+             # Drip itself asks the other site: this machine sees neither keys nor whom it would reach.
+             lambda q: call('net', {'id': job['id'], **{k: q.get(k) for k in ('url', 'method', 'headers', 'body')}}))
+    return r or {'err': '判定把箱子撑爆了'}
+
+
+def one(net=False):
+    """Judge one entry. False: there was none. `net`: only a 判定 that asks other sites."""
+    job = call('next', {'v': 4, **({'net': True} if net else {})})
     if not job:
         return False
     try:
-        tests = tests_of(job['contest'])
-        r = box(job, tests)
+        r = check(job) if job.get('do') == 'check' else box(job, tests_of(job['contest']))
     except OSError as e:
         # The box itself is out of order. Say nothing: after five minutes it is given out again.
         log('box', e)
         raise
-    log(job['lang'], r.get('why') or 'passed', r.get('fuel', ''))
+    log(job.get('do', 'entry'), job.get('lang', ''), r.get('why') or ('err' if r.get('err') else 'done'), r.get('fuel') or r.get('ms') or '')
     for wait in (0, 2, 5, 15, 30):
         time.sleep(wait)
         try:
-            call('done', {'id': job['id'], **r})
+            call('did' if job.get('do') == 'check' else 'done', {'id': job['id'], **r})
             break
         except (OSError, ValueError) as e:
             log('done', e)
     return True
 
 
-async def worker(bell):
+async def worker(bell, net=False):
     global BUSY
     while True:
         bell.clear()
@@ -144,7 +182,7 @@ async def worker(bell):
             while more and not going:
                 BUSY += 1
                 try:
-                    more = await asyncio.to_thread(one)
+                    more = await asyncio.to_thread(one, net)
                 finally:
                     BUSY -= 1
         except urllib.error.HTTPError as e:
@@ -179,8 +217,9 @@ async def listen(bells):
 
 
 async def main():
-    bells, play = [asyncio.Event() for _ in range(AT_ONCE)], asyncio.Event()
-    await asyncio.gather(listen([*bells, play]), games.main(call, log, URL, HEAD, play, about(), change), *(worker(b) for b in bells))
+    # Those that ask other sites wait for them and hardly compute, so they have two hands of their own.
+    bells, play = [asyncio.Event() for _ in range(AT_ONCE + 2)], asyncio.Event()
+    await asyncio.gather(listen([*bells, play]), games.main(call, log, URL, HEAD, play, about(), change), *(worker(b, i >= AT_ONCE) for i, b in enumerate(bells)))
 
 
 if __name__ == '__main__':

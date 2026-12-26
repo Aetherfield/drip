@@ -6,7 +6,11 @@
   /* No “ ” … · — here: in Chinese text those belong to the Chinese font. */
   unicode-range: U+0020-007E, U+00A0-00B6, U+00B8-00FF;
 }
+/* The figures on a card: Share Tech Mono, ASCII only, under a name of our own as its licence asks. */
+@font-face { font-family: 'Drip Card'; font-display: block; src: url('./card.woff2') format('woff2'); unicode-range: U+0020-007E, U+2022; }
 :root {
+  /* What every card shares: the corner of a real one. */
+  --r-bank: 13px; --bank: 'Drip Card', ui-monospace, 'SF Mono', Menlo, Consolas, var(--font);
   color-scheme: light;
   --font: -apple-system, BlinkMacSystemFont, 'Inter Drip', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei UI', 'Microsoft YaHei', 'Noto Sans SC', system-ui, sans-serif;
   --code: ui-monospace, 'SF Mono', Menlo, 'Cascadia Mono', Consolas, monospace;
@@ -211,6 +215,15 @@ a[href^='/api/auth/login'] { transition: opacity 0.2s ease; }
 @keyframes fade-out { to { opacity: 0; } }
 @keyframes fade-in { from { opacity: 0; } }
 /* The browser blurs the whole box behind glass while pages change; without the radius its corners show as a blue frame. */
+/* 封面: the two shades of the flap, three of the pocket, and the back. */
+[data-cover] { --e1: #ee5145; --e2: #dc372b; --e3: #b3241a; --e4: #cf3024; --e5: #c22a1f; --e6: #a3241b; }
+[data-cover='wine'] { --e1: #a8344b; --e2: #8f2439; --e3: #6b1728; --e4: #812035; --e5: #761b2e; --e6: #5d1322; }
+[data-cover='gold'] { --e1: #b87a1c; --e2: #9f6512; --e3: #74480a; --e4: #8a560e; --e5: #7f4f0c; --e6: #613b07; }
+[data-cover='night'] { --e1: #315d9a; --e2: #244a7e; --e3: #15305a; --e4: #1e3f70; --e5: #193764; --e6: #102647; }
+[data-cover='steel'] { --e1: #626c77; --e2: #4a525b; --e3: #2d3339; --e4: #3d444c; --e5: #343a42; --e6: #24292e; }
+[data-cover='rain'] { --e1: #1d2532; --e2: #10151d; --e3: #06080c; --e4: #0e131a; --e5: #0a0e14; --e6: #050709; }
+[data-cover='rain'] .flap::before { content: ''; position: absolute; inset: 0; z-index: -1; opacity: 0.42; background: linear-gradient(115deg, #7fd0ff, #a99bff 24%, #ffc3e1 42%, #ffe3a8 56%, #8ff0d0 74%, #7fd0ff); -webkit-mask: var(--rain) center / 100% 100%; mask: var(--rain) center / 100% 100%; }
+
 ::view-transition-group(nav) { animation: none; border-radius: 26px; }
 ::view-transition-old(nav), ::view-transition-new(nav) { animation: none; }
 

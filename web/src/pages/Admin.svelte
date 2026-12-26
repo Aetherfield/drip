@@ -10,18 +10,23 @@
   import JudgePanel from '../lib/JudgePanel.svelte';
   import PromoPanel from '../lib/PromoPanel.svelte';
   import HumanPanel from '../lib/HumanPanel.svelte';
+  import Flags from '../lib/Flags.svelte';
   import Staff from '../lib/Staff.svelte';
+  import PointsPanel from '../lib/PointsPanel.svelte';
+  import PurseKey from '../lib/PurseKey.svelte';
   import SpareKey from '../lib/SpareKey.svelte';
   import Merchant from '../lib/Merchant.svelte';
   import Amount from '../lib/Amount.svelte';
   import { api, ApiError, avatar } from '../lib/api';
   import { session, refreshMe } from '../lib/state.svelte';
 
-  type Overview = { users: number; usersToday: number; packets: number; packetsLive: number; grabsToday: number; inWallets: string; inPackets: string; issued: string; keep: Record<'total' | 'available' | 'wallets' | 'packets' | 'sending' | 'disputed' | 'owed', string> };
+  type Purse = { trouble: 'login' | 'shield' | 'other' | 'down' | 'silent' | null; heardAt: string | null; readAt: string | null; available: string | null; soon: string | null; free: string | null; short: boolean };
+  const TROUBLE = $derived({ login: t('Credit 登录过期了，去容器里重新登录'), shield: t('Credit 弹了人机验证，去容器里过一下'), other: t('容器里登录的不是你的号'), down: t('Credit 打不开，恢复后会自己接着读'), silent: t('容器没有消息了，去看看它还在不在跑') });
+  type Overview = { users: number; usersToday: number; packets: number; packetsLive: number; grabsToday: number; inWallets: string; inPackets: string; issued: string; keep: Record<'total' | 'available' | 'wallets' | 'packets' | 'sending' | 'disputed' | 'owed', string>; purse?: Purse | null };
   type U = { id: number; username: string; name: string | null; avatar: string | null; trust: number; seenAt: string; balance: string; owed: string | null; banned: { reason: string } | null };
   type L = { id: number; user: string; delta: string; after: string; kind: string; ref: string | null; at: string };
 
-  let tab = $state<'overview' | 'users' | 'ledger' | 'disputes' | 'merchant' | 'human' | 'promo' | 'judge' | 'staff'>('overview');
+  let tab = $state<'overview' | 'users' | 'ledger' | 'disputes' | 'merchant' | 'human' | 'promo' | 'judge' | 'staff' | 'flags' | 'points'>('overview');
   let ov = $state<Overview | null>(null);
   let users = $state<U[]>([]);
   let ledger = $state<L[]>([]);
@@ -80,9 +85,11 @@
 {:else}
 <main class="page broad">
   <h1 class="large-title">{t('管理后台')}</h1>
-    <div class="tabs"><Seg label={t('栏目')} bind:value={tab} options={[['overview', t('总览')], ['users', t('用户')], ['ledger', t('流水')], ['disputes', live ? t('争议 {0}', live) : t('争议##tab')], ['merchant', t('商户')], ['human', t('验证##tab')], ['promo', t('立减')], ['judge', t('判题')], ['staff', t('管理员')]]} /></div>
-    {#if tab === 'merchant'}<Merchant />{#if session.me?.isOwner}<SpareKey />{/if}{/if}
+    <div class="tabs"><Seg label={t('栏目')} bind:value={tab} options={[['overview', t('总览')], ['users', t('用户')], ['ledger', t('流水')], ['disputes', live ? t('争议 {0}', live) : t('争议##tab')], ['merchant', t('商户')], ['human', t('验证##tab')], ['promo', t('立减')], ['judge', t('判题')], ['staff', t('管理员')], ['flags', t('功能')], ['points', t('三方积分')]]} /></div>
+    {#if tab === 'merchant'}<Merchant />{#if session.me?.isOwner}<SpareKey /><PurseKey />{/if}{/if}
     {#if tab === 'staff'}<Staff />{/if}
+    {#if tab === 'flags'}<Flags />{/if}
+    {#if tab === 'points'}<PointsPanel />{/if}
     {#if tab === 'human'}<HumanPanel />{/if}
     {#if tab === 'promo'}<PromoPanel />{/if}
     {#if tab === 'judge'}<JudgePanel />{/if}
@@ -99,6 +106,15 @@
           <div><dt>{t('正在转出')}</dt><dd class="num">{ov.keep.sending}</dd></div>
           <div><dt>{t('争议里，会被退走')}</dt><dd class="num">{ov.keep.disputed}</dd></div>
         </dl>
+        {#if ov.purse}
+          <div class="purse">
+            {#if ov.purse.free !== null}
+              <span class="line"><span class="headline">{ov.purse.short ? t('还差') : t('你能花')}</span><b class={["big", "num", { short: ov.purse.short, old: ov.purse.trouble }]}>{ov.purse.free}</b></span>
+              <span class="footnote">{t('可用 {0}，未来 {1}，{2} 读到的', ov.purse.available ?? '', ov.purse.soon ?? '', new Date(ov.purse.readAt!).toLocaleString(locale(), { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }))}</span>
+            {:else if !ov.purse.trouble}<span class="footnote">{t('等容器第一次读到余额')}</span>{/if}
+            {#if ov.purse.trouble}<span class="footnote warn" role="status">{TROUBLE[ov.purse.trouble]}</span>{/if}
+          </div>
+        {/if}
         {#if ov.keep.owed !== '0.00'}<span class="footnote">{t('另外有人因为争议还欠着 {0}，这部分已经是你垫的。', ov.keep.owed)}</span>{/if}
       </section>
       <div class="tiles">
@@ -163,6 +179,8 @@
   /* As wide as its longest label asks, times five; phones scroll it. */
   .tabs { margin: 16px 0; max-width: 100%; overflow-x: auto; scrollbar-width: none; }
   .tabs > :global(.seg) { width: max-content; min-width: min(100%, 420px); }
+  .purse { display: flex; flex-direction: column; gap: 4px; margin-top: 8px; padding-top: 14px; border-top: 1px solid var(--sep); }
+  .purse .line { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; } .purse .short { color: var(--red); } .purse .old { opacity: .5; } .purse .warn { color: var(--red); }
   .keep { display: flex; flex-direction: column; gap: 6px; padding: 20px; margin-bottom: 12px; border-radius: var(--r-card); }
   .huge { font-size: 44px; line-height: 1.15; }
   dl { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 12px; margin: 10px 0 0; padding-top: 14px; border-top: 0.5px solid var(--sep); }

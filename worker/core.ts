@@ -33,8 +33,8 @@ export async function balanceOf(sql: Sql, userId: number): Promise<number> {
 
 export type NewPacket = {
   senderId: number;
-  /** 'code': 比代码 (contest.ts), which brings its own shares. */
-  kind: 'lucky' | 'equal' | 'code';
+  /** 'code': 比代码 (contest.ts). 'riddle': 判定器 (riddle.ts), one free share, the pool: what somebody is paid is taken off it. Those bring their own shares. */
+  kind: 'lucky' | 'equal' | 'code' | 'riddle';
   rule?: Rule; // lucky only
   title: string;
   total: number; // 分
@@ -55,27 +55,33 @@ export type NewPacket = {
   requestId?: string | null;
   requestHash?: string | null;
   tokenId?: string | null;
+  cover?: string;
+  /** The end of its link, if the sender chose it. Taken already: LinkTaken. */
+  link?: string | null;
+  /** Its id, where that had to be known before. */
+  id?: string;
 };
+export class LinkTaken extends Error {}
 
 /** Debit the sender and create the packet with its shares. null = not enough 💧, the account owes some, or is banned. `held`: frozen 💧 that must stay. */
 export async function createPacket(sql: Sql, p: NewPacket, held = 0, prizes?: number[]): Promise<{ id: string; code: string } | null> {
-  if ((p.kind === 'code') !== !!prizes) throw new Error('prizes');
+  if ((p.kind === 'code' || p.kind === 'riddle') !== !!prizes) throw new Error('prizes');
   const amounts = prizes ?? split(p.total, p.count, p.kind as 'lucky' | 'equal', p.rule);
   const idx = amounts.map((_, i) => i);
-  const code = newCode();
+  const code = p.link ?? newCode();
   const rows = await sql`
     with debit as (
       update wallets set balance = balance - ${p.total}
       where user_id = ${p.senderId} and balance >= ${p.total + held} and owed = 0 and not ${isBanned(sql, p.senderId)}
       returning balance
     ), pk as (
-      insert into packets (code, sender_id, kind, title, total, count, passwords, hint, public, open_at, expires_at, topic_id, rule, spread, request_id, request_hash, token_id, min_level, tokens_ok, checks)
-      select ${code}, ${p.senderId}, ${p.kind}, ${p.title}, ${p.total}, ${p.count},
+      insert into packets (id, code, sender_id, kind, title, total, count, passwords, hint, public, open_at, expires_at, topic_id, rule, spread, request_id, request_hash, token_id, min_level, tokens_ok, checks, cover)
+      select coalesce(${p.id ?? null}::uuid, gen_random_uuid()), ${code}, ${p.senderId}, ${p.kind}, ${p.title}, ${p.total}, ${p.count},
              ${p.passwords.length ? pgArray(p.passwords) : null}::text[], ${p.hint ?? null}, ${p.public},
              coalesce(${p.openAt}::timestamptz, now()),
              coalesce(${p.openAt}::timestamptz, now()) + make_interval(hours => ${p.ttlHours}),
              ${p.topicId ?? null}::bigint, ${p.rule?.name ?? null}, ${p.rule?.name === 'band' ? p.rule.spread : null}::int,
-             ${p.requestId ?? null}, ${p.requestHash ?? null}, ${p.tokenId ?? null}::uuid, ${p.minLevel ?? 0}::int, ${p.tokensOk ?? true}::boolean, ${pgArray([...(p.checks ?? [])])}::text[]
+             ${p.requestId ?? null}, ${p.requestHash ?? null}, ${p.tokenId ?? null}::uuid, ${p.minLevel ?? 0}::int, ${p.tokensOk ?? true}::boolean, ${pgArray([...(p.checks ?? [])])}::text[], ${p.cover ?? 'red'}
       from debit
       returning id
     ), sh as (
@@ -86,7 +92,7 @@ export async function createPacket(sql: Sql, p: NewPacket, held = 0, prizes?: nu
       insert into ledger (user_id, delta, balance_after, kind, ref)
       select ${p.senderId}, ${-p.total}, debit.balance, 'send', pk.id::text from debit, pk
     )
-    select pk.id from pk`;
+    select pk.id from pk`.catch((e) => { if (p.link && e?.code === '23505' && e.constraint_name === 'packets_code_key') throw new LinkTaken(); throw e; });
   return rows.length ? { id: rows[0].id, code } : null;
 }
 
@@ -182,7 +188,9 @@ export async function refundExpired(sql: Sql): Promise<number> {
   const t = tx as unknown as Sql;
   const due = await t`
     select id from packets
-    where refunded_at is null and expires_at <= now() and kind in ('lucky', 'equal') -- a contest waits for its judging (contest.ts)
+    where refunded_at is null and expires_at <= now() and (kind in ('lucky', 'equal') -- a contest waits for its judging (contest.ts)
+      -- What was handed in before the end is still looked at, unless no machine comes back for a day.
+      or (kind = 'riddle' and (expires_at < now() - interval '24 hours' or not exists (select 1 from tries where packet_id = packets.id and state <> 'done'))))
     order by expires_at limit 200
     for update skip locked`;
   if (!due.length) return 0;
@@ -199,16 +207,52 @@ export async function closePacket(sql: Sql, code: string, senderId: number): Pro
     if (p.over) return 'over';
     // Once somebody has worked for it, it stays until the end.
     if (p.kind === 'code' && (await t`select 1 from entries where packet_id = ${p.id} and user_id <> ${senderId} limit 1`).length) return 'entered';
+    if (p.kind === 'riddle' && (await t`select 1 from tries where packet_id = ${p.id} and user_id <> ${senderId} and state <> 'done' limit 1`).length) return 'entered';
     await t`update packets set expires_at = least(expires_at, now()) where id = ${p.id}`;
     await closeLocked(t, [p.id]);
     return 'ok';
   }) as Promise<'ok' | 'missing' | 'over' | 'entered'>);
 }
 
+/**
+ * 判定器: pay these people (null: everybody) what they have together, once and for all. The 红包 is locked by the caller, so
+ * nobody else moves its pool. The sender plays for nothing, and so does who was banned since: theirs stays in the pool.
+ */
+export async function settlePlayers(t: Sql, id: string, who: number[] | null): Promise<{ id: number; amount: number }[]> {
+  const rows = await t`
+    update players pl set settled_at = now() from packets p, users u
+    where pl.packet_id = ${id} and p.id = pl.packet_id and u.id = pl.user_id and pl.settled_at is null and (${who === null}::boolean or pl.user_id = any(${pgArray(who ?? [])}::bigint[]))
+    returning pl.user_id, case when pl.user_id = p.sender_id or u.banned_at is not null then 0 else pl.pending end as amount`;
+  const all = rows.map((r) => ({ id: Number(r.user_id), amount: Number(r.amount) })), paid = all.filter((r) => r.amount > 0).sort((a, b) => a.id - b.id);
+  if (!paid.length) return all;
+  const [pool] = await t`select idx, amount, (select max(idx) from shares where packet_id = ${id}) as last, (select currency from packets where id = ${id}) as currency from shares where packet_id = ${id} and taker_id is null for update`;
+  const left = Number(pool?.amount ?? 0) - paid.reduce((n, r) => n + r.amount, 0);
+  if (!pool || left < 0) throw new Error('pool'); // never: pending is only what the pool still had (riddle.ts)
+  // A share is never nothing: when the pool is used up, the last of them gets the pool itself.
+  const own = left === 0 ? paid.slice(0, -1) : paid, end = left === 0 ? paid[paid.length - 1] : null;
+  await t`update shares set amount = ${end?.amount ?? left}, taker_id = ${end?.id ?? null}, taken_at = case when ${!!end}::boolean then now() end where packet_id = ${id} and idx = ${pool.idx}`;
+  if (own.length) await t`insert into shares (packet_id, idx, amount, taker_id, taken_at) select ${id}, ${pool.last} + x.n, x.amount, x.uid, now() from unnest(${pgArray(own.map((r) => r.id))}::bigint[], ${pgArray(own.map((r) => r.amount))}::bigint[]) with ordinality as x(uid, amount, n)`;
+  if (pool.currency !== 'drip') {
+    // Paid by the sender's account elsewhere (ldc.ts, retryPayouts), once this is written down. Due at once.
+    await t`insert into payouts (id, packet_id, idx, user_id, amount, tried_at) select 'drip_hb_' || replace(gen_random_uuid()::text, '-', ''), packet_id, idx, taker_id, amount, now() - interval '1 day' from shares s where packet_id = ${id} and taker_id = any(${pgArray(paid.map((r) => r.id))}::bigint[])`;
+    return all;
+  }
+  await t`
+    with x as (select * from unnest(${pgArray(paid.map((r) => r.id))}::bigint[], ${pgArray(paid.map((r) => r.amount))}::bigint[]) as x(uid, amount)),
+      held as (select user_id from wallets where user_id in (select uid from x) order by user_id for update),
+      w as (update wallets set balance = balance + x.amount from x where user_id = x.uid and exists (select 1 from held where held.user_id = x.uid) returning user_id, balance)
+    insert into ledger (user_id, delta, balance_after, kind, ref) select x.uid, x.amount, w.balance, 'grab', ${id} from x join w on w.user_id = x.uid`;
+  return all;
+}
+
 /** The packets are locked by the statement before this one, so what is left cannot change any more. */
 export async function closeLocked(t: Sql, ids: string[]): Promise<number> {
+  // Whoever has something together in a 判定器 gets it now. What is left of the pool goes back, like any share nobody took.
+  for (const r of await t`select id from packets where id = any(${pgArray(ids)}::uuid[]) and kind = 'riddle' order by id`) await settlePlayers(t, r.id, null);
   const rows = await t`
-    with marked as (
+    with late as (
+      update tries set state = 'done', why = 'broke', judged_at = now() where packet_id = any(${pgArray(ids)}::uuid[]) and state <> 'done'
+    ), marked as (
       update packets p set refunded_at = now() where p.id = any(${pgArray(ids)}::uuid[]) returning p.id, p.sender_id, p.currency
     ), left_ as (
       select m.id, m.sender_id, coalesce(sum(s.amount), 0)::bigint as amount
@@ -228,6 +272,8 @@ export async function closeLocked(t: Sql, ids: string[]): Promise<number> {
       from left_ join w on w.user_id = left_.sender_id where left_.amount > 0
     )
     select count(*)::int as n from marked`;
+  // The sender's 密钥 have no use any more.
+  await t`update riddles set vault = null where packet_id = any(${pgArray(ids)}::uuid[]) and vault is not null`;
   return rows[0].n as number;
 }
 

@@ -39,16 +39,16 @@ export async function api<T>(path: string, init?: Init): Promise<T> {
 export type Notice = { payer: string; held: string | null; via: string[]; packets: { code: string; title: string }[]; orders: { id: string; pid: string; no: string; name: string; app: string; buyer: string; amount: string }[] };
 /** A buyer disputes something I sold for 💧. */
 export type Claim = { id: string; pid: string; no: string; name: string; app: string; buyer: string; amount: string; reason: string; due: string };
-export type MyCard = { number: string; tier: import('./card').Tier; /** The most they were invited to. */ given: import('./card').Tier; /** It was handed over already. */ greeted: boolean; /** Has a CVV, so it can pay. */ cvv: boolean; /** Too many wrong CVVs: no 用卡付 until then. */ locked: string | null; inviter: string | null; since: string };
-export type Me = { letters?: 'on' | 'off' | 'relogin' | null; held?: string | null; notices?: Notice[]; claims?: Claim[]; disputes?: number; card?: MyCard; /** The 站长 himself. */ isOwner?: boolean; user: { id: number; username: string; name: string | null; avatar: string | null } | null; balance?: string; canMint?: boolean; isAdmin?: boolean; owed?: string | null; /** By the 站长: may not grab or send. */ banned?: { reason: string } | null };
+export type MyCard = { number: string; tier: import('./card').Tier; /** 卡面, if another than that of the tier. */ face?: import('./cover').Face | null; /** What they signed it with (sign.ts). */ sign?: string | null; /** The most they were invited to. */ given: import('./card').Tier; /** It was handed over already. */ greeted: boolean; /** Has a CVV, so it can pay. */ cvv: boolean; /** Too many wrong CVVs: no 用卡付 until then. */ locked: string | null; inviter: string | null; since: string };
+export type Me = { letters?: 'on' | 'off' | 'relogin' | null; held?: string | null; notices?: Notice[]; claims?: Claim[]; disputes?: number; card?: MyCard; /** New functions this person has by now: worker/flags.ts. */ features?: string[]; /** The 站长 himself. */ isOwner?: boolean; user: { id: number; username: string; name: string | null; avatar: string | null } | null; balance?: string; canMint?: boolean; isAdmin?: boolean; owed?: string | null; /** By the 站长: may not grab or send. */ banned?: { reason: string } | null };
 /** 手速王 / 手气王. ms: how long after opening they took it. */
 export type King = { username: string; avatar: string | null; amount: string; ms: number };
 export type Packet = {
-  code: string; currency: 'drip' | 'ldc';
+  code: string; currency: 'drip' | 'ldc' | 'points'; points?: import('./points').About | null;
   /** LDC 红包: my payment, whether it is stopped, and (for the sender) why and how many still wait. */
   pay: 'done' | 'pending' | 'failed' | null; paused: boolean; pausedWhy: string | null; unpaid: number;
-  /** code: 比代码, see pages/Contest.svelte. */
-  kind: 'lucky' | 'equal' | 'code'; rule: 'double' | 'band' | 'cut' | null; spread: number | null; title: string; total: string; count: number; left: number;
+  /** code: 比代码, see pages/Contest.svelte. riddle: 判定器, pages/Riddle.svelte. */
+  kind: 'lucky' | 'equal' | 'code' | 'riddle'; cover?: import('./cover').Cover; rule: 'double' | 'band' | 'cut' | null; spread: number | null; title: string; total: string; count: number; left: number;
   openAt: string; expiresAt: string; over: boolean; minLevel: number; tooLow: boolean; /** The sender keeps me out. */ blocked: boolean; tokensOk: boolean; hasPassword: boolean; hint: string | null;
   /** The 人机验证 it asks for, and those I still have to pass before opening it. */
   checks: import('./human').Human['kind'][]; human?: import('./human').Human[] | null;
@@ -58,7 +58,9 @@ export type Packet = {
   takers: { username: string; avatar: string | null; amount: string; at: string; token?: boolean }[];
   fastest: King | null; luckiest: King | null; /** The smallest share, and (at the end) the last taker and two who got the same. */ unluckiest?: King | null; slowest?: King | null; twins?: string[];
 };
-export type SquareItem = { code: string; currency: 'drip' | 'ldc'; kind: 'lucky' | 'equal' | 'code'; title: string; total: string; count: number; left: number; openAt: string; sender: string; avatar?: string | null; hasPassword: boolean; minLevel: number; /** How many others of the same person can be had: the square shows one of each. */ more?: number };
+/** How its amounts are marked: see Amount.svelte. */
+export const unitOf = (x: { currency: string; unit?: string; points?: { unit: string } | null }) => (x.currency === 'points' ? x.points?.unit ?? x.unit ?? '' : x.currency);
+export type SquareItem = { code: string; currency: 'drip' | 'ldc' | 'points'; unit?: string; kind: 'lucky' | 'equal' | 'code' | 'riddle'; cover?: import('./cover').Cover; title: string; total: string; count: number; left: number; /** 判定器: what nobody has been paid yet. */ pool?: string; openAt: string; sender: string; avatar?: string | null; hasPassword: boolean; minLevel: number; /** How many others of the same person can be had: the square shows one of each. */ more?: number };
 
 /** Shown inside another site: nobody can be logged in here, so logging in means opening Drip itself. */
 export const embedded = !demo.on && (() => { try { return window.self !== window.top; } catch { return true; } })();

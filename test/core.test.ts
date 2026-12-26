@@ -459,7 +459,7 @@ test('lafish 三方积分: the eleven self-test steps, races, daily limit', { sk
 
 test('收款应用: sign, pay once, notify until heard, refund once', { skip: !sql }, async () => {
   const db = sql!;
-  const { submitOrder, payOrder, refundOrder, sendNotifies, wayBack, appOf, readUrl } = await import('../worker/open.ts');
+  const { cancelOrder, submitOrder, payOrder, refundOrder, sendNotifies, wayBack, appOf, readUrl } = await import('../worker/open.ts');
   const { epaySign, epayVerify } = await import('../worker/credit.ts');
   const self = 'https://drip.abnt.it', open = async (s: string) => s;
   for (const i of [300, 301, 302]) await upsertUser(db, user(i));
@@ -507,7 +507,17 @@ test('收款应用: sign, pay once, notify until heard, refund once', { skip: !s
   const c = await order({ out_trade_no: 'A2' }); assert.ok(c.ok);
   await db`update pay_orders set expires_at = now() - interval '1 second' where id = ${c.id}`;
   assert.equal(await payOrder(db, c.id, 301), 'expired');
+  assert.equal(await cancelOrder(db, c.id), 'expired');
   await order({ out_trade_no: 'A2' });
+  // 取消: not payable by anybody, until it is undone or ordered again. A paid one stays paid.
+  assert.equal(await cancelOrder(db, c.id), 'ok'); assert.equal(await cancelOrder(db, c.id), 'ok');
+  assert.equal(await payOrder(db, c.id, 301), 'expired'); assert.equal(await balanceOf(db, 301), 10_00);
+  assert.equal(await cancelOrder(db, c.id, true), 'ok'); assert.equal(await cancelOrder(db, c.id), 'ok');
+  assert.equal((await order({ out_trade_no: 'A2' })).ok, true); assert.equal((await db`select cancelled_at from pay_orders where id = ${c.id}`)[0].cancelled_at, null, 'ordered again');
+  assert.equal(await cancelOrder(db, a.id), 'done'); assert.equal(await cancelOrder(db, 'nope'), 'missing');
+  const both = await order({ out_trade_no: 'A3' }); assert.ok(both.ok);
+  const [p, q] = await Promise.all([payOrder(db, both.id, 301), cancelOrder(db, both.id)]);
+  assert.ok((p === 'ok' && q === 'done') || (p === 'expired' && q === 'ok'), `${p} ${q}`);
   await db`update pay_apps set closed_at = now() where pid = 'p1'`;
   assert.equal(await payOrder(db, c.id, 301), 'missing');
   await ledgerOk(db);
@@ -1279,10 +1289,11 @@ test('比代码: ranks by score, pays the places once, gives the rest back, and 
     assert.equal(p.reduce((x, y) => x + y, 0), t); assert.equal(p.length, n);
     assert.ok(p.every((x, i) => x >= 1 && (!i || x <= p[i - 1])), `${p}`);
   }
-  const contest = readContest({ statement: 'a+b', score: 'short' }, JSON.stringify([{ in: '1 2', out: '3', show: true }, { in: '5 5', out: '10' }]))!;
+  const contest = readContest({ statement: 'a+b', score: 'short', ms: 2000 }, JSON.stringify([{ in: '1 2', out: '3', show: true }, { in: '5 5', out: '10' }]))!;
   const make = async (id: string, total = 12_00, count = 3, tests = contest.tests) => {
     const r = await sendPacket(db, { senderId: BOSS, kind: 'code', title: '比', total, count, passwords: [], public: false, openAt: null, ttlHours: 1 }, { request: { id, body: { id } }, make: (t, p) => createContest(t, p, { ...contest, tests }, false, 0) });
-    assert.ok(r.ok); return r.code;
+    // As they were before programs ran as they are: those two still have to end well.
+    assert.ok(r.ok); await db`update contests set native = false`; return r.code;
   };
   const code = await make('contest-1');
   assert.equal(await make('contest-1'), code, 'sent twice: one');
@@ -1555,6 +1566,9 @@ test('邀请: seats, quotas, who may, and admins', { skip: !sql }, async () => {
   // Up, down, and up again; never above what was given.
   const m = await make(O, 'max', 'u881002'); assert.equal(await take(m.code, M), 'ok');
   assert.deepEqual((await C.rights(db, M, false)).map((r) => r.left), [10, 2]);
+  // 签名: lines of points, nothing else.
+  assert.equal((await C.cardOf(db, M)).sign, null); for (const x of ['1,2 3,4;5,6', '600,260']) assert.ok(C.isSign(x)); for (const x of ['', '1', '1,2;', '1,2 <b>', 'M1 2', '1,2 '.repeat(2000) + '1,2', '1000,1']) assert.ok(!C.isSign(x), x.slice(0, 20));
+  await C.setSign(db, M, '1,2 3,4;5,6'); assert.equal((await C.cardOf(db, M)).sign, '1,2 3,4;5,6'); assert.equal((await C.cardOf(db, P)).sign, null); await C.setSign(db, M, null); assert.equal((await C.cardOf(db, M)).sign, null);
   assert.ok(await C.setTier(db, M, 'drip')); assert.equal((await C.cardOf(db, M)).tier, 'drip'); assert.ok(await C.setTier(db, M, 'max')); assert.ok(!(await C.setTier(db, P, 'max'))); assert.ok(!(await C.setTier(db, X, 'pro')));
   assert.equal(await take((await make(O, 'pro', 'u881002')).code, M), 'have');
   // Too late, and moved in time.
@@ -1569,4 +1583,240 @@ test('邀请: seats, quotas, who may, and admins', { skip: !sql }, async () => {
   assert.equal(await take(chain.code, Y), 'over'); assert.equal(await take(s.code, X), 'taken'); assert.equal((await C.adminsOf(db)).size, 0);
   assert.equal(await take((await make(O, 'staff', 'u881003')).code, X), 'ok'); await C.endAdmin(db, X);
   assert.equal(await take(five.code, out1), 'full'); assert.equal(await C.readInvite(db, 'a'.repeat(16), X, await boss()), null);
+});
+
+test('判定器: the pool, what each has together, and who is paid when', { skip: !sql }, async () => {
+  const db = sql!, R = await import('../worker/riddle.ts'), { sendPacket } = await import('../worker/tokens.ts'), { closePacket, LinkTaken } = await import('../worker/core.ts'), { paramsCommitment, seedCommitment } = await import('../web/public/judge/hb/index.mjs');
+  const S = 882000, W = 882900, crowd = Array.from({ length: 12 }, (_, i) => 882001 + i), J = crypto.randomUUID(), K = crypto.randomUUID();
+  for (const u of [S, W, ...crowd]) await upsertUser(db, user(u)); await adjust(db, S, 100_00, 't');
+  const job = async (by = J) => (await R.nextRiddle(db, by))!, trial = async (r: any, uid: number, reply: any) => { assert.ok(r.id, JSON.stringify(r)); const j = await job(); assert.equal(j.id, r.id); assert.equal(await R.riddleDone(db, J, { id: j.id, ...reply }), null); return { j, out: (await R.trialOf(db, uid, r.id))!.result }; };
+
+  // Written: only what passed its tests is there, and each time a new version.
+  const params = [{ key: 'max', label: '最大', type: 'integer', min: 1, max: 1000, default: 100 }, { key: 'answer', label: '答案', type: 'integer', min: 1, max: 1000, revealAtEnd: true }, { key: 'back', label: '后门', type: 'text', reveal: 'never', required: false }];
+  const said = { replies: [{ params, meta: { name: '猜' }, hongbao: { total: { min: 100 } }, network: null, unreadable: [], check: true, setup: true, explain: null }], own: { takes: 'text' }, tests: { runs: [{ name: 'a', passed: true }] } };
+  const draft = (more: any = {}) => R.readDraft({ name: '猜数', about: '', source: 'export function judge() {}', tests: '{}', listed: true, ...more })!;
+  const bad = await trial(await R.deploy(db, W, draft()), W, { ...said, tests: { runs: [{ name: 'a', passed: true }, { name: 'b', passed: false, problem: 'x' }] } }); assert.equal(bad.out.ok, false); assert.equal(bad.out.id, null);
+  const net = await trial(await R.deploy(db, W, draft()), W, { ...said, replies: [{ ...said.replies[0], network: ['http://a.com/', 'https://drip.abnt.it/x'] }] }); assert.match(net.out.problems[0], /只能用 https/);
+  assert.ok('problems' in await R.deploy(db, W, draft({ source: 'import x from "npm"' }))); assert.equal((await trial(await R.deploy(db, W, draft({ dry: true })), W, said)).out.id, null);
+  const made = (await trial(await R.deploy(db, W, draft()), W, said)).out; assert.equal(made.n, 1); assert.equal((await trial(await R.deploy(db, W, draft({ id: made.id })), W, said)).out.n, 2);
+  assert.ok('problems' in await R.deploy(db, S, draft({ id: made.id })), "not somebody else's");
+  const [secret] = await db`insert into referees (author_id, name) values (${W}, 'x') returning id`; await db`insert into referee_versions (referee_id, n, source, tests, decl) select ${secret.id}, 1, source, tests, decl from referee_versions where referee_id = ${made.id} and n = 1`; assert.equal(await R.versionOf(db, secret.id, S), null, 'not in the 广场');
+  const v = (await R.versionOf(db, made.id, S))!; assert.equal(v.n, 2); assert.deepEqual(v.decl.never, ['back']); assert.equal((await R.refereesOf(db, 'all', 'new', 0)).some((x) => x.id === made.id), false, 'not used yet');
+
+  const prep = (total: number, params: unknown) => R.prepare(db, S, v, { title: 't', total, coin: null, params, keys: null }, async (x) => x);
+  // The form: wrong at once, wrong by check(), and ready.
+  assert.deepEqual((await prep(9_00, { max: 5000 }) as any).problems.map((p: any) => p.key), ['max', 'answer']); assert.ok('problems' in await prep(50, { answer: 7 }));
+  assert.equal((await trial(await prep(9_00, { answer: 7 }), S, { replies: [{ answer: [{ key: 'answer', message: 'no' }] }, { answer: null }] })).out.problems[0].message, 'no');
+  const send = async (total = 9_00, more: any = {}, p: any = { answer: 7, back: 'zz' }) => {
+    const o: any = await prep(total, p), { j, out } = await trial(o, S, { replies: [{ answer: [] }, { answer: { state: { n: 0 }, view: { summary: 'go' } } }] }); assert.equal(out.ok, true); assert.equal(JSON.stringify(out).includes('state'), false); assert.equal(j.asks[1].setup.params.answer, 7);
+    const m: any = await sendPacket(db, { senderId: S, kind: 'riddle', title: 't', total, count: 1, passwords: [], public: true, openAt: null, ttlHours: 1, tokensOk: false, ...more }, { make: (t, x) => R.openRiddle(t, x, o.id, '', 0) }); assert.ok(m.ok, JSON.stringify(m));
+    const [q] = await db`select p.id, r.* from packets p join riddles r on r.packet_id = p.id where p.code = ${m.code}`; await assert.rejects(sendPacket(db, { senderId: S, kind: 'riddle', title: 't', total, count: 1, passwords: [], public: true, openAt: null, ttlHours: 1 }, { make: (t, x) => R.openRiddle(t, x, o.id, '', 0) }), R.Late, 'only once'); return { code: m.code as string, id: q.id as string, q };
+  };
+  const one = await send(), { code } = one; assert.equal(one.q.seal, paramsCommitment({ answer: 7 }, one.q.salt)); assert.equal(one.q.seed_seal, seedCommitment(one.id, one.q.seed)); assert.equal((await grab(db, code, crowd[0])).ok, false);
+  assert.deepEqual(R.sortParams(v.decl, JSON.parse(one.q.params)), { shown: { max: 100 }, later: { answer: 7 }, never: { back: 'zz' } });
+
+  // Everybody hands in at once, each twice: one of each waits, and only one of this 红包 is out at any moment.
+  const h = await Promise.all(crowd.flatMap((u) => [1, 2].map(() => R.hand(db, code, u, ` a\n${u} `, null)))); assert.equal(h.filter((x) => x.ok).length, 12); assert.ok(h.filter((x) => !x.ok).every((x: any) => x.reason === 'waiting'));
+  const got = (await Promise.all(Array.from({ length: 8 }, (_, i) => R.nextRiddle(db, i % 2 ? J : K)))).filter(Boolean); assert.equal(got.length, 1);
+  let j = got[0]!, by = (await db`select judge_id from tries where id = ${j.id}`)[0].judge_id, seen = 0; assert.equal(await R.riddleDone(db, by === J ? K : J, { id: j.id, replies: [{ verdict: {} }] }), null, 'not its own');
+  for (;;) {
+    const s = j.asks[0].submission; assert.equal(s.state.n, seen, 'nothing lost between them'); assert.equal(s.hongbao.unclaimed, 9_00 - seen * 50); assert.match(s.input, /^a \d+$/); seen++;
+    const twice = await Promise.all([1, 2, 3].map(() => R.riddleDone(db, by, { id: j.id, replies: [{ verdict: { add: 50, state: { n: seen }, message: 'ok', announce: 'hi', player: { state: seen } } }] }))); assert.equal(twice.filter(Boolean).length, 1); assert.deepEqual(twice.find(Boolean)!.paid, []);
+    const n = await R.nextRiddle(db, by); if (!n) break; j = n;
+  }
+  assert.equal(seen, 12); assert.equal(await balanceOf(db, crowd[0]), 0, 'nobody is paid before they are settled');
+  const play = async (c: string, u: number, verdict: any, b: any = { replies: [{ verdict }] }) => { const x = await R.hand(db, c, u, 'x', null); assert.ok(x.ok, JSON.stringify(x)); const y = await job(); return { ask: y.asks[0].submission, r: (await R.riddleDone(db, J, { id: y.id, ...b }))! }; };
+  // Settled with what they have, then never again; another one at the table loses and is settled too.
+  const a = await play(code, crowd[0], { add: 100, settle: true, others: [{ id: crowd[1], add: -9999 }, { id: crowd[2], add: 25, settle: true }] }); assert.equal(a.ask.player.pending, 50); assert.equal(a.ask.user.attempts, 1); assert.deepEqual(a.r.paid.sort((x, y) => x.id - y.id), [{ id: crowd[0], amount: 1_50 }, { id: crowd[2], amount: 75 }]);
+  assert.equal(await balanceOf(db, crowd[0]), 1_50); assert.deepEqual(await R.hand(db, code, crowd[0], 'x', null), { ok: false, reason: 'already' }); assert.equal(a.r.news!.unclaimed, 9_00 - 600 - 100 + 50 - 25);
+  const c1 = await play(code, crowd[3], {}); assert.deepEqual(c1.ask.claims.map((x: any) => x.amount).sort(), [1_50, 75]); assert.equal(c1.ask.hongbao.remaining, 9_00 - 2_25);
+  // Wrong answers of the code change nothing, and five in a row stop it.
+  for (const b of [{ err: 'boom' }, { replies: [{ error: { kind: 'threw', detail: 'x' } }] }, { replies: [{ verdict: { add: 1.5 } }] }, { replies: [{ verdict: { add: 5, others: [{ id: 5, add: 1 }] } }] }]) await play(code, crowd[4], null, b);
+  assert.equal((await db`select pending from players where packet_id = ${one.id} and user_id = ${crowd[4]}`)[0].pending, '50'); await play(code, crowd[4], {}); assert.equal((await db`select fails from riddles where packet_id = ${one.id}`)[0].fails, 0);
+  // More than there is: they get what is left, that is the end, and everybody else has theirs too.
+  const end = await play(code, crowd[5], { add: 99_00 }); assert.equal(end.r.over, true); const took = await db`select taker_id, amount from shares where packet_id = ${one.id}`; assert.equal(took.reduce((n, x) => n + Number(x.amount), 0), 9_00); assert.ok(took.every((x) => x.taker_id)); assert.equal(await balanceOf(db, crowd[6]), 50);
+  assert.deepEqual(await R.hand(db, code, S, 'x', null), { ok: false, reason: 'expired' }); await ledgerOk(db); assert.equal((await R.refereesOf(db, 'all', 'top', 0)).find((x) => x.id === made.id)!.used, 1);
+
+  // Who may not: the author with somebody else's money, the blocked; the sender may, for nothing.
+  const two = await send(4_00), was = await balanceOf(db, S); assert.deepEqual(await R.hand(db, two.code, W, 'x', null), { ok: false, reason: 'author' }); assert.deepEqual(await R.hand(db, two.code, crowd[2], 'x', 'py'), { ok: false, reason: 'bad_input' }); assert.deepEqual(await R.hand(db, two.code, crowd[2], 'x'.repeat(201), null), { ok: false, reason: 'bad_input' });
+  await block(db, S, `u${crowd[2]}`); assert.deepEqual(await R.hand(db, two.code, crowd[2], 'x', null), { ok: false, reason: 'blocked' }); await unblock(db, S, crowd[2]);
+  await play(two.code, S, { add: 3_00, settle: true }); assert.equal(await balanceOf(db, S), was); await play(two.code, crowd[8], { add: 1_00 }); await play(two.code, crowd[9], { add: 1_00 }); await ban(db, crowd[9], 't');
+  // Ended early: what they have is theirs, the banned one's and the rest go back.
+  const b8 = await balanceOf(db, crowd[8]); assert.equal(await closePacket(db, two.code, S), 'ok'); assert.equal(await balanceOf(db, crowd[8]), b8 + 1_00); assert.equal(await balanceOf(db, S), was + 3_00); await ledgerOk(db);
+
+  // Its time is up while one is looked at: that one still counts.
+  const three = await send(2_00); assert.ok((await R.hand(db, three.code, crowd[3], 'in time', null)).ok); assert.equal(await closePacket(db, three.code, S), 'entered'); const l = await job(); await db`update packets set expires_at = now() - interval '1 second' where id = ${three.id}`; await refundExpired(db);
+  assert.equal((await db`select refunded_at from packets where id = ${three.id}`)[0].refunded_at, null); const b3 = await balanceOf(db, crowd[3]); await R.riddleDone(db, J, { id: l.id, replies: [{ verdict: { add: 30, state: 'a\0b' } }] }); await refundExpired(db); assert.equal(await balanceOf(db, crowd[3]), b3 + 30); assert.ok((await db`select refunded_at from packets where id = ${three.id}`)[0].refunded_at);
+  // No machine comes back: given out three times, then given up. After a day the 红包 ends all the same.
+  const four = await send(1_00); await R.hand(db, four.code, crowd[0], 'x', null); for (let i = 0; i < 3; i++) { assert.ok(await R.nextRiddle(db, J)); await db`update tries set leased_at = now() - interval '9 minutes' where state = 'running'`; }
+  assert.equal(await R.nextRiddle(db, J), null); assert.equal((await db`select why from tries where packet_id = ${four.id}`)[0].why, 'broke'); for (let i = 0; i < 5; i++) await play(four.code, crowd[1], null, { err: 'boom' }); assert.deepEqual(await R.hand(db, four.code, crowd[1], 'x', null), { ok: false, reason: 'broken' });
+  const b0 = await balanceOf(db, S); await db`update packets set expires_at = now() - interval '25 hours' where id = ${four.id}`; await refundExpired(db); assert.equal(await balanceOf(db, S), b0 + 1_00);
+  assert.equal((await send(1_00, { link: 'mylink' })).code, 'mylink'); const b1 = await balanceOf(db, S); await assert.rejects(send(1_00, { link: 'mylink' }), LinkTaken); assert.equal(await balanceOf(db, S), b1);
+  // The end by the code, with many paid in one go, while others end it too.
+  const six = await send(6_00); for (const u of crowd.slice(0, 6)) await play(six.code, u, { add: 50 }); assert.ok((await R.hand(db, six.code, crowd[6], 'x', null)).ok); const f = await job(); await db`update packets set expires_at = now() where id = ${six.id}`; await Promise.all([R.riddleDone(db, J, { id: f.id, replies: [{ verdict: { add: 10, end: true } }] }), refundExpired(db), refundExpired(db)]); await refundExpired(db);
+  assert.equal((await db`select sum(amount)::int as n from shares where packet_id = ${six.id} and taker_id is not null`)[0].n, 3_10); await ledgerOk(db);
+});
+
+test('比代码, as it is: who solves it first, less what was wrong before', { skip: !sql }, async () => {
+  const db = sql!, C = await import('../worker/contest.ts'), { sendPacket } = await import('../worker/tokens.ts');
+  const S = 883000, [A, B, D] = [883001, 883002, 883003], J = crypto.randomUUID(); for (const u of [S, A, B, D]) await upsertUser(db, user(u)); await adjust(db, S, 100_00, 't');
+  await db`update entries set state = 'done', why = 'broke' where state <> 'done'`;
+  const m: any = await sendPacket(db, { senderId: S, kind: 'code', title: 't', total: 6_00, count: 3, passwords: [], public: true, openAt: null, ttlHours: 1, tokensOk: false }, { make: (t, p) => C.createContest(t, p, { statement: 's', tests: JSON.stringify([{ in: '1', out: '1', show: true }]), score: 'first', ms: 1000 }, false, 0) });
+  assert.ok(m.ok); const [p] = await db`select id from packets where code = ${m.code}`; await db`update packets set open_at = now() - interval '30 minutes' where id = ${p.id}`;
+  const go = async (u: number, min: number, why: string | null) => { const e: any = await C.enter(db, m.code, u, 'py', 'x'); assert.ok(e.ok, JSON.stringify(e)); assert.equal(await C.nextEntry(db, J, false, false), null, 'an old machine is not given it'); const n = (await C.nextEntry(db, J, false, true))!; assert.equal(n.ms, 1000); await C.entryDone(db, J, { id: n.id, passed: why ? 0 : 1, why, ms: 12 }); await db`update entries set created_at = now() - make_interval(mins => ${30 - min}) where id = ${e.id}`; };
+  await go(A, 5, 'wrong'); await go(A, 6, 'compile'); await go(A, 10, null); await go(A, 20, 'wrong'); await go(A, 25, null); await go(B, 25, null); await go(D, 26, 'time');
+  // A: 10 minutes and one fine of 20; compiling wrong costs nothing, and neither does what comes after. B: 25.
+  assert.deepEqual((await C.boardOf(db, p.id)).map((r) => [Number(r.user_id), Math.round(Number(r.points) / 60), r.wrong]), [[B, 25, 0], [A, 30, 1]]);
+  await db`update packets set expires_at = now() where id = ${p.id}`; await C.settleContests(db, m.code); assert.equal(await balanceOf(db, B), 3_00); assert.equal(await balanceOf(db, A), 2_00); await ledgerOk(db);
+});
+
+test('余额容器: only its key tells, short and lost each write one letter', { skip: !sql }, async () => {
+  const db = sql!;
+  const { centsOf, dropPurse, newPurseKey, purseOf, tell } = await import('../worker/purse.ts');
+  const { reserve } = await import('../worker/credit.ts');
+  const { writeLetters } = await import('../worker/letters.ts');
+  for (const [v, n] of [['12.34', 1234], [0.1, 10], ['-3', -300], ['1e5', null], ['', null], [null, null], ['NaN', null], ['9999999999', null], [{}, null]] as const) assert.equal(centsOf(v), n, String(v));
+  await upsertUser(db, user(9100));
+  await db`update users set mail_enc = 'a+9100@privaterelay.linux.do' where id = 9100`;
+  const me = (u: number) => u === 9100, say = (key: string, body: unknown) => tell(db, `Bearer ${key}`, body, me);
+  const letters = async () => { await writeLetters(db, 'https://x'); return (await db`select key, title from letters where user_id = 9100 order by id`).map((l) => l.key.split(':')[0]); };
+  assert.equal(await purseOf(db, 9100), null);
+  const old = await newPurseKey(db, 9100), key = await newPurseKey(db, 9100);
+  assert.deepEqual([(await purseOf(db, 9100))!.trouble, (await purseOf(db, 9100))!.free], [null, null], 'waits for the first word');
+  assert.equal(await say(old, { state: 'ok', available: '1', soon: '0' }), 'key', 'a new key ends the old one');
+  assert.equal(await tell(db, undefined, {}, me), 'key'); assert.equal(await tell(db, `Bearer ${key}`, { state: 'ok' }, () => false), 'key', 'not the owner any more');
+  for (const bad of [null, {}, { state: 'x' }, { state: 'ok' }, { state: 'ok', available: 'a', soon: '0' }]) assert.equal(await say(key, bad), 'input');
+
+  const keep = await reserve(db), all = formatAmount(keep.total + 5_00);
+  assert.equal(await say(key, { state: 'ok', available: all, soon: '0.00' }), 'ok');
+  let p = (await purseOf(db, 9100))!;
+  assert.deepEqual([p.free, p.short, p.trouble, p.available], [formatAmount(Math.min(keep.total + 5_00 - keep.available, 5_00)), false, null, all]);
+  assert.deepEqual(await letters(), []);
+  // Short: not at the first look, once when it stays so.
+  const short = { state: 'ok', available: formatAmount(keep.total - 2_00), soon: '0' };
+  await say(key, short); assert.ok((await purseOf(db, 9100))!.short); assert.deepEqual(await letters(), []);
+  await db`update purses set short_since = now() - interval '5 minutes'`;
+  await say(key, short); assert.deepEqual(await letters(), ['purse-short']); await say(key, short); assert.deepEqual(await letters(), ['purse-short']);
+  await say(key, { state: 'ok', available: all, soon: 0 }); assert.equal((await db`select short_since from purses`)[0].short_since, null);
+  // The login ran out: a word at once in the 后台, a letter after a while, one.
+  await say(key, { state: 'login' }); p = (await purseOf(db, 9100))!; assert.deepEqual([p.trouble, p.available], ['login', all], 'the last balance stays');
+  assert.deepEqual(await letters(), ['purse-short']);
+  await db`update purses set read_at = now() - interval '25 minutes'`;
+  assert.deepEqual(await letters(), ['purse-short', 'purse-lost']); assert.deepEqual(await letters(), ['purse-short', 'purse-lost']);
+  // Credit down: not before two hours. Silence: whatever it said last.
+  await db`update purses set state = 'down', read_at = now() - interval '26 minutes'`; assert.equal((await letters()).length, 2);
+  await db`update purses set state = 'ok', heard_at = now() - interval '27 minutes', read_at = now() - interval '27 minutes'`;
+  assert.equal((await purseOf(db, 9100))!.trouble, 'silent'); assert.equal((await letters()).length, 3);
+  await dropPurse(db, 9100); assert.equal((await letters()).length, 3); assert.equal(await say(key, short), 'key');
+});
+
+test('判定器, wider: 联网 with 密钥 and token, link params, 加注', { skip: !sql }, async () => {
+  const db = sql!, R = await import('../worker/riddle.ts'), N = await import('../worker/net.ts'), { raise, raisesOf } = await import('../worker/raise.ts'), { sendPacket } = await import('../worker/tokens.ts'), { closePacket } = await import('../worker/core.ts');
+  const S = 887000, W = 887900, [a, b2, c3] = [887001, 887002, 887003], J = crypto.randomUUID(), K = crypto.randomUUID(), seal = async (x: string) => `sealed ${x}`, open = async (x: string) => x.slice(7), O = 'https://drip.test';
+  for (const u of [S, W, a, b2, c3]) { await upsertUser(db, user(u)); await adjust(db, u, 50_00, 't'); }
+  const trial = async (r: any, uid: number, reply: any) => { assert.ok(r.id, JSON.stringify(r)); const j = (await R.nextRiddle(db, J))!; await R.riddleDone(db, J, { id: j.id, ...reply }); return { j, out: (await R.trialOf(db, uid, r.id))!.result }; };
+  const params = [{ key: 'at', label: '地址', type: 'url' }, { key: 'k', label: '钥匙', type: 'key', to: { param: 'at' } }], network = [{ url: 'https://api.a.com/v1/', token: true }, { param: 'at' }, 'https://plain.b.com/'];
+  const said = (more: any = {}) => ({ replies: [{ params, meta: { name: '网', page: 'https://game.a.com/x', raise: true, points: true }, hongbao: null, network, unreadable: [], check: null, setup: null, explain: null, ...more }], own: { takes: 'text' }, tests: { runs: [{ name: 'a', passed: true }] } });
+  const draft = R.readDraft({ name: '网', source: 'def judge(s, tools): pass', lang: 'py', tests: '{}', listed: true })!;
+  assert.match((await trial(await R.deploy(db, W, draft), W, said({ network: null }))).out.problems[0], /密钥/); assert.match((await trial(await R.deploy(db, W, draft), W, said({ network: [...network.slice(0, 2), 'https://credit.linux.do/'] }))).out.problems.join(), /linux\.do/);
+  const { out: made, j: dj } = await trial(await R.deploy(db, W, draft), W, said()); assert.ok(made.id, JSON.stringify(made)); assert.equal(dj.lang, 'py'); const v = (await R.versionOf(db, made.id, S))!; assert.equal(v.lang, 'py');
+
+  // The 密钥 is not among what the code gets, and is asked for.
+  const x = (keys: unknown, more: any = {}) => ({ title: 't', total: 10_00, coin: null, params: { at: 'https://Mine.example.com/api' }, keys, ...more });
+  assert.deepEqual((await R.prepare(db, S, v, x({}), seal) as any).problems.map((p: any) => p.key), ['k']); assert.equal((await R.prepare(db, S, v, x({ k: 'a' }, { params: { at: 'https://m.com/', k: 'a' } }), seal) as any).problems[0].key, 'k');
+  const send = async () => { const o: any = await R.prepare(db, S, v, x({ k: 'SECRET' }), seal), { j, out } = await trial(o, S, { replies: [{ answer: [] }, { answer: null }] }); assert.equal(out.ok, true); assert.equal(JSON.stringify(j).includes('SECRET'), false);
+    const m: any = await sendPacket(db, { senderId: S, kind: 'riddle', title: 't', total: 10_00, count: 1, passwords: [], public: true, openAt: null, ttlHours: 1 }, { make: (t, p) => R.openRiddle(t, p, o.id, '', 0, null, true) }); assert.ok(m.ok); return { code: m.code as string, id: (await db`select id from packets where code = ${m.code}`)[0].id as string }; };
+  const one = await send(); assert.equal((await db`select site, vault from riddles where packet_id = ${one.id}`)[0].site, 'https://game.a.com/x');
+
+  // Only hands of its own take it; what it asks is held to the list, counted, and dressed here.
+  assert.ok((await R.hand(db, one.code, a, 'hi', null, 'from_9')).ok); assert.equal(await R.nextRiddle(db, J), null); const j = (await R.nextRiddle(db, J, true))!;
+  assert.equal(j.asks[0].submission.param, 'from_9'); assert.deepEqual(j.asks[0].network, { list: ['https://api.a.com/v1/', 'https://mine.example.com/api/', 'https://plain.b.com/'], mode: 'live' }); assert.equal(JSON.stringify(j).includes('SECRET'), false);
+  const seen: { url: string; h: Headers; init: any }[] = []; let answer = () => new Response('{"ok":1}', { status: 201, headers: { 'set-cookie': 'a=b', 'x-y': '1' } });
+  const f = (async (url: string, init: any) => { seen.push({ url, h: init.headers, init }); return answer(); }) as unknown as typeof fetch, ask = (url: string, more: any = {}, by = J, id = j.id) => N.askFor(db, by, { id, method: 'GET', url, headers: [['accept', 'x'], ['cookie', 'c=1']], ...more }, { secret: 's3', origin: O, open }, f) as Promise<any>;
+  assert.equal(await ask('https://plain.b.com/', {}, K), null, 'another machine'); assert.equal(await ask('https://plain.b.com/', {}, J, crypto.randomUUID()), null);
+  const r1 = await ask('https://mine.example.com/api/x?q=1', { method: 'POST', body: Buffer.from('hey').toString('base64') }); assert.equal(r1.status, 201); assert.equal(Buffer.from(r1.body, 'base64').toString(), '{"ok":1}'); assert.equal(r1.headers.some(([k]: any) => k === 'set-cookie'), false);
+  assert.equal(seen[0].h.get('authorization'), 'Bearer SECRET'); assert.equal(seen[0].h.get('x-hb-hongbao'), one.code); assert.equal(seen[0].init.redirect, 'manual'); assert.equal(Buffer.from(seen[0].init.body).toString(), 'hey');
+  // The token: signed, for that site only, and not to be mistaken for a viewer's.
+  const [h, body, sig] = seen[0].h.get('x-hb-token')!.split('.'), claims = JSON.parse(Buffer.from(body, 'base64url').toString()), { keys: [pub] } = await N.publicKeys('s3'); assert.deepEqual([claims.iss, claims.aud, claims.hongbao, claims.sender, claims.judge, claims.exp - claims.iat], [`${O}/judge`, 'https://mine.example.com', one.code, String(S), made.id, 60]);
+  const k = await crypto.subtle.importKey('jwk', pub as any, { name: 'ECDSA', namedCurve: 'P-256' }, false, ['verify']); assert.ok(await crypto.subtle.verify({ name: 'ECDSA', hash: 'SHA-256' }, k, Buffer.from(sig, 'base64url'), Buffer.from(`${h}.${body}`))); assert.equal(JSON.parse(Buffer.from(h, 'base64url').toString()).kid, pub.kid); assert.notEqual((await N.publicKeys('s4')).keys[0].kid, pub.kid);
+  await ask('https://plain.b.com/'); assert.equal(seen[1].h.get('authorization'), null); assert.equal(seen[1].h.get('x-hb-token'), null);
+  assert.match((await ask('https://evil.com/')).refused, /白名单/); assert.equal(seen.length, 2); assert.match((await ask('https://plain.b.com/')).refused, /3 个请求/, 'a refused one counts too');
+  await db`update tries set asked = 0 where id = ${j.id}`; answer = () => new Response('x'.repeat(70_000)); assert.match((await ask('https://plain.b.com/')).refused, /超过/); answer = () => { throw new Error('dns'); }; assert.match((await ask('https://plain.b.com/')).refused, /连不上/); assert.match((await ask('https://plain.b.com/', { headers: [['X-Hb-Token', 'fake']] })).refused, /不能设/);
+  // It says which link this person shares; the next one comes by it.
+  await R.riddleDone(db, J, { id: j.id, replies: [{ verdict: { add: 100, player: { param: 'u-1' } } }] }); assert.equal((await db`select param from players where packet_id = ${one.id}`)[0].param, 'u-1'); assert.equal(await ask('https://plain.b.com/'), null, 'over');
+
+  // 加注: the pool grows, once for each request, and the code hears of it.
+  const held = async () => 0, add = (u: number, n: number, q: string, code = one.code) => raise(db, code, u, n, q, held);
+  const many = await Promise.all([1, 2, 3].map(() => add(b2, 5_00, 'req-1'))); assert.ok(many.every((m) => m.ok && m.total === 15_00)); assert.equal(await balanceOf(db, b2), 45_00); assert.deepEqual(await add(b2, 6_00, 'req-1'), { ok: false, reason: 'conflict' }); assert.deepEqual(await add(b2, 99_00, 'req-2'), { ok: false, reason: 'balance' });
+  await db`update riddles set open_raise = false where packet_id = ${one.id}`; assert.deepEqual(await add(b2, 1_00, 'req-3'), { ok: false, reason: 'closed' }); assert.ok((await add(S, 2_00, 'req-4')).ok); assert.equal((await raisesOf(db, one.id)).raised, 7_00);
+  await R.hand(db, one.code, c3, 'x', null); const j2 = (await R.nextRiddle(db, J, true))!; assert.deepEqual([j2.asks[0].submission.hongbao.total, j2.asks[0].submission.hongbao.raised, j2.asks[0].submission.hongbao.unclaimed], [17_00, 7_00, 16_00]); await R.riddleDone(db, J, { id: j2.id, replies: [{ verdict: { add: 6_00, settle: true } }] });
+  // What nobody won goes to the sender, what others added too. The 密钥 is gone.
+  const was = await balanceOf(db, S); assert.equal(await closePacket(db, one.code, S), 'ok'); assert.equal(await balanceOf(db, S), was + 10_00); await ledgerOk(db); assert.deepEqual(await add(S, 1_00, 'req-5'), { ok: false, reason: 'expired' }); assert.equal((await db`select vault from riddles where packet_id = ${one.id}`)[0].vault, null);
+});
+
+test('三方积分: whole steps only, paid once, and what happens when it cannot be paid', { skip: !sql }, async () => {
+  const db = sql!, P = await import('../worker/points.ts'), L = await import('../worker/ldc.ts'), R = await import('../worker/riddle.ts'), { sendPacket } = await import('../worker/tokens.ts');
+  const { shownAmount } = P; assert.deepEqual([shownAmount(12345), shownAmount(30000, { currency: 'points', step: 100 }), shownAmount(-1250, { currency: 'points', step: 10 }), shownAmount(5, { currency: 'points', step: 5 })], ['123.45', '300', '-12.5', '0.05']);
+  for (const [u, w] of [['https://a.com/hb/', 'https://a.com/hb'], ['http://a.com', null], ['https://1.2.3.4/', null], ['https://localhost/', null], ['https://x.linux.do/', null], ['https://drip.test/', null], ['https://a.com:8443/', null], ['https://a.com/?x', null]] as const) assert.equal(P.readUrl(u, 'drip.test'), w, u);
+  // Another site, which keeps to the protocol.
+  const S = 884000, [a, b, c, d] = [884001, 884002, 884003, 884004], at = new Map<number, number>([[S, 100_000], [a, 0], [b, 0]]), did = new Map<string, any>(); let mood = '', calls = 0;
+  const site = (step: number) => (async (url: string, init: any) => {
+    calls++; const q = JSON.parse(init.body), say = (x: object) => new Response(JSON.stringify(x));
+    if (mood === 'dead') throw new Error('net'); if (init.headers.Authorization !== 'Bearer good') return say({ result: 'key_invalid' });
+    if (url.endsWith('/balance')) return say({ result: 'ok', account: { id: S, username: 'boss' }, available: String(at.get(S)) });
+    const old = did.get(q.out_trade_no); if (url.endsWith('/query')) return say(old ?? { result: 'not_found' });
+    if (old) return say(old.amount === q.amount && old.to.id === q.to.id ? old : { result: 'conflict' }); if (Number(q.amount) % step) return say({ result: 'bad_request' }); if (!at.has(q.to.id)) return say({ result: 'no_recipient' }); if (at.get(S)! < Number(q.amount)) return say({ result: 'insufficient' });
+    at.set(S, at.get(S)! - Number(q.amount)); at.set(q.to.id, at.get(q.to.id)! + Number(q.amount)); const x = { result: 'ok', trade_no: `t${did.size}`, amount: q.amount, to: { id: q.to.id } }; did.set(q.out_trade_no, x);
+    if (mood === 'mute') throw new Error('lost'); return say(x); }) as unknown as typeof fetch;
+  const steps = await P.testPoints('https://a.com/hb', 'good', 100, a, site(100)); assert.ok(steps.every((s) => s.ok) && steps.length === 13, JSON.stringify(steps.filter((s) => !s.ok))); assert.equal(at.get(a), 100); at.set(a, 0); at.set(S, 100_000);
+  assert.equal((await P.testPoints('https://a.com/hb', 'bad', 100, a, site(100))).at(-1)!.ok, false);
+
+  for (const u of [S, a, b, c, d]) await upsertUser(db, user(u));
+  const [p] = await db`insert into points (name, unit, step, url, added_by, on_) values ('星星', '星', 100, 'https://a.com/hb', ${S}, true) returning id`, coin = (await P.pointsOf(db, p.id))!;
+  const base = { senderId: S, kind: 'lucky' as const, title: 'x', total: 10_00, count: 3, passwords: [], public: true, openAt: null, ttlHours: 1 }, open = async (x: string) => x, f = site(100);
+  assert.equal(await L.createLdcPacket(db, base, coin), null, 'no key yet'); await db`insert into points_keys (user_id, points_id, key_enc, account) values (${S}, ${p.id}, 'good', 'boss')`;
+  const one = (await L.createLdcPacket(db, base, coin))!; assert.ok((await db`select amount from shares where packet_id = ${one.id}`).every((s) => Number(s.amount) % 100 === 0)); assert.equal(await P.promised(db, S, p.id), 10_00); assert.equal(await balanceOf(db, S), 0);
+  const take = async (u: number) => { const r = await L.grabLdc(db, one.code, u); assert.ok(r.ok, JSON.stringify(r)); return { r, pay: await L.payPoints(db, r.url!, 'good', { id: r.payout, userId: u, username: 'u', amount: r.amount, title: r.title, keep: false }, f) }; };
+  const g = await take(a); assert.equal(g.pay.status, 'done'); assert.equal(at.get(a), g.r.amount);
+  // Nobody there: the share is free again.
+  assert.equal((await take(c)).pay.status, 'void'); assert.equal((await db`select count(*)::int as n from shares where packet_id = ${one.id} and taker_id is null`)[0].n, 2);
+  // The answer was lost: asked again with the same number, it is not paid twice.
+  mood = 'mute'; const h = await take(b); assert.equal(h.pay.status, 'done', 'the query finds it'); assert.equal(at.get(b), h.r.amount); mood = 'dead'; at.set(c, 0); const w = await take(c); assert.equal(w.pay.status, 'pending'); mood = '';
+  await L.retryPayouts(db, open, { packetId: one.id, limit: 9, waitSeconds: 0 }, f); assert.equal(at.get(c), w.r.amount); assert.equal(at.get(S), 100_000 - 10_00);
+
+  // A 判定器 counts in whole points; what it gives is paid there. Whoever has no account keeps it until they do.
+  const J = crypto.randomUUID(), trial = async (r: any, uid: number, reply: any) => { assert.ok(r.id, JSON.stringify(r)); const j = (await R.nextRiddle(db, J))!; await R.riddleDone(db, J, { id: j.id, ...reply }); return { j, out: (await R.trialOf(db, uid, r.id))!.result }; };
+  const made = (await trial(await R.deploy(db, S, R.readDraft({ name: '积', source: 'export function judge() {}', tests: '{}' })!), S, { replies: [{ params: null, meta: { name: '积', points: true }, hongbao: null, network: null, unreadable: [] }], own: {}, tests: { runs: [{ name: 'a', passed: true }] } })).out, v = (await R.versionOf(db, made.id, S))!, seal = async (x: string) => x;
+  const x = { title: 't', total: 20_00, coin, params: {}, keys: null }; assert.match((await R.prepare(db, S, v, { ...x, total: 20_50 }, seal) as any).problems[0].message, /整数倍/); assert.match((await R.prepare(db, S, { ...v, decl: { ...v.decl, points: false } }, x, seal) as any).problems[0].message, /不能发三方积分/);
+  const o: any = await R.prepare(db, S, v, x, seal), { j: jo } = await trial(o, S, { replies: [{ answer: [] }, { answer: null }] }); assert.deepEqual([jo.asks[1].setup.hongbao.total, jo.asks[1].setup.hongbao.step, jo.asks[1].setup.hongbao.unit], [20, '1', '星']);
+  const m: any = await sendPacket(db, { ...base, kind: 'riddle', title: 't', total: 20_00, count: 1 }, { make: (t, q) => R.openRiddle(t, q, o.id, '', 0, coin) }), [q] = await db`select id from packets where code = ${m.code}`;
+  const play = async (u: number, verdict: any) => { assert.ok((await R.hand(db, m.code, u, 'x', null)).ok); const j = (await R.nextRiddle(db, J))!; return { s: j.asks[0].submission, r: (await R.riddleDone(db, J, { id: j.id, replies: [{ verdict }] }))! }; }, before = at.get(a)!;
+  const y = await play(a, { add: 7, settle: true }); assert.equal(y.s.hongbao.total, 20); assert.equal(y.r.owed, q.id); assert.equal(y.r.news!.unclaimed, 13_00); assert.deepEqual(y.r.paid, [{ id: a, amount: 7_00 }]); assert.equal(await balanceOf(db, a), 0);
+  await Promise.all([1, 2, 3].map(() => L.retryPayouts(db, open, { packetId: q.id, limit: 9, waitSeconds: 0 }, f))); assert.equal(at.get(a), before + 7_00, 'once');
+  const z = await play(d, { add: 3, settle: true }); assert.equal(z.s.claims[0].amount, 7); await L.retryPayouts(db, open, { packetId: q.id, limit: 9, waitSeconds: 0 }, f); const st = async () => (await db`select o.status, p.paused from payouts o join packets p on p.id = o.packet_id where o.packet_id = ${q.id} and o.user_id = ${d}`)[0]; assert.deepEqual({ ...(await st()) }, { status: 'failed', paused: null });
+  at.set(d, 0); await L.retryPayouts(db, open, { packetId: q.id, userId: d, limit: 1, waitSeconds: 0 }, f); assert.equal((await st()).status, 'done'); assert.equal(at.get(d), 3_00);
+  // The sender has nothing left there: it stops, and goes on once there is something.
+  at.set(S, 0); await play(b, { add: 5, settle: true }); await L.retryPayouts(db, open, { packetId: q.id, limit: 9, waitSeconds: 0 }, f); assert.deepEqual(await R.hand(db, m.code, c, 'x', null), { ok: false, reason: 'paused' }); at.set(S, 50_00); await L.retryPayouts(db, open, { packetId: q.id, limit: 9, waitSeconds: 0 }, f); assert.ok((await R.hand(db, m.code, c, 'x', null)).ok);
+  await db`update tries set state = 'done' where packet_id = ${q.id}`; const s0 = await balanceOf(db, S); await db`update packets set expires_at = now() where id = ${q.id}`; await refundExpired(db); assert.equal(await balanceOf(db, S), s0, 'nothing comes back: nothing was taken'); await ledgerOk(db); assert.ok(calls > 20);
+});
+
+test('随机立减: says why there was none, and counts with the card and a 转入 too', { skip: !sql }, async () => {
+  const db = sql!, { room, readPromo, usualDevice } = await import('../worker/promo.ts'), { payOrder } = await import('../worker/open.ts');
+  const [boss, shop, a, b] = [885000, 885001, 885002, 885003]; for (const u of [boss, shop, a, b]) { await upsertUser(db, user(u)); await adjust(db, u, 100_00, 't'); await db`insert into devices (id, user_id, browser, system, browser_id, fp, hw, net, expires_at) values (${`d${u}`}, ${u}, 'Chrome', 'Mac', ${`b${u}`}, ${`f${u}`}, ${`h${u}`}, ${`n${u}`}, now() + interval '1 day')`; }
+  await db`insert into pay_apps (pid, owner_id, name, home_url, notify_url, return_url, secret_enc, promo) values ('p885', ${shop}, '店', 'https://n.test/', 'https://n.test/n', 'https://n.test/b', 's', true)`; await db`update pay_orders set off = 0`; await db`update promo set payer_id = ${boss}, days = '{1,2,3,4,5,6,7}', min_off = 1, max_off = 200, min_order = 100, day_total = 10000, shop_total = 10000`;
+  const say = async (u: number, amount = 10_00) => ((await room(db, await readPromo(db), { pid: 'p885', owner: shop, amount }, u, `d${u}`)) as any), order = async (id: string) => db`insert into pay_orders (id, pid, out_trade_no, name, amount, notify_url, return_url, expires_at) values (${id}, 'p885', ${id}, 'x', 1000, 'https://n.test/n', 'https://n.test/b', now() + interval '1 hour')`;
+  assert.deepEqual([(await say(boss)).say, (await say(shop)).say, (await say(a, 50)).say, (await say(a)).ok], ['sponsor', 'seller', 'small', true]);
+  // Nothing is said to somebody who looks like cheating.
+  await db`update devices set browser_id = ${`b${shop}`} where user_id = ${b}`; assert.deepEqual(await say(b), { ok: false, why: 'own' });
+  assert.equal(await usualDevice(db, a), `d${a}`); assert.equal(await usualDevice(db, 1), null); await order('o885a'); assert.equal(await payOrder(db, 'o885a', a, await usualDevice(db, a), () => 50), 'ok'); assert.equal((await say(a)).say, 'had'); await order('o885b'); await payOrder(db, 'o885b', boss, `d${boss}`); assert.deepEqual({ ...(await db`select off, off_say from pay_orders where id = 'o885b'`)[0] }, { off: '0', off_say: 'sponsor' });
+  await db`update promo set day_total = 50`; await db`update devices set browser_id = 'other' where user_id = ${b}`; assert.equal((await say(b)).say, 'spent'); await db`update promo set payer_id = null`; assert.deepEqual(await say(a), { ok: false }); await ledgerOk(db);
+});
+
+test('争议追踪 through a 红包 that others added to', { skip: !sql }, async () => {
+  const db = sql!, { traceDisputes } = await import('../worker/trace.ts'), [S, bad, x, y] = [886000, 886001, 886002, 886003]; for (const u of [S, bad, x, y]) await upsertUser(db, user(u)); await adjust(db, S, 10_00, 't');
+  // `bad` pays 10 in, gives all of it to somebody's pool of 10, two win 8 and 4 and the rest goes to the sender.
+  await db`insert into credit_orders (id, user_id, dir, gross, net, status, done_at, disputed_at) values ('in886', ${bad}, 'in', 1000, 1000, 'disputed', now(), now())`;
+  const led = (u: number, d: number, kind: string, ref: string) => db`with w as (update wallets set balance = balance + ${d} where user_id = ${u} returning balance) insert into ledger (user_id, delta, balance_after, kind, ref) select ${u}, ${d}, balance, ${kind}, ${ref} from w`;
+  await led(bad, 1000, 'deposit', 'in886'); await led(S, -1000, 'send', 'pk886'); await led(bad, -1000, 'send', 'pk886'); await led(x, 800, 'grab', 'pk886'); await led(y, 400, 'grab', 'pk886'); await led(S, 800, 'refund', 'pk886');
+  await db`update wallets set owed = 1000 where user_id = ${bad}`; const c = (await traceDisputes(db)).find((k) => k.userId === bad); assert.ok(c, 'followed'); assert.deepEqual(Object.fromEntries(c.holders.map((h) => [h.userId, h.here])), { [x]: 400, [y]: 200, [S]: 400 });
 });

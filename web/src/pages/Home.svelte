@@ -10,7 +10,7 @@
   import { page } from '../lib/visible.svelte';
   import Amount from '../lib/Amount.svelte';
   import { onMount } from 'svelte';
-  import { api, type SquareItem } from '../lib/api';
+  import { unitOf, api, type SquareItem } from '../lib/api';
   import { go, session } from '../lib/state.svelte';
 
   // The box takes three things: a 红包 link, a forum topic link, or a 口令. Plus / commands.
@@ -154,7 +154,7 @@
           {#each list as it, i (it.code)}
             <button type="button" class="res rise" style="--i:{i}" onclick={() => openItem(it.code)}>
               <span class="txt"><span class="headline">{it.title}</span><span class="footnote">{it.sender} · {it.left > 0 ? t('还剩 {0} / {1} 份', it.left, it.count) : t('抢完了')}</span></span>
-              <Amount value={it.total} unit={it.currency} />
+              <Amount value={it.total} unit={unitOf(it)} />
             </button>
           {/each}
         {/if}
@@ -183,7 +183,7 @@
       {#each live as it (it.code)}
         <a class="lrow" href="/r/{it.code}">
           <span class="txt"><span class="headline">{it.title}</span><span class="footnote">{it.sender} · {t('还剩 {0} / {1} 份', it.left, it.count)}{it.hasPassword ? t(' · 要口令') : ''}</span></span>
-          <Amount value={it.total} unit={it.currency} />
+          <Amount value={it.total} unit={unitOf(it)} />
         </a>
       {/each}
     </section>

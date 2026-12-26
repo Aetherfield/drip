@@ -1,0 +1,11 @@
+{
+  "manifest_version": 3,
+  "name": "Drip 余额",
+  "version": "1.0.0",
+  "description": "每 5 分钟看一眼 Credit 余额，报给 Drip。只读，不登录，不点任何东西。",
+  "permissions": ["alarms", "scripting", "storage"],
+  "host_permissions": ["https://credit.linux.do/*", "https://drip.abnt.it/*"],
+  "background": { "service_worker": "work.js" },
+  "options_page": "key.html",
+  "action": { "default_title": "Drip 余额" }
+}

@@ -12,10 +12,13 @@
   import Amount from '../lib/Amount.svelte';
   import Notices from '../lib/Notices.svelte';
   import Card from '../lib/Card.svelte';
+  import SignPad from '../lib/SignPad.svelte';
   import CardIssue from '../lib/CardIssue.svelte';
   import InvitePanel from '../lib/InvitePanel.svelte';
   import SendTo from '../lib/SendTo.svelte';
   import { TIER, type Tier } from '../lib/card';
+  import Swatches from '../lib/Swatches.svelte';
+  import { FACES, upTo, type Face } from '../lib/cover';
   import CreditPanel from '../lib/CreditPanel.svelte';
   import { dur, reduced, unfold } from '../lib/motion';
   import { api, loginUrl, type Credit } from '../lib/api';
@@ -71,8 +74,15 @@
     if (session.me?.card) { session.me.card.cvv = true; if (fresh) session.me.card.locked = null; }
     return r.cvv;
   }
+  /** As it is stamped on a card, the same in every language. */
+  const stamp = (x: string) => { const d = new Date(x), two = (n: number) => String(n).padStart(2, '0'); return `${d.getFullYear()}.${two(d.getMonth() + 1)}.${two(d.getDate())}`; };
+  /** `wrote`: signed just now, so the card shows it being written. */
+  let signing = $state(false), wrote = $state(false);
+  async function saveSign(sign: string | null) { await api('/card/sign', { body: { sign } }); wrote = !!sign; if (session.me?.card) session.me.card.sign = sign; }
   const twice = (what: string) => { if (sure === what) { sure = ''; return true; } sure = what; setTimeout(() => (sure = ''), 4000); return false; };
   async function setTier(tier: Tier) { if (tier === 'drip' && !twice('tier')) return; await api('/card/tier', { body: { tier } }).catch(() => {}); await refreshMe(); tiers++; }
+  const plain = (tier: Tier): Face => (tier === 'max' ? 'rain' : 'steel');
+  async function wear(face: Face) { if (!mine || !session.me?.card) return; const f = face === plain(mine.tier) ? null : face, was = session.me.card.face; session.me.card.face = f; try { await api('/card/face', { body: { face: f } }); } catch { if (session.me?.card) session.me.card.face = was; } }
   async function resign() { if (!twice('staff')) return; await api('/admin/staff/end', { body: { id: session.me!.user!.id } }).catch(() => {}); await refreshMe(); }
   /** Which invitations there are depends on the card. */
   let tiers = $state(0);
@@ -96,10 +106,11 @@
   {:else}
     <div class="cols"><div class="col">
     <div class={['slot', { got: splash === 'in', hid: play !== null }]}>
-      {#if mine}<Card tier={mine.tier} name={session.me.user.username} number={mine.number} balance={session.me.balance ?? '0.00'} since={new Date(mine.since).toLocaleDateString(locale(), { year: 'numeric', month: 'long', day: 'numeric' })} inviter={mine.tier === 'drip' ? null : mine.inviter} {cvv} onreplay={replay} bind:turned bind:el />{/if}
+      {#if mine}<Card tier={mine.tier} face={mine.face} name={session.me.user.username} number={mine.number} since={stamp(mine.since)} inviter={mine.tier === 'drip' ? null : mine.inviter} {cvv} sign={mine.sign ?? null} {wrote} onsign={() => (signing = true)} onreplay={replay} bind:turned bind:el />{/if}
       {#if splash}<span class="splash"><Splash dir={splash} /></span>{/if}
     </div>
     {#if mine?.locked}<p class="frozen">{t('有人输错了 5 次 CVV，用卡付停到 {0}。登录付款不受影响。在卡背面换一个 CVV，马上就能恢复。', at(mine.locked))}</p>{/if}
+    <div class="have"><span class="subhead">{t('余额')}</span><Amount value={session.me.balance ?? '0.00'} size={40} tween /></div>
     <div class="acts">
       <a href="/send"><Icon icon="mail" size={22} />{t('发红包')}</a>
       <button aria-expanded={panel === 'to'} onclick={() => toggle('to')}><Icon icon="swap" size={22} />{t('转账')}</button>
@@ -156,6 +167,7 @@
         {#if mine.given !== 'drip'}<div class="row"><span class="grow">{mine.tier === 'drip' ? t('普通版') : t('在用 {0}', TIER[mine.tier])}</span>
           {#if mine.tier === 'drip'}<button class="small" onclick={() => setTier(mine.given)}>{t('重新用 {0}', TIER[mine.given])}</button>
           {:else}<button class={['small', { red: sure === 'tier' }]} onclick={() => setTier('drip')}>{sure === 'tier' ? t('再点一次') : t('退回普通版')}</button>{/if}</div>{/if}
+        {#if mine.tier !== 'drip' && session.me.features?.includes('face')}<div class="row"><span class="k">{t('卡面')}</span><Swatches label={t('卡面')} options={upTo(FACES, mine.tier)} value={mine.face ?? plain(mine.tier)} onpick={wear} /></div>{/if}
         {#if session.me.isAdmin && !session.me.isOwner}<div class="row"><span class="grow">{t('你是管理员')}</span><button class={['small', { red: sure === 'staff' }]} onclick={resign}>{sure === 'staff' ? t('再点一次') : t('不当了')}</button></div>{/if}
       </div>
     {/if}
@@ -165,11 +177,13 @@
     </div></div>
   {/if}
 </main>
-{#if play && mine && session.me?.user}<CardIssue look={play === 'first' ? 'drip' : mine.tier} inviter={play === 'again' && mine.tier !== 'drip' ? mine.inviter ?? '' : ''} again={play === 'again'} name={session.me.user.username} number={mine.number} balance={session.me.balance ?? '0.00'} to={el} ondone={played} />{/if}
+{#if signing}<SignPad signed={!!mine?.sign} onsave={saveSign} onclose={() => (signing = false)} />{/if}
+{#if play && mine && session.me?.user}<CardIssue look={play === 'first' ? 'drip' : mine.tier} face={play === 'first' ? null : mine.face} inviter={play === 'again' && mine.tier !== 'drip' ? mine.inviter ?? '' : ''} again={play === 'again'} name={session.me.user.username} number={mine.number} to={el} ondone={played} />{/if}
 
 <style>
   .slot { position: relative; max-width: 420px; aspect-ratio: 1.586; } .slot.hid { visibility: hidden; }
-  .splash { position: absolute; inset: 0; overflow: hidden; border-radius: 24px; pointer-events: none; }
+  .have { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; max-width: 420px; margin: 18px 4px 0; }
+  .splash { position: absolute; inset: 0; overflow: hidden; border-radius: var(--r-bank); pointer-events: none; }
   .small { flex: none; min-height: 34px; padding: 0 14px; border-radius: 17px; background: var(--fill); font-size: 14px; font-weight: 600; } .small.red { color: #fff; background: #d8352a; }
   .to { padding-top: 10px; }
   .slot.got { animation: bump 0.5s cubic-bezier(0.3, 1.8, 0.4, 1) 0.7s; }

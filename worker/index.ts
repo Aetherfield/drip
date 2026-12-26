@@ -4,23 +4,30 @@ import { Hono, type Context } from 'hono';
 import { downOf } from './down.ts';
 import { getCookie, setCookie, deleteCookie } from 'hono/cookie';
 import postgres from 'postgres';
-import { addPasswords, adjust, balanceOf, closePacket, grab, kings, takersOf, MAX_PASSWORDS, type King, mint, type NewPacket, pgArray, refundExpired, upsertUser } from './core.ts';
+import { LinkTaken, addPasswords, adjust, balanceOf, closePacket, grab, kings, takersOf, MAX_PASSWORDS, type King, mint, type NewPacket, pgArray, refundExpired, upsertUser } from './core.ts';
 import { describe, deviceOf, devicesOf, endDevice, endDevices, forgetDevices, openDevice, SESSION_DAYS, markDevice, netOf, touchDevice, type Seen, type Session } from './devices.ts';
-import { acceptInvite, adminsOf, cardOf, endAdmin, endInvite, greeted, Guesses, invite, invitesOf, moveInvite, numberOf, payByCard, readCvv, readInvite, rights, setTier, YEAR, type Look, type Tier } from './cards.ts';
+import { acceptInvite, adminsOf, cardOf, endAdmin, endInvite, greeted, Guesses, invite, invitesOf, isSign, moveInvite, numberOf, payByCard, readCvv, readInvite, rights, setFace, setSign, setTier, YEAR, type Look, type Tier } from './cards.ts';
 import { ban, banOf, block, blocksOf, unblock } from './blocks.ts';
 import { failWithdraw, finishWithdraw, createDeposit, epayVerify, feeOf, getMerchant, openSecret, payOut, queryOrder, reconcile, reserve, sealSecret, settleDeposit, startWithdraw, watchDeposits, collectOwed, giveBack, withdrawnToday, orderApp, rememberApp, today, type Merchant } from './credit.ts';
-import { createLdcPacket, forgetSecrets, grabLdc, payShare, retryPayouts } from './ldc.ts';
-import { appOf, createKey, newPid, newSecret, MAX_APPS, openDispute, withdrawDispute, refuseDispute, refundSilent, DISPUTE_DAYS, payOrder, pointsBalance, pointsQuery, pointsTransfer, readUrl, refundOrder, sendNotifies, sendTo, submitOrder, wayBack } from './open.ts';
+import { createLdcPacket, forgetSecrets, grabLdc, payPoints, payShare, retryPayouts } from './ldc.ts';
+import { appOf, createKey, newPid, newSecret, MAX_APPS, cancelOrder, openDispute, withdrawDispute, refuseDispute, refundSilent, DISPUTE_DAYS, payOrder, pointsBalance, pointsQuery, pointsTransfer, readUrl, refundOrder, sendNotifies, sendTo, submitOrder, wayBack } from './open.ts';
+import { COVERS, FACES, FLAGS, flagsOf, has, isFlag, isLevel, mayWear, setFlag, type Flag } from './flags.ts';
+import { deploy, editReferee, fill, hand, Late, MAX_ANSWER, MAX_FAILS, nextRiddle, openRiddle, prepare, readDraft, refereeOf, refereesOf, riddleDone, sortParams, SPEAKS, TAKES, trialOf, tryOnce, versionOf, viewOf } from './riddle.ts';
 import { countingNow, heardVersion, standing, type Newest } from './judges.ts';
 import { askLegs, grossFor, legOf, payWaiting, refundLdc, settleLeg, startLdc, startTopUp } from './cashier.ts';
-import { boardOf, enter, entryDone, hello, judgeOf, judgesUp, LANGS, MAX_ENTRIES, MAX_SOURCE, nextEntry, settleContests, testsOf } from './contest.ts';
+import { BadTests, boardOf, createContest, enter, entryDone, hello, judgeOf, judgesUp, LANGS, judgesOnline, MAX_ENTRIES, MAX_SOURCE, nextEntry, readContest, settleContests, testsOf } from './contest.ts';
 import { readPromo, room } from './promo.ts';
+import { askFor, publicKeys, sign as signFor } from './net.ts';
+import { picture } from './picture.ts';
+import { aboutPoints, balanceAt, pointsCols, pointsOf, promised, readUrl as readSite, shownAmount, stepText, testPoints, upTo, type Points } from './points.ts';
+import { LEAST, raise, raisesOf } from './raise.ts';
 import { heldFor, namesOf, noticesFor, traceDisputes } from './trace.ts';
 import { DAILY, RELAY, sendLetters, writeLetters } from './letters.ts';
 import { MAX_TOTAL, type Rule, formatAmount, hashPassword, parseAmount } from './money.ts';
 import { allowed, createToken, readToken, sendPacket, sentToday, type Token } from './tokens.ts';
 import { allPassed, altchaChallenge, altchaSolved, askService, capChallenge, capSolved, checksOn, dropChallenge, dropped, goodPass, isOutside, KINDS, makePass, OUTSIDE, readChecks, type Kind, type Outside } from './human.ts';
 import { safeBack, sign, verify } from './session.ts';
+import { dropPurse, newPurseKey, purseOf, tell } from './purse.ts';
 import { touched, type Memo } from './memo.ts';
 import type { Lines } from './lines.ts';
 export { PacketRoom } from './room.ts';
@@ -89,8 +96,35 @@ app.get('/api/spare', withDb, async (c) => {
   return c.json({ total: formatAmount(r.total), available: formatAmount(r.available) });
 });
 
+// The browser at the 站长's home tells what his Credit account holds (purse.ts). The answer says nothing but whether it was understood.
+app.post('/api/purse', withDb, async (c) => {
+  const said = await tell(c.get('sql'), c.req.header('Authorization'), await c.req.json().catch(() => null), (u) => isOwner(c.env, u));
+  return said === 'ok' ? c.json({ ok: true }) : c.json({ error: said === 'key' ? 'key_invalid' : 'bad_input' }, said === 'key' ? 401 : 400);
+});
+
 // ---------- for other sites' servers: no cookies, no Origin; their key or signature is the check ----------
 // lafish 三方积分, protocol 1. A crash answers without `result`, which the caller takes as "unknown" and queries.
+/** For services behind a 判定器's page or network: our public key, and how a 红包 stands. Anybody may read both, from anywhere. */
+app.get('/api/page-identity/keys', async (c) => c.json(await publicKeys(c.env.SESSION_SECRET), 200, { 'Access-Control-Allow-Origin': '*', 'Cache-Control': 'public, max-age=300' }));
+app.get('/api/hongbao/:code', withDb, async (c) => {
+  const code = c.req.param('code'), sql = c.get('sql');
+  const x = await memo(c).get(`rid:info:${code}`, 4000, async () => {
+    const [r] = await sql`
+      select p.id, p.title, p.total, p.sender_id, p.open_at, p.expires_at, p.refunded_at is not null as closed, p.expires_at <= now() as late, p.paused is not null as paused, p.currency, ${pointsCols(sql)}, r.referee_id, r.n, r.params, r.site, r.fails, v.decl, encode(sha256(convert_to(v.source, 'UTF8')), 'hex') as fp,
+        (select coalesce(sum(amount), 0)::bigint from shares where packet_id = p.id and taker_id is null) - (select coalesce(sum(pending), 0)::bigint from players where packet_id = p.id and settled_at is null) as unclaimed
+      from packets p join riddles r on r.packet_id = p.id join referee_versions v on v.referee_id = r.referee_id and v.n = r.n left join points pt on pt.id = p.points_id where p.code = ${code}`;
+    return r ? { r, raises: await raisesOf(sql, r.id) } : null;
+  });
+  const head = { 'Access-Control-Allow-Origin': '*', 'Cache-Control': 'no-store' };
+  if (!x) return c.json({ error: 'missing' }, 404, head);
+  const { r, raises } = x, decl = JSON.parse(r.decl), all = sortParams(decl, JSON.parse(r.params)), show = (n: number) => shownAmount(n, r as any), k = Number(r.step ?? 1), about = aboutPoints(r as any);
+  return c.json({
+    id: code, title: r.title, status: r.closed || r.late ? 'ended' : 'active', paused: r.paused || r.fails >= MAX_FAILS, sender: String(r.sender_id), judge: { id: r.referee_id, version: r.n }, fingerprint: r.fp,
+    params: { ...all.shown, ...(r.closed ? all.later : {}) }, unit: about?.unit ?? '雨额', step: stepText(k), points: about && { name: about.name, unit: about.unit, host: about.host },
+    pool: show(r.total), raised: show(raises.raised), raises: decl.raise ? raises.list.map((y) => ({ n: y.n, username: y.username, amount: show(y.amount), units: y.amount / k, at: y.at })).reverse() : null,
+    unclaimed: show(Math.max(0, Number(r.unclaimed))), units: { pool: Number(r.total) / k, raised: raises.raised / k, unclaimed: Math.max(0, Number(r.unclaimed)) / k }, openedAt: r.open_at, deadlineAt: r.expires_at, page: r.site, scope: null,
+  }, 200, head);
+});
 app.use('/api/hb/*', withDb);
 for (const [path, f] of [
   ['balance', (s: postgres.Sql, k: string) => pointsBalance(s, k)], ['transfer', pointsTransfer], ['query', pointsQuery],
@@ -195,10 +229,17 @@ app.get('/api/judge/live', async (c) => {
 });
 /** How many entries came in, and until when there is surely none waiting. */
 let entered = 0, idle = 0;
+/** Something for the machines has come in. */
+const work = (c: C) => { entered++; idle = 0; c.executionCtx.waitUntil(callJudges(c.env)); };
 app.post('/api/judge/next', async (c) => {
   // Version 1 wants the tests every time; 2 fetches them once a contest. They are passed on as text, never parsed here.
-  const id = await needJudge(c), v2 = ((await body(c)) as { v?: unknown }).v === 2, before = entered, none = idle > Date.now();
-  const e = none ? null : await nextEntry(c.get('sql'), id, !v2);
+  // 3 can also run programs as they are, and 4 the code of a 判定器.
+  const id = await needJudge(c), b = (await body(c)) as { v?: unknown; net?: unknown }, v = Number(b.v) || 1, before = entered, none = idle > Date.now();
+  if (v >= 3) await memo(c).get(`speaks:${id}`, 3600_000, () => c.get('sql')`update judges set speaks = ${v} where id = ${id}`);
+  // Those that ask other sites have hands of their own on the machine.
+  if (v >= SPEAKS && b.net === true) { const r = none ? null : await nextRiddle(c.get('sql'), id, true); return r ? c.json(r) : c.body(null, 204); }
+  if (v >= SPEAKS && !none) { const r = await nextRiddle(c.get('sql'), id); if (r) return c.json(r); }
+  const e = none ? null : await nextEntry(c.get('sql'), id, v < 2, v >= 3);
   // Every entry comes through here, so there is nothing until one does; an abandoned one is looked for now and then.
   if (!e) { if (!none && before === entered) idle = Date.now() + 100_000; return c.body(null, 204); }
   const { tests, ...rest } = e;
@@ -217,6 +258,34 @@ app.post('/api/judge/done', async (c) => {
     const paid = r.over ? await settleContests(sql, r.code) : [];
     if (paid.length) memo(c).drop('pkt:');
     c.executionCtx.waitUntil(tellBoard(c, r.code, paid.length > 0));
+  }
+  return c.json({ ok: !!r });
+});
+
+/** What came of one handed in to a 判定器, or of a 试跑. */
+/** 联网: a request of the judge.js that this machine is running. */
+app.post('/api/judge/net', async (c) => {
+  const r = await askFor(c.get('sql'), await needJudge(c), await body(c), { secret: c.env.SESSION_SECRET, origin: c.env.APP_ORIGIN, open: opener(c.env) });
+  return r ? c.json(r) : c.json({ refused: '这次判定已经结束了' });
+});
+app.post('/api/judge/did', async (c) => {
+  const id = await needJudge(c), r = await riddleDone(c.get('sql'), id, parseBody((await c.req.text()).replace(/(?<!\\)((?:\\\\)*)\\u0000/g, '$1'))); // somebody's code may say anything
+  if (r) {
+    memo(c).drop(`rid:${r.code}`);
+    if (r.more) work(c);
+    if (r.paid.length || r.over) memo(c).drop(`pkt:${r.code}`, 'sq:');
+    const show = (n: number) => shownAmount(n, r.money);
+    // 三方积分: written down, and now really sent.
+    if (r.owed) { const packetId = r.owed; c.executionCtx.waitUntil(retryPayouts(c.get('sql'), opener(c.env), { packetId, limit: 12, waitSeconds: 0 }).then(() => memo(c).drop(`pkt:${r.code}`)).catch((e) => console.error('points', e))); }
+    const room = c.env.ROOM.get(c.env.ROOM.idFromName(r.code)), at = new Date().toISOString();
+    c.executionCtx.waitUntil((async () => {
+      if (r.news) {
+        const me = r.news.note ? await whoIs(c, r.uid) : null;
+        await room.publish({ riddle: { ...r.news, unclaimed: show(r.news.unclaimed), ...(me ? { note: { ...r.news.note!, username: me.username, avatar: me.avatar, at } } : {}) }, ...(r.over ? { over: true } : {}) });
+      }
+      // At the end of a 红包 many can be paid at once: their pages ask for themselves.
+      for (const x of r.paid.slice(0, 10)) { const w = await whoIs(c, x.id); await room.publish({ taker: { username: w.username, avatar: w.avatar, amount: show(x.amount), at, ms: r.ms, token: false } }); }
+    })().catch(() => {}));
   }
   return c.json({ ok: !!r });
 });
@@ -267,7 +336,7 @@ app.use('/api/*', async (c, next) => {
       if (d) { c.set('uid', s.uid); c.set('device', d.id); }
       if (d?.stale) { d.stale = false; c.executionCtx.waitUntil(touchDevice(sql, d.id, seenAs(c)).catch((e) => console.error('touch', e))); }
     }
-    if (/^\/api\/(?:admin\/|me$|invites|pay\/)/.test(c.req.path)) c.set('admins', await memo(c).get('adm', 30_000, () => adminsOf(sql)));
+    if (/^\/api\/(?:admin\/|me$|invites|referees\/|pay\/)/.test(c.req.path)) c.set('admins', await memo(c).get('adm', 30_000, () => adminsOf(sql)));
     const logged = await writeDown(c);
     await next();
     if (logged) await sql`update admin_log set status = ${c.res.status} where id = ${logged}`.catch((e) => console.error('log', e));
@@ -472,7 +541,7 @@ app.get('/api/me', async (c) => {
     // null: not set up on this site, or this is the 站长, who cannot be written to from their own account.
     letters: !c.env.MAIL_FROM || !c.env.MAIL_TOKEN || owner ? null : !u.reachable ? 'relogin' : u.letters ? 'on' : 'off',
     canMint: c.env.ALLOW_MINT === '1',
-    isAdmin: admin, isOwner: owner, card: await cardOf(sql, uid),
+    isAdmin: admin, isOwner: owner, ...(await (async () => { const card = await cardOf(sql, uid), on = await levels(c); return { card, features: (Object.keys(FLAGS) as Flag[]).filter((f) => has(on, f, card.tier)) }; })()),
   });
 });
 
@@ -500,7 +569,7 @@ app.get('/api/mine', async (c) => {
         from shares s join packets p on p.id = s.packet_id where s.taker_id = ${uid}`
     : await sql`select count(distinct p.id)::int as n, coalesce(sum(s.amount) filter (where p.currency = 'drip'), 0)::bigint as drip, coalesce(sum(s.amount) filter (where p.currency = 'ldc'), 0)::bigint as ldc
         from packets p left join shares s on s.packet_id = p.id and s.taker_id is not null where p.sender_id = ${uid}`;
-  return c.json({ sum: sum ? { n: sum.n, drip: formatAmount(sum.drip), ldc: formatAmount(sum.ldc) } : undefined, items: rows.slice(0, 30).map((r) => ({ ...listItem(r), over: r.over, amount: r.amount === null ? null : formatAmount(r.amount), at: r.at })), more: rows.length > 30 });
+  return c.json({ sum: sum ? { n: sum.n, drip: formatAmount(sum.drip), ldc: formatAmount(sum.ldc) } : undefined, items: rows.slice(0, 30).map((r) => ({ ...listItem(r), over: r.over, amount: r.amount === null ? null : shownAmount(r.amount, r as any), at: r.at })), more: rows.length > 30 });
 });
 
 app.get('/api/wallet/ledger', async (c) => {
@@ -840,7 +909,7 @@ app.post('/api/pay/:id/topup', async (c) => {
   const uid = needUser(c);
   const sql = c.get('sql');
   const id = c.req.param('id');
-  const [o] = await sql`select o.amount, o.status, o.expires_at <= now() as expired, a.owner_id from pay_orders o join pay_apps a on a.pid = o.pid where o.id = ${id} and a.closed_at is null`;
+  const [o] = await sql`select o.amount, o.status, (o.expires_at <= now() or o.cancelled_at is not null) as expired, a.owner_id from pay_orders o join pay_apps a on a.pid = o.pid where o.id = ${id} and a.closed_at is null`;
   if (!o) throw new HttpError(404, 'missing');
   if (o.status !== 'unpaid') throw new HttpError(409, 'done');
   if (o.expired) throw new HttpError(409, 'expired');
@@ -878,7 +947,7 @@ app.get('/api/pay/:id', async (c) => {
   const sql = c.get('sql');
   const id = c.req.param('id');
   const [o] = await sql`
-    select o.name, o.amount, o.status, o.via, a.ldc and u.banned_at is null and exists (select 1 from user_merchants m where m.user_id = a.owner_id) as ldc, o.payer_id, o.paid_at, o.dispute_at, o.dispute_reason, o.dispute_end, o.dispute_reply, o.expires_at, o.pid, o.off, o.expires_at <= now() as expired, a.name as app, a.home_url, a.owner_id, a.closed_at, u.username, u.avatar
+    select o.name, o.amount, o.status, o.via, o.off_say, a.ldc and u.banned_at is null and exists (select 1 from user_merchants m where m.user_id = a.owner_id) as ldc, o.payer_id, o.paid_at, o.dispute_at, o.dispute_reason, o.dispute_end, o.dispute_reply, o.expires_at, o.cancelled_at is not null and o.status = 'unpaid' as cancelled, o.expires_at > now() as still, o.pid, o.off, (o.expires_at <= now() or o.cancelled_at is not null) as expired, a.name as app, a.home_url, a.owner_id, a.closed_at, u.username, u.avatar
     from pay_orders o join pay_apps a on a.pid = o.pid join users u on u.id = a.owner_id where o.id = ${id}`;
   if (!o || (o.closed_at && o.status === 'unpaid')) throw new HttpError(404, 'missing');
   const leg = /^drip_c_[0-9a-f]{32}$/.exec(c.req.query('c') ?? '')?.[0] ?? null;
@@ -886,15 +955,15 @@ app.get('/api/pay/:id', async (c) => {
   const mine = back !== null || (uid !== null && Number(o.payer_id) === uid);
   const open = o.status === 'unpaid' && !o.expired, own = Number(o.owner_id) === uid;
   const top = open && uid && !own ? await topUpFor(sql, uid, Number(o.amount)) : null;
-  let promo: string | null = null;
+  let promo: string | null = null, noPromo: string | null = o.status !== 'unpaid' && mine ? o.off_say : null;
   if (uid && o.status === 'unpaid' && !o.expired) {
     const p = await readPromo(sql);
     const may = p.payer_id && p.today ? await room(sql, p, { pid: o.pid, owner: Number(o.owner_id), amount: Number(o.amount) }, uid, c.get('device')) : null;
-    if (may?.ok) promo = formatAmount(may.max);
+    if (may?.ok) promo = formatAmount(may.max); else noPromo = may?.say ?? null;
   }
   return c.json({
     name: o.name, amount: formatAmount(o.amount), app: o.app, site: new URL(o.home_url).host, owner: { username: o.username, avatar: o.avatar },
-    status: o.status, expired: o.expired, expiresAt: o.expires_at, mine, /** 随机立减: at most this much, if paid now; and what it was. */ promo, off: mine && Number(o.off) ? formatAmount(o.off) : null, own,
+    status: o.status, expired: o.expired, /** By the buyer. `still`: it can be taken back. */ cancelled: o.cancelled, still: o.still, home: o.home_url, expiresAt: o.expires_at, mine, /** 随机立减: at most this much, if paid now; and what it was. */ promo, /** Or why not (promo.ts, Say). */ noPromo, off: mine && Number(o.off) ? formatAmount(o.off) : null, own,
     via: o.via, /** Takes LDC straight to its own Credit app. */ ldc: open && o.ldc, /** What is missing, and the LDC that brings it. */ topUp: top && { need: formatAmount(top.need), gross: formatAmount(top.gross) },
     // Between buyer and seller only.
     dispute: (mine || Number(o.owner_id) === uid) && o.dispute_at
@@ -902,6 +971,14 @@ app.get('/api/pay/:id', async (c) => {
     canDispute: mine && o.via === 'drip' && Number(o.owner_id) !== uid && o.status === 'paid' && (!o.dispute_at || o.dispute_end === 'withdrawn') && Date.now() - +new Date(o.paid_at) < DISPUTE_DAYS * 86400_000,
     back,
   });
+});
+app.post('/api/pay/:id/cancel', async (c) => {
+  const b = (await body(c)) as { undo?: unknown }, sql = c.get('sql'), id = c.req.param('id');
+  // Perhaps it is paid at Credit already, and only the news is late.
+  if (b.undo !== true) await askLegs(sql, opener(c.env), { order: id, limit: 2 }).catch((e) => console.error('ask', e));
+  const r = await cancelOrder(sql, id, b.undo === true);
+  if (r !== 'ok') throw new HttpError(r === 'missing' ? 404 : 409, r);
+  return c.json({ ok: true });
 });
 app.post('/api/pay/:id/dispute', async (c) => {
   const uid = needUser(c);
@@ -926,8 +1003,8 @@ app.post('/api/pay/:id', async (c) => {
   c.executionCtx.waitUntil((async () => {
     await sendNotifies(sql, opener(c.env), { id, limit: 1 });
   })().catch((e) => console.error('notify', e)));
-  const [{ off }] = await sql`select off from pay_orders where id = ${id}`;
-  return c.json({ back: await wayBack(sql, opener(c.env), id, uid), off: Number(off) ? formatAmount(off) : null, balance: formatAmount(await balanceOf(sql, uid)) });
+  const [{ off, off_say }] = await sql`select off, off_say from pay_orders where id = ${id}`;
+  return c.json({ back: await wayBack(sql, opener(c.env), id, uid), off: Number(off) ? formatAmount(off) : null, noPromo: off_say, balance: formatAmount(await balanceOf(sql, uid)) });
 });
 
 // ---------- 用卡付: no login, only what is on the card ----------
@@ -942,7 +1019,8 @@ app.post('/api/pay/:id/card', async (c) => {
   if (p.r !== 'card') guesses.right(place);
   if (p.r !== 'ok') throw new HttpError(p.r === 'missing' ? 404 : 409, p.r);
   c.executionCtx.waitUntil(sendNotifies(sql, opener(c.env), { id, limit: 1 }).catch((e) => console.error('notify', e)));
-  return c.json({ back: await wayBack(sql, opener(c.env), id, p.uid!) });
+  const [{ off, off_say }] = await sql`select off, off_say from pay_orders where id = ${id}`;
+  return c.json({ back: await wayBack(sql, opener(c.env), id, p.uid!), off: Number(off) ? formatAmount(off) : null, noPromo: off_say });
 });
 
 // ---------- my card ----------
@@ -958,6 +1036,19 @@ app.post('/api/card/tier', async (c) => {
   const uid = needUser(c), { tier } = (await body(c)) as { tier?: unknown };
   if (tier !== 'drip' && tier !== 'pro' && tier !== 'max') throw new HttpError(400, 'bad_input');
   if (!(await setTier(c.get('sql'), uid, tier as Tier))) throw new HttpError(403, 'not_yours');
+  return c.json({ ok: true });
+});
+app.post('/api/card/face', async (c) => {
+  const uid = needUser(c), sql = c.get('sql'), { face } = (await body(c)) as { face?: unknown }, { tier } = await cardOf(sql, uid);
+  if (face !== null && (typeof face !== 'string' || !has(await levels(c), 'face', tier) || !mayWear(FACES, face, tier))) throw new HttpError(403, 'not_yours');
+  await setFace(sql, uid, face as string | null);
+  return c.json({ ok: true });
+});
+app.post('/api/card/sign', async (c) => {
+  const uid = needUser(c), sql = c.get('sql'), { sign } = (await body(c)) as { sign?: unknown };
+  if (sign !== null && (typeof sign !== 'string' || !isSign(sign))) throw new HttpError(400, 'bad_input');
+  await cardOf(sql, uid);
+  await setSign(sql, uid, sign);
   return c.json({ ok: true });
 });
 /** Whose number is this? Asked before sending. */
@@ -981,6 +1072,18 @@ app.post('/api/transfer', async (c) => {
 
 // ---------- 邀请 ----------
 const inviteView = (c: C, x: { code: string }) => { const { code, ...v } = x; return { ...v, link: `${c.env.APP_ORIGIN}/i/${code}` }; };
+const levels = (c: C) => memo(c).get('flags', 60_000, () => flagsOf(c.get('sql')));
+const needFlag = async (c: C, f: Flag) => { if (!has(await levels(c), f, (await cardOf(c.get('sql'), needUser(c))).tier)) throw new HttpError(403, 'not_yet'); };
+/** 封面 and the end of the link, which any kind of 红包 may have. Nothing is there that was not asked for, so the same request from before is still the same. */
+async function dressOf(c: C, b: Record<string, unknown>): Promise<{ cover?: string; link?: string }> {
+  const cover = b.cover == null || b.cover === 'red' ? null : b.cover, link = b.link == null || b.link === '' ? null : b.link;
+  if (cover === null && link === null) return {};
+  if ((cover !== null && typeof cover !== 'string') || (link !== null && (typeof link !== 'string' || !/^[a-z0-9]{4,16}$/.test(link) || ['open', 'ready', 'fill', 'try'].includes(link)))) throw new HttpError(400, 'bad_input');
+  const { tier } = await cardOf(c.get('sql'), needUser(c)), on = await levels(c);
+  if ((cover !== null && !(has(on, 'cover', tier) && mayWear(COVERS, cover, tier))) || (link !== null && !has(on, 'link', tier))) throw new HttpError(403, 'not_yours');
+  return { ...(cover !== null ? { cover } : {}), ...(link !== null ? { link } : {}) };
+}
+const taken = (e: unknown): never => { if (e instanceof LinkTaken) throw new HttpError(409, 'link'); throw e; };
 const minutesOf = (v: unknown) => (Number.isInteger(v) && (v as number) >= 1 && (v as number) <= YEAR ? (v as number) : null);
 app.get('/api/invites', async (c) => {
   const uid = needUser(c), sql = c.get('sql');
@@ -1034,7 +1137,7 @@ const needAdmin = (c: C) => {
 };
 
 app.get('/api/admin/overview', async (c) => {
-  needAdmin(c);
+  const me = needAdmin(c);
   const [r] = await c.get('sql')`
     select
       (select count(*)::int from users) as users,
@@ -1051,6 +1154,8 @@ app.get('/api/admin/overview', async (c) => {
     users: r.users, usersToday: r.users_today, packets: r.packets, packetsLive: r.packets_live, grabsToday: r.grabs_today,
     inWallets: formatAmount(r.in_wallets), inPackets: formatAmount(r.in_packets), issued: formatAmount(r.issued),
     keep: Object.fromEntries(Object.entries(keep).map(([k, v]) => [k, formatAmount(v)])),
+    // His own money: not for the other 管理员.
+    purse: isOwner(c.env, me) ? await purseOf(c.get('sql'), me) : null,
   });
 });
 
@@ -1065,6 +1170,14 @@ app.get('/api/admin/staff', async (c) => {
     items: rows.map((r) => ({ id: Number(r.id), username: r.username, avatar: r.avatar, owner: isOwner(c.env, Number(r.id)), me: Number(r.id) === me, since: r.since, by: r.by })),
     log: log.map((l) => ({ id: Number(l.id), user: l.username, what: l.what, body: l.body, status: l.status, at: l.at })),
   });
+});
+app.get('/api/admin/flags', async (c) => { needAdmin(c); return c.json({ items: await flagsOf(c.get('sql')) }); });
+app.post('/api/admin/flags', async (c) => {
+  needAdmin(c);
+  const b = (await body(c)) as { name?: unknown; level?: unknown };
+  if (!isFlag(b.name) || !isLevel(b.level)) throw new HttpError(400, 'bad_input');
+  await setFlag(c.get('sql'), b.name, b.level);
+  return c.json({ items: await flagsOf(c.get('sql')) });
 });
 /** Anybody but the 站长. Oneself, too: that is how to stop. */
 app.post('/api/admin/staff/end', async (c) => {
@@ -1081,6 +1194,19 @@ app.post('/api/admin/spare', async (c) => {
   const key = `drip_spare_${[1, 2].map(() => crypto.randomUUID().replaceAll('-', '')).join('')}`;
   await c.get('sql')`insert into spare_keys (user_id, hash) values (${uid}, ${createHash('sha256').update(key).digest('hex')}) on conflict (user_id) do update set hash = excluded.hash, created_at = now(), used_at = null`;
   return c.json({ key });
+});
+
+/** The container's key, shown once. Another one ends the one before; without one nothing is told and nobody is written to. */
+app.post('/api/admin/purse', async (c) => {
+  const uid = needAdmin(c);
+  if (!isOwner(c.env, uid)) throw new HttpError(403, 'owner');
+  return c.json({ key: await newPurseKey(c.get('sql'), uid) });
+});
+app.delete('/api/admin/purse', async (c) => {
+  const uid = needAdmin(c);
+  if (!isOwner(c.env, uid)) throw new HttpError(403, 'owner');
+  await dropPurse(c.get('sql'), uid);
+  return c.json({ ok: true });
 });
 
 app.get('/api/admin/users', async (c) => {
@@ -1371,35 +1497,37 @@ app.post('/api/packets', async (c) => {
       || (topicId !== null && (!Number.isSafeInteger(topicId) || topicId <= 0))) {
     throw new HttpError(400, 'bad_input');
   }
-  const ldc = b.currency === 'ldc';
+  const ldc = b.currency === 'ldc', coin = await coinOf(c, b), away = ldc || coin !== null;
+  if (coin && (total % coin.step || total / coin.step < count)) throw new HttpError(400, 'step');
   const token = c.get('token');
   const requestId = b.requestId == null ? null : typeof b.requestId === 'string' && /^[A-Za-z0-9_-]{8,64}$/.test(b.requestId) ? b.requestId : undefined;
   if (requestId === undefined) throw new HttpError(400, 'bad_input');
   if (token) {
     if (token.dailyLimit === null) throw new HttpError(403, 'token_scope');
-    if (ldc) throw new HttpError(403, 'token_scope'); // LDC comes from their Credit account, which this limit does not cover
+    if (away) throw new HttpError(403, 'token_scope'); // LDC comes from their Credit account, which this limit does not cover
     if (!requestId) throw new HttpError(400, 'need_request_id');
   }
   const packet = {
     senderId: uid, kind, rule: kind === 'lucky' ? rule : undefined, title, total, count,
     passwords, hint: passwords.length && hint ? hint : null,
     public: b.public === true,
-    openAt, ttlHours, topicId, minLevel, tokensOk: b.tokensOk !== false,
+    openAt, ttlHours, topicId, minLevel, tokensOk: b.tokensOk !== false, ...(await dressOf(c, b)),
   } as const;
   if (checks.length) {
     const on = (await checksFor(c)).map((x) => x.kind);
     // A retry of one that went through still gets its answer.
     if (checks.some((k) => !on.includes(k)) && !(requestId && (await c.get('sql')`select 1 from packets where sender_id = ${uid} and request_id = ${requestId}`).length)) throw new HttpError(409, 'check_off');
   }
+  if (coin) await covered(c, uid, coin, total);
   const made = await sendPacket(c.get('sql'), { ...packet, checks, openAt: openAt && +openAt > Date.now() ? openAt : null }, {
-    request: requestId ? { id: requestId, body: { ...packet, ...(checks.length ? { checks } : {}), passwords: [...passwords].sort(), currency: ldc ? 'ldc' : 'drip' } } : null,
-    token, held: (t) => heldFor(t, uid), make: ldc ? createLdcPacket : undefined,
-  });
+    request: requestId ? { id: requestId, body: { ...packet, ...(checks.length ? { checks } : {}), passwords: [...passwords].sort(), currency: coin ? coin.id : ldc ? 'ldc' : 'drip' } } : null,
+    token, held: (t) => heldFor(t, uid), make: coin ? (t, p) => createLdcPacket(t, p, coin) : ldc ? createLdcPacket : undefined,
+  }).catch(taken);
   if (!made.ok) {
     if (made.reason === 'no_token') throw new HttpError(401, 'token_invalid');
     if (made.reason !== 'balance') throw new HttpError(409, made.reason);
     if (await banOf(c.get('sql'), uid)) throw new HttpError(403, 'banned');
-    if (ldc) throw new HttpError(409, 'no_merchant');
+    if (away) throw new HttpError(409, coin ? 'no_key' : 'no_merchant');
     const [w] = await c.get('sql')`select owed > 0 as owes, balance >= ${total} as enough from wallets where user_id = ${uid}`;
     throw new HttpError(409, w?.owes ? 'frozen' : w?.enough ? 'held' : 'balance');
   }
@@ -1407,20 +1535,52 @@ app.post('/api/packets', async (c) => {
 });
 
 // ---------- 比代码 ----------
+/** Is there a machine that could look at it? */
+app.get('/api/contests/open', async (c) => c.json({ open: (await judgesOnline(c.get('sql'), 3)) > 0 }));
+app.post('/api/contests', async (c) => {
+  const uid = needUser(c), sql = c.get('sql');
+  if (c.get('token')) throw new HttpError(403, 'token_scope');
+  await needFlag(c, 'contest');
+  // One line of JSON, and after it that of the tests, which can be megabytes and is not parsed here.
+  if (Number(c.req.header('Content-Length') ?? 0) > 20_000_000) throw new HttpError(400, 'bad_input');
+  const raw = await c.req.text(), cut = raw.indexOf('\n'), b = parseBody(cut < 0 ? raw : raw.slice(0, cut)) as Record<string, unknown>;
+  const tests = cut < 0 ? JSON.stringify(b.tests ?? null) : raw.slice(cut + 1);
+  const contest = readContest(b, tests), total = typeof b.total === 'string' ? parseAmount(b.total) : null, count = Number(b.count), even = b.even === true;
+  const title = typeof b.title === 'string' ? b.title.trim() : '', ttlHours = Number(b.ttlHours), minLevel = Number(b.minLevel ?? 0), topicId = b.topicId == null ? null : Number(b.topicId);
+  if (!contest || !total || total > MAX_TOTAL || !Number.isInteger(count) || count < 1 || count > 100 || total < count || !title || [...title].length > 40 || !TTL_HOURS.includes(ttlHours)
+      || ![0, 1, 2, 3, 4].includes(minLevel) || (topicId !== null && (!Number.isSafeInteger(topicId) || topicId <= 0)) || typeof b.requestId !== 'string' || !/^[A-Za-z0-9_-]{8,64}$/.test(b.requestId)) throw new HttpError(400, 'bad_input');
+  // Without a machine nobody would ever hear how they did.
+  if (!(await judgesOnline(sql, 3))) throw new HttpError(409, 'no_judge');
+  const packet = { senderId: uid, kind: 'code', title, total, count, passwords: [] as string[], hint: null, public: b.public === true, openAt: null, ttlHours, topicId, minLevel, tokensOk: false, ...(await dressOf(c, b)) } satisfies NewPacket;
+  const made = await sendPacket(sql, packet, {
+    request: { id: b.requestId, body: { ...packet, statement: contest.statement, score: contest.score, ms: contest.ms, tests: createHash('sha256').update(tests).digest('hex'), even } }, held: (t) => heldFor(t, uid),
+    make: async (t, p) => {
+      await t`select 1 from wallets where user_id = ${uid} for update`;
+      return createContest(t, p, contest, even, await heldFor(t, uid));
+    },
+  }).catch((e) => { if (e instanceof BadTests) throw new HttpError(400, 'bad_input'); return taken(e); });
+  if (!made.ok) {
+    if (made.reason !== 'balance') throw new HttpError(409, made.reason);
+    if (await banOf(sql, uid)) throw new HttpError(403, 'banned');
+    const [w] = await sql`select owed > 0 as owes, balance >= ${total} as enough from wallets where user_id = ${uid}`;
+    throw new HttpError(409, w?.owes ? 'frozen' : w?.enough ? 'held' : 'balance');
+  }
+  return c.json({ code: made.code });
+});
 /** What is the same for everybody. */
 const contestOf = (c: C, code: string) => memo(c).get(`con:${code}`, 4000, async () => {
   const sql = c.get('sql');
   const [p] = await sql`
-    select p.id, p.expires_at <= now() as ended, p.refunded_at is not null as settled, c.score, c.total, c.statement, c.samples,
+    select p.id, p.expires_at <= now() as ended, p.refunded_at is not null as settled, c.score, c.native, c.limit_ms, c.total, c.statement, c.samples,
       (select to_json(array_agg(amount order by idx)) from (select amount, idx from shares where packet_id = p.id order by idx limit 100) s) as prizes,
       (select count(*)::int from entries where packet_id = p.id and state <> 'done') as waiting, (select count(distinct user_id)::int from entries where packet_id = p.id) as people,
-      ${judgesUp(sql)} as judge
+      case when c.native then ${judgesUp(sql, 3)} else ${judgesUp(sql)} end as judge
     from packets p join contests c on c.packet_id = p.id where p.code = ${code}`;
   return p ? { p, board: await boardOf(sql, p.id) } : null;
 });
 const shownOf = ({ p, board }: NonNullable<Awaited<ReturnType<typeof contestOf>>>) => ({
-  score: p.score, tests: p.total, prizes: (p.prizes ?? []).map((x: number) => formatAmount(x)), settled: p.settled, waiting: p.waiting, people: p.people, judge: p.judge,
-  board: board.map((r) => ({ id: r.id, place: Number(r.place), username: r.username, avatar: r.avatar, lang: r.lang, points: Number(r.points), at: r.created_at, amount: r.amount === null ? null : formatAmount(Number(r.amount)) })),
+  score: p.score, native: p.native, limitMs: p.limit_ms, tests: p.total, prizes: (p.prizes ?? []).map((x: number) => formatAmount(x)), settled: p.settled, waiting: p.waiting, people: p.people, judge: p.judge,
+  board: board.map((r) => ({ id: r.id, place: Number(r.place), username: r.username, avatar: r.avatar, lang: r.lang, points: Number(r.points), wrong: r.wrong, at: r.created_at, amount: r.amount === null ? null : formatAmount(Number(r.amount)) })),
 });
 app.get('/api/contests/:code', async (c) => {
   // What cannot change is left out for a page that has it already.
@@ -1434,12 +1594,12 @@ app.get('/api/contests/:code', async (c) => {
     x = (await contestOf(c, code))!;
   }
   const mine = uid ? await sql`
-    select e.id, e.lang, e.bytes, e.state, e.passed, e.total, e.fuel, e.why, e.detail, e.created_at, (count(*) over ())::int as used,
+    select e.id, e.lang, e.bytes, e.state, e.passed, e.total, e.fuel, e.ms, e.why, e.detail, e.created_at, (count(*) over ())::int as used,
       case when e.state = 'queued' then (select count(*)::int from entries q where q.state <> 'done' and q.created_at < e.created_at) end as ahead
     from entries e where e.packet_id = ${x.p.id} and e.user_id = ${uid} order by e.created_at desc limit 20` : [];
   return c.json({
     ...(brief ? {} : { statement: x.p.statement, samples: x.p.samples }), ...shownOf(x), left: uid ? MAX_ENTRIES - (mine[0]?.used ?? 0) : null,
-    mine: mine.map((e) => ({ id: e.id, lang: e.lang, bytes: e.bytes, state: e.state, passed: e.passed, total: e.total, fuel: e.fuel === null ? null : Number(e.fuel), why: e.why, detail: e.detail, at: e.created_at, ahead: e.ahead })),
+    mine: mine.map((e) => ({ id: e.id, lang: e.lang, bytes: e.bytes, state: e.state, passed: e.passed, total: e.total, fuel: e.fuel === null ? null : Number(e.fuel), ms: e.ms, why: e.why, detail: e.detail, at: e.created_at, ahead: e.ahead })),
   });
 });
 /** An open test in full; the page shows its beginning. */
@@ -1466,19 +1626,250 @@ app.post('/api/contests/:code/entries', async (c) => {
   const lang = LANGS.find((l) => l === b.lang);
   if (!lang || typeof b.source !== 'string' || !b.source.trim() || b.source.includes('\0') || new TextEncoder().encode(b.source).length > MAX_SOURCE) throw new HttpError(400, 'bad_input');
   const r = await enter(c.get('sql'), code, uid, lang, b.source);
-  if (!r.ok) throw new HttpError(r.reason === 'missing' ? 404 : 409, r.reason);
-  entered++; idle = 0;
-  c.executionCtx.waitUntil(callJudges(c.env));
+  if (!r.ok) throw new HttpError(r.reason === 'missing' ? 404 : r.reason === 'bad_input' ? 400 : 409, r.reason);
+  work(c);
   return c.json({ id: r.id });
+});
+
+// ---------- 判定器 ----------
+const whoIs = (c: C, uid: number) => memo(c).get(`who:${uid}`, 60_000, async () => (await c.get('sql')`select username, avatar from users where id = ${uid}`)[0]);
+const needPage = (c: C) => { const uid = needUser(c); if (c.get('token')) throw new HttpError(403, 'token_scope'); return uid; };
+const needMachine = async (c: C) => { if (!(await judgesOnline(c.get('sql'), SPEAKS))) throw new HttpError(409, 'no_judge'); };
+app.get('/api/referees', async (c) => {
+  const q = c.req.query('tab'), tab = q === 'mine' ? 'mine' : q === 'picked' ? 'picked' : 'all', sort = c.req.query('sort') === 'top' ? 'top' : 'new', uid = tab === 'mine' ? needUser(c) : 0;
+  const items = tab === 'mine' ? await refereesOf(c.get('sql'), tab, sort, uid) : await memo(c).get(`ref:${tab}:${sort}`, 15_000, () => refereesOf(c.get('sql'), tab, sort, 0));
+  return c.json({ items });
+});
+/** Its tests are run on a machine; what came of it is asked for like any 试跑. */
+app.post('/api/referees', async (c) => {
+  const uid = needPage(c), d = readDraft(await body(c));
+  await needFlag(c, 'write');
+  if (!d) throw new HttpError(400, 'bad_input');
+  await needMachine(c);
+  const r = await deploy(c.get('sql'), uid, d);
+  if ('id' in r) work(c);
+  return c.json(r);
+});
+app.get('/api/referees/:id', async (c) => {
+  const uid = c.get('uid') ?? 0, r = await refereeOf(c.get('sql'), c.req.param('id'), uid, uid > 0 && isAdmin(c, uid));
+  if (!r) throw new HttpError(404, 'missing');
+  return c.json({ ...r, packets: r.packets.map((p) => ({ code: p.code, title: p.title, total: formatAmount(p.total), cover: p.cover, sender: p.username, over: p.over })) });
+});
+app.post('/api/referees/:id', async (c) => {
+  const uid = needPage(c);
+  if (!(await editReferee(c.get('sql'), uid, c.req.param('id'), await body(c)))) throw new HttpError(400, 'bad_input');
+  memo(c).drop('ref:');
+  return c.json({ ok: true });
+});
+app.post('/api/admin/referees/:id', async (c) => {
+  needAdmin(c);
+  const id = c.req.param('id'), b = (await body(c)) as { picked?: unknown; down?: unknown; why?: unknown }, sql = c.get('sql');
+  if (!/^[0-9a-f-]{36}$/.test(id)) throw new HttpError(404, 'missing');
+  if (typeof b.picked === 'boolean') await sql`update referees set picked_at = case when ${b.picked}::boolean then now() end where id = ${id} and listed_at is not null`;
+  if (typeof b.down === 'boolean') await sql`update referees set down_at = case when ${b.down}::boolean then now() end, down_why = ${b.down && typeof b.why === 'string' ? [...b.why.trim()].slice(0, 200).join('') : null} where id = ${id}`;
+  return c.json({ ok: true });
+});
+
+/** 三方积分: which ones, if that is what somebody sends with. */
+async function coinOf(c: C, b: Record<string, unknown>): Promise<Points | null> {
+  if (b.currency !== 'points') return null;
+  const p = typeof b.points === 'string' ? await pointsOf(c.get('sql'), b.points) : null;
+  if (!p) throw new HttpError(409, 'no_points');
+  return p;
+}
+/** There has to be enough at the other site for this one and what others out there may still pay. Nothing is kept back for it. */
+async function covered(c: C, uid: number, coin: Points, total: number) {
+  const [k] = await c.get('sql')`select key_enc from points_keys where user_id = ${uid} and points_id = ${coin.id}`;
+  if (!k) throw new HttpError(409, 'no_key');
+  const [has, out] = await Promise.all([balanceAt(coin.url, await opener(c.env)(k.key_enc)), promised(c.get('sql'), uid, coin.id)]);
+  if (has === 'key') throw new HttpError(409, 'no_key');
+  if (!has) throw new HttpError(502, 'points_down');
+  if (has.available < total + out) throw new HttpError(409, 'balance');
+}
+/** The form of a sender: which 判定器, how much, with what. */
+async function formOf(c: C, uid: number, b: Record<string, unknown>) {
+  const v = typeof b.referee === 'string' ? await versionOf(c.get('sql'), b.referee, uid) : null, total = typeof b.total === 'string' ? parseAmount(b.total) : null, title = typeof b.title === 'string' ? b.title.trim() : '';
+  if (!v) throw new HttpError(404, 'missing');
+  const coin = await coinOf(c, b);
+  if (!total || total / (coin?.step ?? 1) > MAX_TOTAL || !title || [...title].length > 40) throw new HttpError(400, 'bad_input');
+  return { v, x: { title, total, coin, params: b.params, keys: b.keys } };
+}
+/** Before it is sent: `fill` says what is wrong with the form and what it comes to, `try` is one go without money, `open` is the last look. */
+app.post('/api/riddles/:kind{fill|try|open}', async (c) => {
+  const uid = needPage(c), sql = c.get('sql'), kind = c.req.param('kind'), b = (await body(c)) as Record<string, unknown>;
+  await needFlag(c, 'riddle');
+  const { v, x } = await formOf(c, uid, b), seal = (s: string) => sealSecret(c.env.SESSION_SECRET, s);
+  await needMachine(c);
+  let r;
+  if (kind === 'try') {
+    const lang = b.lang == null ? null : TAKES.find((l) => l === b.lang);
+    if (typeof b.input !== 'string' || !b.input.trim() || new TextEncoder().encode(b.input).length > MAX_ANSWER || lang === undefined || (v.decl.takes === 'code') !== (lang !== null)) throw new HttpError(400, 'bad_input');
+    r = await tryOnce(sql, uid, v, x, lang ? b.input : b.input.trim(), lang, seal);
+  } else r = kind === 'fill' ? await fill(sql, uid, v, x) : await prepare(sql, uid, v, x, seal);
+  if ('id' in r) work(c);
+  return c.json(r);
+});
+app.get('/api/riddles/ready', async (c) => c.json({ open: (await judgesOnline(c.get('sql'), SPEAKS)) > 0 }));
+app.get('/api/trials/:id{[0-9a-f-]{36}}', async (c) => {
+  const t = await trialOf(c.get('sql'), needUser(c), c.req.param('id'));
+  if (!t) throw new HttpError(404, 'missing');
+  return c.json(t);
+});
+app.post('/api/riddles', async (c) => {
+  const uid = needPage(c), sql = c.get('sql');
+  await needFlag(c, 'riddle');
+  const b = (await body(c)) as Record<string, unknown>, total = typeof b.total === 'string' ? parseAmount(b.total) : null, title = typeof b.title === 'string' ? b.title.trim() : '', note = typeof b.note === 'string' ? b.note.trim() : '';
+  const ttlHours = Number(b.ttlHours), minLevel = Number(b.minLevel ?? 0), topicId = b.topicId == null ? null : Number(b.topicId), trial = b.trial, coin = await coinOf(c, b), openRaise = b.raise === true;
+  if (typeof trial !== 'string' || !/^[0-9a-f-]{36}$/.test(trial) || !total || total / (coin?.step ?? 1) > MAX_TOTAL || (coin && total % coin.step) || !title || [...title].length > 40 || [...note].length > 2000 || note.includes('\0') || !TTL_HOURS.includes(ttlHours)
+      || ![0, 1, 2, 3, 4].includes(minLevel) || (topicId !== null && (!Number.isSafeInteger(topicId) || topicId <= 0)) || typeof b.requestId !== 'string' || !/^[A-Za-z0-9_-]{8,64}$/.test(b.requestId)) throw new HttpError(400, 'bad_input');
+  await needMachine(c);
+  const packet = { senderId: uid, kind: 'riddle', title, total, count: 1, passwords: [] as string[], hint: null, public: b.public === true, openAt: null, ttlHours, topicId, minLevel, tokensOk: false, ...(await dressOf(c, b)) } satisfies NewPacket;
+  if (coin) await covered(c, uid, coin, total);
+  const made = await sendPacket(sql, packet, {
+    request: { id: b.requestId, body: { ...packet, note, trial, ...(coin ? { points: coin.id } : {}) } }, held: (t) => heldFor(t, uid),
+    make: async (t, p) => {
+      await t`select 1 from wallets where user_id = ${uid} for update`;
+      return openRiddle(t, p, trial, note, await heldFor(t, uid), coin, openRaise);
+    },
+  }).catch((e) => { if (e instanceof Late) throw new HttpError(409, 'late'); return taken(e); });
+  if (!made.ok) {
+    if (made.reason !== 'balance') throw new HttpError(409, made.reason);
+    if (await banOf(sql, uid)) throw new HttpError(403, 'banned');
+    if (coin) throw new HttpError(409, 'no_key');
+    const [w] = await sql`select owed > 0 as owes, balance >= ${total} as enough from wallets where user_id = ${uid}`;
+    throw new HttpError(409, w?.owes ? 'frozen' : w?.enough ? 'held' : 'balance');
+  }
+  memo(c).drop('sq:', 'ref:');
+  return c.json({ code: made.code });
+});
+app.get('/api/riddles/:code', async (c) => {
+  const uid = c.get('uid'), sql = c.get('sql'), code = c.req.param('code');
+  const x = await memo(c).get(`rid:${code}`, 4000, async () => {
+    const [r] = await sql`
+      select p.id, p.sender_id, r.referee_id, r.n, r.note, r.params, r.seal, r.salt, r.seed, r.seed_seal, r.view, r.view_at, r.judged, r.fails, r.wrong, r.site, r.open_raise, p.currency, ${pointsCols(sql)}, p.paused is not null as paused, v.lang, f.name, f.open, f.listed_at is not null and f.down_at is null as there, u.username as author, v.page, v.decl, v.source, p.refunded_at is not null as closed, p.refunded_at is not null or p.expires_at <= now() as over,
+        (select count(*)::int from tries where packet_id = p.id and state <> 'done') as waiting, (select count(*)::int from players where packet_id = p.id) as people, ${judgesUp(sql, SPEAKS)} as judge,
+        (select coalesce(sum(amount), 0)::bigint from shares where packet_id = p.id and taker_id is null) - (select coalesce(sum(pending), 0)::bigint from players where packet_id = p.id and settled_at is null) as unclaimed
+      from packets p join riddles r on r.packet_id = p.id join referees f on f.id = r.referee_id join users u on u.id = f.author_id join referee_versions v on v.referee_id = r.referee_id and v.n = r.n left join points pt on pt.id = p.points_id where p.code = ${code}`;
+    if (!r) return null;
+    return { r, raises: await raisesOf(sql, r.id), notes: await sql`select o.n, o.text, o.at, u.username, u.avatar from notes o join users u on u.id = o.user_id where o.packet_id = ${r.id} order by o.n desc limit 20` };
+  });
+  if (!x) throw new HttpError(404, 'missing');
+  const { r, notes, raises } = x, own = uid !== null && Number(r.sender_id) === uid, decl = JSON.parse(r.decl), all = sortParams(decl, JSON.parse(r.params));
+  const [mine, [me]] = uid ? await Promise.all([sql`
+    select t.id, left(t.answer, 300) as answer, t.lang, t.state, t.why, t.say, t.added, t.pending, t.settled, t.amount, t.created_at, case when t.state = 'queued' then (select count(*)::int from tries q where q.state <> 'done' and q.packet_id = t.packet_id and q.created_at < t.created_at) end as ahead
+    from tries t where t.packet_id = ${r.id} and t.user_id = ${uid} order by t.created_at desc limit 20`,
+    sql`select pending, param, settled_at is not null as settled, view, (select note from payouts where packet_id = ${r.id} and user_id = ${uid} and status = 'failed') as unpaid, (select amount from shares where packet_id = ${r.id} and taker_id = ${uid}) as paid from players where packet_id = ${r.id} and user_id = ${uid}`]) : [[], []];
+  const money = (n: unknown) => (n === null || n === undefined ? null : shownAmount(n as number, r as any));
+  return c.json({
+    site: r.site, lang: r.lang, network: decl.network ?? null, paused: r.paused,
+    raise: decl.raise && r.currency === 'drip' ? { on: !r.over && (own || r.open_raise), everyone: r.open_raise } : null, raised: money(raises.raised), raises: raises.list.map((x) => ({ ...x, amount: money(x.amount) })),
+    // What was sealed is told once it is really over, not a moment before: until then nothing here says that there is more than its seal.
+    ...(c.req.query('part') === '1' ? {} : { page: r.page }), note: r.note, referee: { id: r.there ? r.referee_id : null, name: r.name, author: r.author, n: r.n }, takes: decl.takes, prompt: decl.rules?.prompt ?? null,
+    params: decl.params.filter((p: any) => p.type !== 'key').map((p: any) => ({ key: p.key, label: p.label, type: p.type, options: p.options, columns: p.columns, when: decl.never.includes(p.key) ? 'never' : p.key in all.later ? 'end' : 'now' })).filter((p: any) => own || p.when !== 'never'),
+    values: { ...all.shown, ...(r.closed || own ? all.later : {}), ...(own ? all.never : {}) }, seal: r.seal, seedSeal: r.seed_seal, opened: r.closed ? { salt: r.salt, seed: r.seed } : null, id: r.id,
+    source: r.open || r.closed ? r.source : null, over: r.over, judged: r.judged, waiting: r.waiting, people: r.people, judge: r.judge, broken: r.fails >= MAX_FAILS, wrong: own ? r.wrong : null, unclaimed: money(Math.max(0, Number(r.unclaimed))),
+    view: viewOf(r as any), notes, me: me ? { param: me.param, unpaid: me.unpaid, pending: money(me.pending), settled: me.settled, paid: money(me.paid), view: viewOf({ view: me.view, view_at: null }) } : null,
+    mine: mine.map((t) => ({ id: t.id, answer: t.answer, lang: t.lang, state: t.state, why: t.why, say: t.say, added: money(t.added), pending: money(t.pending), settled: t.settled, amount: money(t.amount), at: t.created_at, ahead: t.ahead })),
+  });
+});
+app.post('/api/riddles/:code/tries', async (c) => {
+  const uid = needPage(c), code = c.req.param('code');
+  const b = (await body(c)) as { answer?: unknown; lang?: unknown; param?: unknown }, param = typeof b.param === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(b.param) ? b.param : null, lang = b.lang == null ? null : TAKES.find((l) => l === b.lang);
+  if (lang === undefined || typeof b.answer !== 'string' || b.answer.includes('\0') || new TextEncoder().encode(b.answer).length > MAX_ANSWER) throw new HttpError(400, 'bad_input');
+  const r = await hand(c.get('sql'), code, uid, b.answer, lang, param);
+  if (!r.ok) throw new HttpError(r.reason === 'missing' ? 404 : r.reason === 'bad_input' ? 400 : 409, r.reason);
+  memo(c).drop(`rid:${code}`);
+  work(c);
+  return c.json({ id: r.id });
+});
+
+app.post('/api/riddles/:code/raise', async (c) => {
+  const uid = needPage(c), code = c.req.param('code'), b = (await body(c)) as { amount?: unknown; requestId?: unknown }, amount = typeof b.amount === 'string' ? parseAmount(b.amount) : null;
+  if (!amount || amount < LEAST || amount > MAX_TOTAL || typeof b.requestId !== 'string' || !/^[A-Za-z0-9_-]{8,64}$/.test(b.requestId)) throw new HttpError(400, 'bad_input');
+  const r = await raise(c.get('sql'), code, uid, amount, b.requestId, (t) => heldFor(t, uid));
+  if (!r.ok) throw new HttpError(r.reason === 'missing' ? 404 : 409, r.reason);
+  memo(c).drop(`rid:${code}`, `pkt:${code}`, 'sq:');
+  if (!r.again) c.executionCtx.waitUntil(c.env.ROOM.get(c.env.ROOM.idFromName(code)).publish({ riddle: { raised: true, total: formatAmount(r.total) } }).catch(() => {}));
+  return c.json({ total: formatAmount(r.total) });
+});
+/** 认人: the page that comes with a 判定器 asks who is looking, and they have said yes. For the site of that page only. */
+app.post('/api/riddles/:code/identity', async (c) => {
+  const uid = needPage(c), sql = c.get('sql'), code = c.req.param('code'), b = (await body(c)) as { nonce?: unknown };
+  if (b.nonce != null && (typeof b.nonce !== 'string' || !/^[A-Za-z0-9\-_.~]{8,128}$/.test(b.nonce))) throw new HttpError(400, 'bad_input');
+  const [r] = await sql`select r.site, r.referee_id, r.n, p.sender_id, u.username, u.name, u.avatar, u.trust_level from riddles r join packets p on p.id = r.packet_id, users u where p.code = ${code} and u.id = ${uid}`;
+  if (!r) throw new HttpError(404, 'missing');
+  if (!r.site) throw new HttpError(409, 'unavailable');
+  const pic = r.avatar ? String(r.avatar).replace('{size}', '96') : null, user = { id: String(uid), username: r.username, name: r.name || r.username, level: r.trust_level, avatar: pic && pic.startsWith('/') ? `https://linux.do${pic}` : pic };
+  const { id, ...who } = user, t = await signFor(c.env.SESSION_SECRET, { iss: c.env.APP_ORIGIN, aud: new URL(r.site).origin, sub: id, ...who, hongbao: code, sender: String(r.sender_id), judge: r.referee_id, judgeVersion: r.n, ...(b.nonce ? { nonce: b.nonce } : {}) }, 600);
+  return c.json({ token: t.token, expiresAt: new Date(t.expires).toISOString(), user });
+});
+
+// ---------- 三方积分 ----------
+/** Those one can send with, and whose account one's own key is of. */
+app.get('/api/points', async (c) => {
+  const uid = needUser(c), rows = await c.get('sql')`select p.id, p.name, p.unit, p.step, p.url, k.account from points p left join points_keys k on k.points_id = p.id and k.user_id = ${uid} where p.on_ order by p.created_at`;
+  return c.json({ items: rows.map((r) => ({ id: r.id, name: r.name, unit: r.unit, step: Number(r.step), host: new URL(r.url).host, account: r.account })) });
+});
+app.post('/api/points/:id/key', async (c) => {
+  const uid = needPage(c), sql = c.get('sql'), p = await pointsOf(sql, c.req.param('id')), b = (await body(c)) as { key?: unknown }, key = typeof b.key === 'string' ? b.key.trim() : '';
+  if (!p) throw new HttpError(404, 'missing');
+  if (!/^[\x21-\x7e]{1,400}$/.test(key)) throw new HttpError(400, 'bad_input');
+  const has = await balanceAt(p.url, key);
+  if (has === 'key') throw new HttpError(400, 'bad_key');
+  if (!has) throw new HttpError(502, 'points_down');
+  const enc = await sealSecret(c.env.SESSION_SECRET, key);
+  await sql`insert into points_keys (user_id, points_id, key_enc, account) values (${uid}, ${p.id}, ${enc}, ${has.username}) on conflict (user_id, points_id) do update set key_enc = excluded.key_enc, account = excluded.account, updated_at = now()`;
+  // 红包 already out need the new one too.
+  await sql`update packets set secret_enc = ${enc} where sender_id = ${uid} and points_id = ${p.id} and secret_enc is not null`;
+  return c.json({ account: has.username, available: shownAmount(has.available, { currency: 'points', step: p.step }) });
+});
+app.delete('/api/points/:id/key', async (c) => {
+  const uid = needPage(c), sql = c.get('sql'), id = c.req.param('id');
+  if (!/^[0-9a-f-]{36}$/.test(id)) throw new HttpError(404, 'missing');
+  if (await promised(sql, uid, id)) throw new HttpError(409, 'busy');
+  await sql`delete from points_keys where user_id = ${uid} and points_id = ${id}`;
+  return c.json({ ok: true });
+});
+const adminPoints = async (sql: postgres.Sql) => ({ items: (await sql`select p.*, (select count(*)::int from packets where points_id = p.id) as used from points p order by created_at`).map((r) => ({ id: r.id, name: r.name, unit: r.unit, step: stepText(Number(r.step)), url: r.url, on: r.on_, used: r.used, tested: r.tested ? JSON.parse(r.tested) : null, testedAt: r.tested_at })) });
+app.get('/api/admin/points', async (c) => { needAdmin(c); return c.json(await adminPoints(c.get('sql'))); });
+/** Add one, or change one that no 红包 has used. Whatever it asks for changed: it has to be tested again. */
+app.post('/api/admin/points', async (c) => {
+  const uid = needAdmin(c), sql = c.get('sql'), b = (await body(c)) as Record<string, unknown>, text = (v: unknown) => (typeof v === 'string' ? v.trim() : ''), name = text(b.name), unit = text(b.unit), step = parseAmount(text(b.step)), url = readSite(b.url, new URL(c.env.APP_ORIGIN).hostname);
+  const bad = (s: string) => !s || [...s].length > 8 || /[\0-\x1f]/.test(s) || /^(?:ldc|雨额|credit|drip)$/i.test(s);
+  if (bad(name) || bad(unit) || !step || step > 1e10 || !url) throw new HttpError(400, url ? 'bad_input' : 'bad_url');
+  if ((await sql`select 1 from points where lower(name) = lower(${name}) and id::text <> ${text(b.id)}`).length) throw new HttpError(409, 'name');
+  if (b.id) {
+    const [r] = await sql`update points p set name = ${name}, unit = ${unit}, step = ${step}, url = ${url}, on_ = p.on_ and p.url = ${url} and p.step = ${step}, tested = case when p.url = ${url} and p.step = ${step} then p.tested end
+      where id::text = ${text(b.id)} and ((p.step = ${step} and p.url = ${url}) or not exists (select 1 from packets where points_id = p.id)) returning 1 as x`;
+    if (!r) throw new HttpError(409, 'used');
+  } else await sql`insert into points (name, unit, step, url, added_by) values (${name}, ${unit}, ${step}, ${url}, ${uid})`;
+  return c.json(await adminPoints(sql));
+});
+app.post('/api/admin/points/:id/test', async (c) => {
+  needAdmin(c);
+  const sql = c.get('sql'), id = c.req.param('id'), b = (await body(c)) as { key?: unknown; to?: unknown }, to = Number(b.to), [p] = /^[0-9a-f-]{36}$/.test(id) ? await sql`select url, step from points where id = ${id}` : [];
+  if (!p) throw new HttpError(404, 'missing');
+  if (typeof b.key !== 'string' || !/^[\x21-\x7e]{1,400}$/.test(b.key.trim()) || !Number.isSafeInteger(to) || to <= 0) throw new HttpError(400, 'bad_input');
+  await sql`update points set tested = ${JSON.stringify(await testPoints(p.url, b.key.trim(), Number(p.step), to))}, tested_at = now() where id = ${id}`;
+  return c.json(await adminPoints(sql));
+});
+app.post('/api/admin/points/:id/on', async (c) => {
+  needAdmin(c);
+  const sql = c.get('sql'), id = c.req.param('id'), on = ((await body(c)) as { on?: unknown }).on === true, [p] = /^[0-9a-f-]{36}$/.test(id) ? await sql`select tested from points where id = ${id}` : [];
+  if (!p) throw new HttpError(404, 'missing');
+  const steps = p.tested ? (JSON.parse(p.tested) as { ok: boolean }[]) : [];
+  if (on && (steps.length < 12 || steps.some((x) => !x.ok))) throw new HttpError(409, 'untested');
+  await sql`update points set on_ = ${on} where id = ${id}`;
+  return c.json(await adminPoints(sql));
 });
 
 app.get('/api/admin/judges', async (c) => {
   needAdmin(c);
   const sql = c.get('sql');
   const now = await newest(c), held = await countingNow(sql);
-  const rows = await sql`select version, counts, setup, want, note, id, name, pair, ok_at, seen_at, coalesce(seen_at > now() - interval '150 seconds', false) as online, (select count(*)::int from entries where judge_id = j.id and state = 'done') as done
+  const rows = await sql`select version, counts, setup, want, note, id, name, pair, ok_at, seen_at, coalesce(seen_at > now() - interval '150 seconds', false) as online, (select count(*)::int from entries where judge_id = j.id and state = 'done') + (select count(*)::int from tries where judge_id = j.id and state = 'done') as done
     from judges j where gone_at is null and (ok_at is not null or created_at > now() - interval '1 hour') order by ok_at is not null, created_at desc`;
-  const [q] = await sql`select count(*)::int as n from entries where state <> 'done'`;
+  const [q] = await sql`select (select count(*) from entries where state <> 'done')::int + (select count(*) from tries where state <> 'done')::int as n`;
   return c.json({ waiting: q.n, items: rows.map((j) => ({ id: j.id, name: j.name, pair: j.ok_at ? null : j.pair, online: j.online, seenAt: j.seen_at, done: j.done, update: j.ok_at ? standing(j as any, now, held) : null, note: j.note })), news: now.news });
 });
 app.post('/api/admin/judges/:id', async (c) => {
@@ -1520,19 +1911,19 @@ app.post('/api/packets/:code/passwords', async (c) => {
 const packetOf = (c: C, code: string) => memo(c).get(`pkt:${code}`, 4000, async () => {
   const sql = c.get('sql');
   const [p] = await sql`
-    select p.id, p.code, p.kind, p.title, p.total, p.count, p.public, p.open_at, p.expires_at, p.refunded_at, p.currency, p.paused, p.rule, p.spread, p.min_level, p.tokens_ok, to_json(p.checks) as checks,
+    select p.id, p.code, p.kind, p.title, p.total, p.count, p.public, p.open_at, p.expires_at, p.refunded_at, p.currency, ${pointsCols(sql)}, p.paused, p.rule, p.spread, p.min_level, p.tokens_ok, p.cover, to_json(p.checks) as checks,
       (select count(*)::int from payouts where packet_id = p.id and status in ('pending', 'failed')) as unpaid,
       p.passwords is not null as has_password, coalesce(cardinality(p.passwords), 0) as pw_count, p.hint, p.sender_id,
       u.username as sender, u.name as sender_name, u.avatar as sender_avatar,
       (select count(*)::int from shares where packet_id = p.id and taker_id is null) as left
-    from packets p join users u on u.id = p.sender_id where p.code = ${code}`;
+    from packets p join users u on u.id = p.sender_id left join points pt on pt.id = p.points_id where p.code = ${code}`;
   if (!p) return null;
   const over = p.refunded_at !== null || new Date(p.expires_at) <= new Date();
   const [takers, k] = await Promise.all([sql`
     select u.username, u.avatar, s.amount, s.taken_at, s.token_id is not null as token from shares s join users u on u.id = s.taker_id
     where s.packet_id = ${p.id} and s.taker_id is not null order by s.taken_at desc limit 30`,
     // Prizes come by rank, all at once: nobody was lucky or fast.
-    p.kind === 'code' ? { fastest: null, luckiest: null, unluckiest: null, slowest: null, twins: [] } : kings(sql, p.id, p.kind === 'lucky', over || p.left === 0)]);
+    p.kind === 'code' || p.kind === 'riddle' ? { fastest: null, luckiest: null, unluckiest: null, slowest: null, twins: [] } : kings(sql, p.id, p.kind === 'lucky', over || p.left === 0)]);
   return { p, over, takers, k };
 });
 app.get('/api/packets/:code', async (c) => {
@@ -1546,12 +1937,12 @@ app.get('/api/packets/:code', async (c) => {
   const p = { ...x.p, ...me } as any, on = p.checks.length ? await checksFor(c) : [];
   // One the 站长 has turned off since then is not asked for: it could not be passed.
   const checks = on.filter((x) => p.checks.includes(x.kind));
-  const king = (x: King | null) => x && { ...x, amount: formatAmount(x.amount) };
+  const show = (n: unknown) => shownAmount(n as number, p), king = (x: King | null) => x && { ...x, amount: show(x.amount) };
   return c.json({
-    code: p.code, currency: p.currency, paused: p.paused !== null, pay: p.pay,
+    code: p.code, currency: p.currency, points: aboutPoints(p), paused: p.paused !== null, pay: p.pay,
     // Why, and how many wait, is the sender's business.
     pausedWhy: Number(p.sender_id) === uid ? p.paused : null, unpaid: Number(p.sender_id) === uid ? p.unpaid : 0,
-    kind: p.kind, rule: p.rule, spread: p.spread, title: p.title, total: formatAmount(p.total), count: p.count, left: p.left,
+    kind: p.kind, cover: p.cover, rule: p.rule, spread: p.spread, title: p.title, total: show(p.total), count: p.count, left: p.left,
     openAt: p.open_at, expiresAt: p.expires_at, over, minLevel: p.min_level, tooLow: p.too_low, blocked: p.blocked, tokensOk: p.tokens_ok, hasPassword: p.has_password, hint: p.hint,
     checks: checks.map((x) => x.kind),
     /** What this page still has to get passes for. */
@@ -1559,8 +1950,8 @@ app.get('/api/packets/:code', async (c) => {
     isSender: uid !== null && Number(p.sender_id) === uid,
     passwordCount: Number(p.sender_id) === uid ? p.pw_count : null,
     sender: { username: p.sender, name: p.sender_name, avatar: p.sender_avatar },
-    mine: p.mine === null ? null : formatAmount(p.mine),
-    takers: takers.map((t) => ({ username: t.username, avatar: t.avatar, amount: formatAmount(t.amount), at: t.taken_at, token: t.token })),
+    mine: p.mine === null ? null : show(p.mine),
+    takers: takers.map((t) => ({ username: t.username, avatar: t.avatar, amount: show(t.amount), at: t.taken_at, token: t.token })),
     fastest: king(k.fastest), luckiest: king(k.luckiest), unluckiest: king(k.unluckiest), slowest: king(k.slowest), twins: k.twins,
   });
 });
@@ -1570,25 +1961,36 @@ async function grabWithLdc(c: C, code: string, uid: number, pw: string | null) {
   const r = await grabLdc(sql, code, uid, pw, c.get('token')?.id);
   if (!r.ok) return c.json({ error: r.reason }, 409);
   const [me] = await sql`select username, avatar from users where id = ${uid}`;
-  const pay = await payShare(sql, r.pid, await openSecret(c.env.SESSION_SECRET, r.secretEnc), { id: r.payout, userId: uid, username: me.username, amount: r.amount });
-  if (pay.status === 'void') return c.json({ error: 'no_credit' }, 409); // the share is free again, tell nobody
+  const o = { id: r.payout, userId: uid, username: me.username, amount: r.amount }, secret = await openSecret(c.env.SESSION_SECRET, r.secretEnc);
+  const pay = r.url ? await payPoints(sql, r.url, secret, { ...o, title: r.title, keep: false }) : await payShare(sql, r.pid, secret, o), [m] = r.url ? await sql`select 'points' as currency, step from points where url = ${r.url} limit 1` : [], amount = shownAmount(r.amount, m as any);
+  if (pay.status === 'void') return c.json({ error: r.url ? 'no_account' : 'no_credit' }, 409); // the share is free again, tell nobody
   const room = c.env.ROOM.get(c.env.ROOM.idFromName(code));
   c.executionCtx.waitUntil(room.publish({
     left: r.left, paused: pay.status === 'failed',
-    taker: { username: me.username, avatar: me.avatar, amount: formatAmount(r.amount), at: new Date().toISOString(), ms: r.ms, token: !!c.get('token') },
+    taker: { username: me.username, avatar: me.avatar, amount, at: new Date().toISOString(), ms: r.ms, token: !!c.get('token') },
   }).catch(() => {}));
-  return c.json({ amount: formatAmount(r.amount), left: r.left, pay: pay.status });
+  return c.json({ amount, left: r.left, pay: pay.status });
 }
 
 /** The sender has topped up (or fixed the key): pay what is owed now instead of waiting for the cron. */
 app.post('/api/packets/:code/resume', async (c) => {
   const uid = needUser(c);
   const sql = c.get('sql');
-  const [p] = await sql`select id from packets where code = ${c.req.param('code')} and sender_id = ${uid} and currency = 'ldc'`;
+  const [p] = await sql`select id from packets where code = ${c.req.param('code')} and sender_id = ${uid} and currency <> 'drip'`;
   if (!p) throw new HttpError(404, 'missing');
   const r = await retryPayouts(sql, (s) => openSecret(c.env.SESSION_SECRET, s), { packetId: p.id, limit: 12, waitSeconds: 40 });
   const [n] = await sql`select paused, (select count(*)::int from payouts where packet_id = ${p.id} and status in ('pending', 'failed')) as unpaid from packets where id = ${p.id}`;
   return c.json({ paused: n.paused, unpaid: n.unpaid, tried: r.tried, done: r.done });
+});
+
+/** 三方积分 I won and did not get, because I had no account there: I have one now. */
+app.post('/api/packets/:code/collect', async (c) => {
+  const uid = needUser(c), sql = c.get('sql'), code = c.req.param('code'), [p] = await sql`select id from packets where code = ${code} and currency = 'points'`;
+  if (!p) throw new HttpError(404, 'missing');
+  await retryPayouts(sql, opener(c.env), { packetId: p.id, userId: uid, limit: 1, waitSeconds: 20 });
+  const [o] = await sql`select status, note from payouts where packet_id = ${p.id} and user_id = ${uid} and status <> 'void'`;
+  memo(c).drop(`rid:${code}`);
+  return c.json({ pay: o?.status ?? null, note: o?.note ?? null });
 });
 
 // ---------- the user's own Credit app, for LDC 红包 ----------
@@ -1653,7 +2055,7 @@ app.post('/api/packets/:code/grab', async (c) => {
   if (!way) memo(c).drop(`way:${code}`);
   // A program with a 令牌 says so openly, and the sender may refuse those.
   if (kind && !c.get('token') && !(await allPassed(c.env.SESSION_SECRET, b.passes, uid, code, kind.checks))) return c.json({ error: 'human' }, 403);
-  if (kind?.currency === 'ldc') return grabWithLdc(c, code, uid, pw);
+  if (kind && kind.currency !== 'drip') return grabWithLdc(c, code, uid, pw);
   const r = await grab(c.get('sql'), code, uid, pw, c.get('token')?.id);
   if (!r.ok || r.left === 0) {
     const all = await memo(c).get(`gone:${code}`, 600_000, () => takersOf(c.get('sql'), code)).catch(() => null);
@@ -1661,7 +2063,7 @@ app.post('/api/packets/:code/grab', async (c) => {
   }
   if (!r.ok) return c.json({ error: r.reason }, r.reason === 'missing' ? 404 : 409);
   const room = c.env.ROOM.get(c.env.ROOM.idFromName(code));
-  const me = await memo(c).get(`who:${uid}`, 60_000, async () => (await c.get('sql')`select username, avatar from users where id = ${uid}`)[0]);
+  const me = await whoIs(c, uid);
   c.executionCtx.waitUntil(room.publish({
     left: r.left, taker: { username: me.username, avatar: me.avatar, amount: formatAmount(r.amount), at: new Date().toISOString(), ms: r.ms, token: !!c.get('token') },
   }).catch(() => {}));
@@ -1709,9 +2111,9 @@ app.post('/api/human/:code', async (c) => {
 
 // Lists for the home search box: the 红包 of a forum topic, or the live 红包 behind a 口令.
 const listCols = (sql: postgres.Sql) => sql`
-  p.code, p.currency, p.kind, p.title, p.total, p.count, p.open_at, p.min_level, p.tokens_ok, p.passwords is not null as has_password, u.username as sender, u.avatar,
-  (select count(*)::int from shares where packet_id = p.id and taker_id is null) as left`;
-const listItem = (r: any) => ({ code: r.code, currency: r.currency, kind: r.kind, title: r.title, total: formatAmount(r.total), count: r.count, left: r.left, openAt: r.open_at, sender: r.sender, avatar: r.avatar, hasPassword: r.has_password, minLevel: r.min_level, tokensOk: r.tokens_ok });
+  p.code, p.currency, p.kind, p.cover, p.title, p.total, p.count, p.open_at, p.min_level, p.tokens_ok, p.passwords is not null as has_password, u.username as sender, u.avatar, (select unit from points where id = p.points_id) as unit, (select step from points where id = p.points_id) as step,
+  (select count(*)::int from shares where packet_id = p.id and taker_id is null) as left, case when p.kind = 'riddle' then (select sum(amount)::bigint from shares where packet_id = p.id and taker_id is null) end as pool`;
+const listItem = (r: any) => ({ code: r.code, currency: r.currency, ...(r.currency === 'points' ? { unit: r.unit } : {}), kind: r.kind, cover: r.cover, title: r.title, total: shownAmount(r.total, r), count: r.count, left: r.left, ...(r.kind === 'riddle' ? { pool: shownAmount(r.pool ?? 0, r) } : {}), openAt: r.open_at, sender: r.sender, avatar: r.avatar, hasPassword: r.has_password, minLevel: r.min_level, tokensOk: r.tokens_ok });
 
 app.get('/api/topic/:id', async (c) => {
   const id = Number(c.req.param('id'));
@@ -1756,13 +2158,32 @@ app.all('/api/*', (c) => c.notFound());
 // ---------- /r/:code: the SPA page, with link-preview tags for the forum's Onebox ----------
 const esc = (s: string) => s.replace(/[&<>"]/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[ch]!);
 app.use('/r/*', withDb);
+/** Somebody's picture, to be drawn into another: that one may load nothing. null: do without. */
+async function faceOf(url: string | null): Promise<string | null> {
+  try {
+    const u = new URL((url ?? '').replace('{size}', '96'), 'https://linux.do');
+    if (!url || u.protocol !== 'https:') return null;
+    const r = await fetch(u, { signal: AbortSignal.timeout(2500) }), type = /^image\/(?:png|jpeg|gif|webp)/.exec(r.headers.get('Content-Type') ?? '')?.[0], raw = r.ok && type ? await upTo(r, 60_000) : null;
+    return raw?.length ? `data:${type};base64,${Buffer.from(raw).toString('base64')}` : null;
+  } catch { return null; }
+}
+app.get('/r/:file{[a-z0-9]{4,16}\\.svg}', async (c) => {
+  const x = await packetOf(c, c.req.param('file').slice(0, -4));
+  if (!x) return c.body(null, 404);
+  const p = x.p, show = (n: unknown) => shownAmount(n as number, p as any);
+  const pool = p.kind === 'riddle' ? show((await c.get('sql')`select coalesce(sum(amount), 0)::bigint as n from shares where packet_id = ${p.id} and taker_id is null`)[0].n) : null;
+  const face = await memo(c).get(`face:${p.sender_avatar}`, 6 * 3600_000, () => faceOf(p.sender_avatar));
+  return c.body(picture({ title: p.title, kind: p.kind, cover: p.cover, currency: p.currency, unit: p.unit, sender: p.sender, face, amount: show(p.total), password: p.has_password, count: p.count, left: p.left, pool, openAt: new Date(p.open_at), expiresAt: new Date(p.expires_at), over: x.over }), 200, {
+    'Content-Type': 'image/svg+xml; charset=utf-8', 'Cache-Control': 'public, max-age=60', 'Access-Control-Allow-Origin': '*', 'Cross-Origin-Resource-Policy': 'cross-origin', 'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'", 'X-Content-Type-Options': 'nosniff',
+  });
+});
 app.get('/r/:code', async (c) => {
   const page = await c.env.ASSETS.fetch(new URL('/', c.req.url));
   let title = 'Drip 红包', desc = '来抢个红包', status = 200;
   try {
     const p = (await packetOf(c, c.req.param('code')))?.p;
     if (p) {
-      title = `${p.title} · ${p.sender} 的${p.kind === 'code' ? '比赛' : '红包'}`;
+      title = `${p.title} · ${p.sender} 的${p.kind === 'code' ? '比赛' : p.kind === 'riddle' ? '判定器红包' : '红包'}`;
       desc = `${formatAmount(p.total)} ${p.currency === 'ldc' ? 'LDC' : '💧'}，${p.kind === 'code' ? `前 ${p.count} 名分` : `${p.count} 份，还剩 ${p.left} 份`}`;
     } else status = 404;
   } catch (e) {
@@ -1790,7 +2211,7 @@ export async function tick(env: Env) {
   await step('askLegs', () => askLegs(sql, open, { limit: 2 }));
   await step('payWaiting', () => payWaiting(sql));
   await step('collectOwed', () => collectOwed(sql));
-  await step('retryPayouts', () => retryPayouts(sql, open, { limit: 6, waitSeconds: 1500 }));
+  await step('retryPayouts', () => retryPayouts(sql, open, { limit: 12, waitSeconds: 1500 }));
   await step('forgetSecrets', () => forgetSecrets(sql));
   await step('forgetDevices', () => forgetDevices(sql));
   await step('refundSilent', () => refundSilent(sql, 10));
@@ -1824,7 +2245,7 @@ export default {
       }
       return env.ROOM.get(env.ROOM.idFromName(line[1] ?? JUDGES)).fetch(req);
     }
-    if (/^\/(?:pay|ui|i)\//.test(url.pathname)) return env.ASSETS.fetch(new URL('/', url));
+    if (/^\/(?:pay|ui|i|judges|send)\//.test(url.pathname)) return env.ASSETS.fetch(new URL('/', url));
     const same = sameForAll(req, url), keep = same && new Request(new URL(`https://same.drip${url.pathname}${url.search}`));
     if (same === 'nobody') return Response.json({ user: null }, { headers: { 'Cache-Control': 'no-store' } });
     if (keep) {

@@ -6,6 +6,7 @@ import { openSmtp, SmtpError, type Wire } from './smtp.ts';
 import { formatAmount } from './money.ts';
 import { namesOf, noticesFor, traceDisputes } from './trace.ts';
 import { pgArray } from './core.ts';
+import { purseLetters } from './purse.ts';
 
 /** The community mailbox sends 50 in any 24 hours, the 站长's own mail included. */
 export const DAILY = 45;
@@ -27,6 +28,9 @@ export async function writeLetters(sql: Sql, origin: string) {
     where u.id = ${userId} and u.letters and u.mail_enc is not null
       and (select count(*) from letters where user_id = u.id and created_at > now() - interval '1 day') < ${PER_PERSON}
     on conflict (key) do nothing`;
+
+  // First: with too little LDC there, nobody's 转出 works.
+  await purseLetters(sql, origin, put);
 
   // Frozen 💧, largest first, and sales that were paid with it.
   const cases = await traceDisputes(sql);

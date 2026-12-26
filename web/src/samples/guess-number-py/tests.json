@@ -1,0 +1,60 @@
+{
+  "params": {
+    "max": 100,
+    "answer": 42,
+    "tries": 3,
+    "winners": 5
+  },
+  "tests": [
+    {
+      "name": "猜中",
+      "input": "42",
+      "expect": {
+        "add": 2000,
+        "settle": true,
+        "message": "猜中了！"
+      }
+    },
+    {
+      "name": "大了",
+      "input": "50",
+      "expect": {
+        "message": "大了，还能猜 2 次"
+      }
+    },
+    {
+      "name": "最后一次也没中",
+      "input": "7",
+      "user": {
+        "attempts": 2
+      },
+      "expect": {
+        "settle": true,
+        "message": "小了，次数用完了"
+      }
+    },
+    {
+      "name": "不是整数",
+      "input": "四十二",
+      "expect": {
+        "message": "要写一个整数"
+      }
+    },
+    {
+      "name": "三方积分也能用",
+      "input": "42",
+      "hongbao": {
+        "total": 50,
+        "points": {
+          "name": "星星",
+          "unit": "星星",
+          "step": "1"
+        }
+      },
+      "expect": {
+        "add": 10,
+        "settle": true
+      }
+    }
+  ]
+}

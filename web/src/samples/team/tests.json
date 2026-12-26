@@ -1,0 +1,59 @@
+{
+  "params": {
+    "size": 2,
+    "teams": 2
+  },
+  "tests": [
+    {
+      "name": "开团",
+      "input": "来",
+      "user": {
+        "id": 7
+      },
+      "expect": {
+        "message": "开团了，还差 1 人。把链接发出去",
+        "player": {
+          "param": "7"
+        }
+      }
+    },
+    {
+      "name": "人没齐，再把团长的链接传下去",
+      "input": "我来",
+      "param": "7",
+      "params": {
+        "size": 3
+      },
+      "state": {
+        "7": [
+          "7"
+        ]
+      },
+      "players": {
+        "7": {
+          "pending": 0
+        }
+      },
+      "user": {
+        "id": 8
+      },
+      "expect": {
+        "message": "入团了，还差 1 人。把链接发出去",
+        "player": {
+          "param": "7"
+        }
+      }
+    },
+    {
+      "name": "乱写的链接不算",
+      "input": "来",
+      "user": {
+        "id": 9
+      },
+      "param": "12345",
+      "expect": {
+        "messageIncludes": "开团了"
+      }
+    }
+  ]
+}

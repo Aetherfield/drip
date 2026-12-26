@@ -7,6 +7,7 @@
   import { backOut } from 'svelte/easing';
   import Icon from '../lib/Icon.svelte';
   import Tile from '../lib/Tile.svelte';
+  import Embed from '../lib/Embed.svelte';
   import Amount from '../lib/Amount.svelte';
   import Menu from '../lib/Menu.svelte';
   import Md from '../lib/Md.svelte';
@@ -100,7 +101,7 @@
       <h1 class="copy">{p.title}</h1>
       <div class="pot"><Amount value={p.total} size={40} /><span class="grow"></span>
         <span class="end"><span>{c?.settled || p.over ? t('结束了') : ended ? t('截止了，在判最后几份') : t('离截止还有')}</span>{#if !ended}<b class="num">{left}</b>{/if}</span></div>
-      <p>{c ? (c.score === 'short' ? t('全部用例都过的人里，代码最短的赢') : t('全部用例都过的人里，跑的指令最少的赢')) : ''}{p.minLevel ? t(' · {0} 级以上', p.minLevel) : ''}</p>
+      <p>{c ? (c.score === 'first' ? t('先全过的赢，之前每错一次多算 20 分钟') : c.score === 'short' ? t('全部用例都过的人里，代码最短的赢') : t('全部用例都过的人里，跑的指令最少的赢')) : ''}{p.minLevel ? t(' · {0} 级以上', p.minLevel) : ''}</p>
       {#if c}<ol class="prizes" aria-label={t('奖金')}>{#each c.prizes.slice(0, 6) as x, i}<li><span>{i + 1}</span>{x}</li>{/each}{#if c.prizes.length > 6}<li class="rest">{t('共 {0} 名', c.prizes.length)}</li>{/if}</ol>{/if}
     </section>
 
@@ -112,8 +113,8 @@
         <div class="group io"><div><span class="footnote">{t('输入')}</span><pre class="code copy">{s.in || t('（空）')}</pre></div><div><span class="footnote">{t('输出')}</span><pre class="code copy">{s.out}</pre></div>
           {#if s.cut}<p class="whole footnote"><span class="grow">{t('太长了，这里只有开头')}</span>{#each ['in', 'out'] as x}<a class="small" href={`/api/contests/${p.code}/samples/${s.n}/${x}`} download={`${s.n}.${x}`}>{t('下载 {0}', `${s.n}.${x}`)}</a>{/each}</p>{/if}</div>
       {/each}
-      <p class="footnote under">{t('一共 {0} 个用例，{1} 个不公开。程序从标准输入读，往标准输出写。', c.tests, c.tests - c.samples.length)}</p>
-      <div class="group"><button class="row" onclick={share}><Tile icon={copied ? 'check' : 'share'} tint={copied ? '#34c759' : '#007aff'} /><span class="grow">{copied ? t('链接已复制') : t('分享链接')}</span></button>
+      <p class="footnote under">{t('一共 {0} 个用例，{1} 个不公开。程序从标准输入读，往标准输出写。', c.tests, c.tests - c.samples.length)}{c.native ? ` ${t('每个限 {0} 秒，JavaScript 是 2 倍，Python 是 5 倍；内存 256 MB。', (c.limitMs ?? 2000) / 1000)}` : ''}</p>
+      <div class="group"><button class="row" onclick={share}><Tile icon={copied ? 'check' : 'share'} tint={copied ? '#34c759' : '#007aff'} /><span class="grow">{copied ? t('链接已复制') : t('分享链接')}</span></button><Embed code={p.code} title={p.title} />
         {#if p.isSender && !p.over && !ended}<button class="row" onclick={end}><Tile icon="back" tint="#ff3b30" /><span class={['grow', { red: sure }]}>{sure ? t('再点一次，结束比赛') : t('提前结束')}</span></button>{/if}</div>
       {#if ending}<p class="footnote under" role="status">{ending}</p>{/if}
     {:else if bad}<p class="footnote under" role="status">{t('没连上，刷新再试')}</p>
@@ -122,8 +123,8 @@
     {#if c}
       {#if !ended && !p.over}
         <div class="group edit">
-          <div class="row bar"><span class="grow">{t('写代码')}</span><Menu label={t('语言')} bind:value={lang} options={LANGS} /></div>
-          <Code bind:value={source} max={65536} ontoobig={() => (msg = t('代码最多 64 KB'))} label={t('你的代码')} placeholder={lang === 'js' ? t('input 是全部输入，readline() 读一行，print() 输出') : t('粘贴或者直接写')} />
+          <div class="row bar"><span class="grow">{t('写代码')}</span><Menu label={t('语言')} bind:value={lang} options={c.native ? LANGS : LANGS.filter(([k]) => k !== 'py')} /></div>
+          <Code bind:value={source} max={65536} ontoobig={() => (msg = t('代码最多 64 KB'))} label={t('你的代码')} placeholder={lang === 'js' && !c.native ? t('input 是全部输入，readline() 读一行，print() 输出') : t('粘贴或者直接写')} />
           <div class="row bar"><span class="footnote grow num">{t('{0} 字节', bytesOf(source))}</span>
             {#if !session.me?.user}{#if !session.loading}<a class="btn btn-send" href={loginUrl()}>{t('登录后交')}</a>{/if}
             {:else}<button class="btn btn-send" bind:this={button} disabled={busy || pending || early || !source.trim() || p.tooLow || p.blocked || c.left === 0} onclick={submit}>{pending ? t('在判了') : t('交上去')}</button>{/if}</div>
@@ -140,7 +141,7 @@
               <button class="row" onclick={() => (shown = shown === `m${e.id}` ? '' : `m${e.id}`)} aria-expanded={shown === `m${e.id}`}>
                 <span class={['dot', e.state !== 'done' ? 'run' : e.why ? 'no' : 'yes']}>{#if e.state === 'done'}<Icon icon={e.why ? 'xmark' : 'check'} size={12} />{/if}</span>
                 <span class="grow"><span>{e.state === 'queued' ? (e.ahead ? t('排队，前面还有 {0} 份', e.ahead) : t('排队')) : e.state === 'running' ? t('在判') : e.why ? why(e.why) : t('全过')}{#if e.state === 'done' && e.why && e.why !== 'compile' && e.why !== 'broke'}<span class="footnote aside">{t('第 {0} 个用例', e.passed + 1)}</span>{/if}</span>
-                  <span class="footnote num">{langName(e.lang)} · {e.state === 'done' && !e.why ? points(c.score, c.score === 'short' ? e.bytes : e.fuel ?? 0) : t('{0} 字节', e.bytes)} · {time(e.at)}</span></span>
+                  <span class="footnote num">{langName(e.lang)} · {c.score === 'first' && e.state === 'done' && !e.why ? t('最慢 {0} 毫秒', e.ms ?? 0) : e.state === 'done' && !e.why ? points(c.score, c.score === 'short' ? e.bytes : e.fuel ?? 0) : t('{0} 字节', e.bytes)} · {time(e.at)}</span></span>
               </button>
               {#if shown === `m${e.id}`}<div class="more" transition:slide={unfold()}>{#if e.detail}<pre class="code copy">{e.detail}</pre>{:else if e.why && e.state === 'done' && e.why !== 'compile' && e.why !== 'broke'}<p class="footnote">{t('这个用例不公开，只能告诉你没过。')}</p>{/if}{#if !ended}<button class="small" onclick={() => back(e.id, e.lang)}>{t('放回编辑框')}</button>{/if}</div>{/if}
             </div>
@@ -156,7 +157,7 @@
               <svelte:element this={canSee(r) ? 'button' : 'div'} class={['row', { me: r.username === me }]} role={canSee(r) ? 'button' : undefined} onclick={canSee(r) ? () => peek(r.id) : undefined}>
                 <span class={['place num', `p${r.place}`]}>{r.place}</span>
                 {#if avatar(r.avatar, 64)}<img class="av" src={avatar(r.avatar, 64)} alt="" width="32" height="32" />{:else}<span class="av"></span>{/if}
-                <span class="grow"><span class="name">{r.username}</span><span class="footnote num">{points(c.score, r.points)} · {langName(r.lang)}</span></span>
+                <span class="grow"><span class="name">{r.username}</span><span class="footnote num">{points(c.score, r.points)}{r.wrong && c.score === 'first' ? t(' · 错过 {0} 次', r.wrong) : ''} · {langName(r.lang)}</span></span>
                 {#if r.amount}<span class={{ maybe: !c.settled }}><Amount value={r.amount} /></span>{/if}
               </svelte:element>
               {#if shown === r.id}<div class="more" transition:slide={unfold()}><pre class="code copy">{code[r.id]}</pre></div>{/if}

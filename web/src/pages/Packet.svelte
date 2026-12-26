@@ -8,14 +8,17 @@
   import Amount from '../lib/Amount.svelte';
   import Passwords from '../lib/Passwords.svelte';
   import { dur, reduced, shake, unfold } from '../lib/motion';
-  import { api, ApiError, avatar, demo, embedded, loginUrl, type King, type Packet } from '../lib/api';
+  import { api, ApiError, avatar, demo, embedded, loginUrl, unitOf, type King, type Packet } from '../lib/api';
   import Oops_ from '../lib/Oops.svelte';
   import { oopsOf, type Oops } from '../lib/oops';
   import { session } from '../lib/state.svelte';
   import { guard, Line, nameOf, type Human, type State } from '../lib/human';
   import Check from '../lib/Check.svelte';
   import Tile from '../lib/Tile.svelte';
+  import Embed from '../lib/Embed.svelte';
   import Contest from './Contest.svelte';
+  import Riddle from './Riddle.svelte';
+  import { rainOf } from '../lib/cover';
   import { tagsOf } from '../lib/titles';
 
   let { code }: { code: string } = $props();
@@ -28,10 +31,11 @@
   let copied = $state(false);
   let now = $state(Date.now());
   let pushed = $state.raw<object | null>(null);
+  let news = $state.raw<object | null>(null);
 
   const REASONS: Record<string, string> = {
     gone: t('手慢了，抢完了'), already: t('你已经抢过了'), not_open: t('还没到开抢时间'), expired: t('这个红包已经过期'),
-    missing: t('找不到这个红包'), password: t('口令不对，再想想'), login: t('要先登录'), own: t('自己发的 LDC 红包自己抢不了，Credit 不让付给自己'), level: t('你的信任等级不够。刚升级的话，重新登录一次'), token: t('发的人不让程序领'), blocked: t('这个红包你抢不了'), banned: t('你的号被站长封了'), paused: t('发的人那边付不出 LDC 了，先暂停'), no_credit: t('你的号还收不了 LDC：先去 credit.linux.do 登录一次。改过用户名的话，在这里重新登录'), bad_origin: t('请求来源不对'), human: t('没通过人机验证，再点一次试试'), human_down: t('验证服务没连上，再点一次试试'), server: t('服务器出错了，等会再试'),
+    missing: t('找不到这个红包'), password: t('口令不对，再想想'), login: t('要先登录'), own: t('自己发的 LDC 红包自己抢不了，Credit 不让付给自己'), no_account: t('你在那个网站还没有账户。去登录一次再来抢，这份先放回去了'), level: t('你的信任等级不够。刚升级的话，重新登录一次'), token: t('发的人不让程序领'), blocked: t('这个红包你抢不了'), banned: t('你的号被站长封了'), paused: t('发的人那边付不出 LDC 了，先暂停'), no_credit: t('你的号还收不了 LDC：先去 credit.linux.do 登录一次。改过用户名的话，在这里重新登录'), bad_origin: t('请求来源不对'), human: t('没通过人机验证，再点一次试试'), human_down: t('验证服务没连上，再点一次试试'), server: t('服务器出错了，等会再试'),
   };
 
   async function load() {
@@ -53,7 +57,8 @@
         const d = JSON.parse(m.data);
         if (!p) return;
         if (d.board) pushed = d.board;
-        if (d.over && p.kind === 'code') load();
+        if (d.riddle) news = d.riddle;
+        if (d.over && (p.kind === 'code' || p.kind === 'riddle')) load();
         if (typeof d.left === 'number') p.left = Math.min(p.left, d.left);
         if (d.paused) p.paused = true;
         if (d.over) p.over = true;
@@ -75,9 +80,10 @@
   const openIn = $derived(p ? new Date(p.openAt).getTime() - now : 0);
   const pct = $derived(p ? ((p.count - p.left) / p.count) * 100 : 0);
   const mine = $derived(got ?? p?.mine ?? null);
-  const ldc = $derived(p?.currency === 'ldc');
-  const unit = $derived(p?.currency ?? 'drip');
-  const canGrab = $derived(!!p && !p.over && p.left > 0 && openIn <= 0 && !mine && !p.paused && !p.tooLow && !p.blocked && !session.me?.banned && !(p.currency === 'ldc' && p.isSender));
+  /** Paid by the sender's account elsewhere: at Credit, or at `host` in its points. */
+  const ldc = $derived(!!p && p.currency !== 'drip'), host = $derived(p?.points?.host);
+  const unit = $derived(p ? unitOf(p) : 'drip');
+  const canGrab = $derived(!!p && !p.over && p.left > 0 && openIn <= 0 && !mine && !p.paused && !p.tooLow && !p.blocked && !session.me?.banned && !(ldc && p.isSender));
 
   // The sender keeps somebody out of their next 红包, from the list of who grabbed this one.
   let sureOf = $state('');
@@ -94,7 +100,7 @@
     resuming = true; resumed = '';
     try {
       const r = await api<{ paused: string | null; unpaid: number; tried: number }>(`/packets/${code}/resume`, { body: {} });
-      resumed = !r.tried && r.unpaid ? t('刚试过，过一分钟再来') : r.paused ? t('还是不行：{0}', r.paused) : r.unpaid ? t('还有 {0} 份在等 Credit 答复', r.unpaid) : t('都付出去了');
+      resumed = !r.tried && r.unpaid ? t('刚试过，过一分钟再来') : r.paused ? t('还是不行：{0}', r.paused) : r.unpaid ? t('还有 {0} 份在等对方答复', r.unpaid) : t('都付出去了');
       await load();
     } catch { resumed = t('没连上，再试一次'); } finally { resuming = false; }
   }
@@ -225,22 +231,24 @@
   <Oops_ oops={err} retry={() => { err = null; load(); }} />
 {:else if p?.kind === 'code'}
   <Contest {p} {pushed} reload={load} />
+{:else if p?.kind === 'riddle'}
+  <Riddle {p} {news} reload={load} />
 {:else}
 <main class="page split">
   {#if !p}
     <div class="env bone" aria-busy="true"></div>
   {:else}
     <div class="cols"><div class="col stay">
-    <div class={['env', { opened: !!mine, live: !!got, busy, dim: !mine && (p.over || p.left === 0) }]} bind:this={env} style="view-transition-name: packet">
+    <div class={['env', { opened: !!mine, live: !!got, busy, dim: !mine && (p.over || p.left === 0) }]} bind:this={env} data-cover={p.cover ?? 'red'} style:--rain={rainOf(p.cover)} style="view-transition-name: packet">
       <div class="in">
       <div class="letter">
         {#if mine}
           <span class="footnote">{t('你抢到了')}</span>
           <Amount value={mine} size={54} {unit} tween from={got ? '0.00' : undefined} />
           {#if !ldc}<span class="footnote ok"><Icon icon="check" size={11} /> {got ? t('已进雨额') : t('抢到时已存进雨额')}</span>
-          {:else if p.pay === 'done'}<span class="footnote ok"><Icon icon="check" size={11} /> {t('已付到你的 Credit，扣完手续费到账')}</span>
+          {:else if p.pay === 'done'}<span class="footnote ok"><Icon icon="check" size={11} /> {host ? t('已存进你在 {0} 的账户', host) : t('已付到你的 Credit，扣完手续费到账')}</span>
           {:else if p.pay === 'failed'}<span class="footnote why">{t('发的人暂时付不出来，这份给你留着，会自动补发')}</span>
-          {:else}<span class="footnote why">{t('在等 Credit 确认')}</span>{/if}
+          {:else}<span class="footnote why">{host ? t('在等 {0} 确认', host) : t('在等 Credit 确认')}</span>{/if}
         {/if}
       </div>
       <div class="front"></div>
@@ -250,7 +258,7 @@
           <span>{t('{0} 的红包', p.sender.username)}</span>
         </div>
         <h1 class="copy">{p.title}</h1>
-        <span class="kind">{ldc ? 'LDC · ' : ''}{p.kind === 'lucky' ? t('拼手气') : t('均分')}{p.rule === 'band' ? t(' · 均值 ±{0}%', p.spread) : p.rule === 'cut' ? t(' · 随机切') : p.rule === 'double' ? t(' · 二倍均值') : ''}{p.minLevel ? t(' · {0} 级以上', p.minLevel) : ''}</span>
+        <span class="kind">{ldc ? `${p.points?.name ?? 'LDC'} · ` : ''}{p.kind === 'lucky' ? t('拼手气') : t('均分')}{p.rule === 'band' ? t(' · 均值 ±{0}%', p.spread) : p.rule === 'cut' ? t(' · 随机切') : p.rule === 'double' ? t(' · 二倍均值') : ''}{p.minLevel ? t(' · {0} 级以上', p.minLevel) : ''}</span>
       </div>
       {#if !mine}
         {#if canGrab && session.me?.user}
@@ -275,8 +283,9 @@
       {:else if !mine && openIn > 0 && !p.over}
         <p class="count"><span class="footnote">{t('开抢还有')}</span><span class="title2">{fmtLeft(openIn)}</span></p>
       {/if}
-      {#if ldc && p.paused && !p.isSender && !mine && p.left > 0}<p class="footnote why">{t('发的人那边付不出 LDC 了。他补上以后，刷新就能继续抢。')}</p>{/if}
-      {#if ldc && p.isSender}<p class="footnote why">{t('LDC 从你的 Credit 直接付给抢到的人。')}</p>{/if}
+      {#if ldc && p.paused && !p.isSender && !mine && p.left > 0}<p class="footnote why">{t('发的人那边付不出来了。他补上以后，刷新就能继续抢。')}</p>{/if}
+      {#if ldc && p.isSender}<p class="footnote why">{host ? t('从你在 {0} 的账户直接付给抢到的人。', host) : t('LDC 从你的 Credit 直接付给抢到的人。')}</p>{/if}
+      {#if host && !p.isSender && canGrab}<p class="footnote why">{t('抢的时候会把你的 LINUX DO 用户名和编号发给 {0}，积分直接进你在那边的账户。', host)}</p>{/if}
       {#if (p.blocked || session.me?.banned) && !mine && !p.over && p.left > 0}<p class="footnote why">{session.me?.banned ? t('你的号被站长封了：{0}', session.me.banned.reason) : t('这个红包你抢不了')}</p>{/if}
       {#if p.tooLow && !p.blocked && !mine && !p.over && p.left > 0}<p class="footnote why">{t('这个红包要 LINUX DO 信任等级 {0} 级以上。刚升级的话，重新登录一次就行。', p.minLevel)}</p>{/if}
       <div class={['human', { shut: !p.human?.some((h) => how[h.kind]?.at === 'tap') }]} data-frames bind:this={box}></div>
@@ -293,6 +302,7 @@
       {#if ready && p.human}{#each p.human as h (h.kind)}<Check kind={h.kind} state={how[h.kind]} again={() => pass()?.again(h.kind)} />{/each}
       {:else if !final && p.checks.length}<div class="row"><Tile icon="gauge" tint="#30b0c7" /><span class="grow whole">{t('人机验证')}</span><span class="val2 names">{p.checks.map((k) => nameOf(k)).join(t('、'))}</span></div>{/if}
       <button class="row" onclick={share}><Tile icon={copied ? 'check' : 'share'} tint={copied ? '#34c759' : '#007aff'} /><span class="grow">{copied ? t('链接已复制') : t('分享链接')}</span></button>
+      <Embed {code} title={p.title} />
     </div>
     </div><div class="col">
 
@@ -379,7 +389,7 @@
 
 <style>
   /* The envelope: letter at the back, a pocket in front, a flap on top, the coin on the seam. */
-  .env { position: relative; width: min(320px, 100%); height: 420px; margin: 4px auto 0; border-radius: 28px; background: #a81f17; box-shadow: 0 22px 50px rgba(150, 30, 20, 0.28); transition: box-shadow 0.6s ease, background 0.2s linear 0.6s, filter 0.4s ease; }
+  .env { position: relative; width: min(320px, 100%); height: 420px; margin: 4px auto 0; border-radius: 28px; background: var(--e6, #a81f17); box-shadow: 0 22px 50px color-mix(in srgb, var(--e6, #a81f17) 34%, transparent); transition: box-shadow 0.6s ease, background 0.2s linear 0.6s, filter 0.4s ease; }
   /* Nothing here is clipped by the parent (that leaves dark corners while a 3D child moves): each layer has its own shape. */
   .in { position: absolute; inset: 0; perspective: 900px; }
   @media (max-height: 640px) {
@@ -395,8 +405,8 @@
   .letter { position: absolute; inset: 0; border-radius: 28px; background: var(--card); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; padding-bottom: 60px; opacity: 0; }
   .opened .letter { opacity: 1; }
   .ok { display: inline-flex; align-items: center; gap: 6px; }
-  .front { position: absolute; left: 0; right: 0; bottom: 0; height: 52%; border-radius: 0 0 28px 28px; clip-path: inset(0 0 0 0); background: linear-gradient(180deg, #b3241a 30%, #cf3024 42%, #c62a1f); }
-  .flap { position: absolute; left: 0; right: 0; top: 0; height: 66%; padding: 44px 24px 0; text-align: center; color: #fff; background: linear-gradient(180deg, #e8463a, #dd382c); border-radius: 28px 28px 0 0; clip-path: ellipse(98% 100% at 50% 0); transform-origin: top; backface-visibility: hidden; }
+  .front { position: absolute; left: 0; right: 0; bottom: 0; height: 52%; border-radius: 0 0 28px 28px; clip-path: inset(0 0 0 0); background: linear-gradient(180deg, var(--e3) 30%, var(--e4) 42%, var(--e5)); }
+  .flap { position: absolute; left: 0; right: 0; top: 0; height: 66%; padding: 44px 24px 0; text-align: center; color: #fff; background: linear-gradient(180deg, var(--e1), var(--e2)); z-index: 0; border-radius: 28px 28px 0 0; clip-path: ellipse(98% 100% at 50% 0); transform-origin: top; backface-visibility: hidden; }
   .opened .flap { transform: rotateX(100deg); opacity: 0; }
   .opened:not(.live) .flap { display: none; } /* already open on arrival: nothing to animate */
   .opened .front { clip-path: inset(68% 0 0 0); }
@@ -409,7 +419,7 @@
   h1 { margin: 14px 0 6px; font-size: 26px; line-height: 1.25; font-weight: 700; text-wrap: balance; overflow-wrap: anywhere; }
   .env h1 { display: -webkit-box; -webkit-line-clamp: 3; line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
   .kind { font-size: 13px; color: rgba(255, 255, 255, 0.85); }
-  .coin { position: absolute; left: 50%; top: 66%; width: 96px; height: 96px; margin: -48px 0 0 -48px; border-radius: 50%; perspective: 500px; transition: transform 0.35s cubic-bezier(0.3, 1.8, 0.4, 1); }
+  .coin { position: absolute; z-index: 1; left: 50%; top: 66%; width: 96px; height: 96px; margin: -48px 0 0 -48px; border-radius: 50%; perspective: 500px; transition: transform 0.35s cubic-bezier(0.3, 1.8, 0.4, 1); }
   .ring { position: absolute; inset: -10px; width: 116px; height: 116px; pointer-events: none; rotate: -90deg; fill: none; stroke: rgba(255, 255, 255, 0.22); stroke-width: 4; }
   .ring .arc { stroke: #ffe3a3; stroke-linecap: round; stroke-dasharray: 100; transition: stroke-dashoffset 0.3s linear; transform-origin: center; }
   .ring:not(.known) .arc { animation: round 1.1s linear infinite; }

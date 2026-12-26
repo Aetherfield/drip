@@ -1,36 +1,37 @@
-// LDC 红包. The sender's own Credit app pays every taker; Drip only decides who gets which share.
+// 红包 that are not paid by Drip: LDC (the sender's own Credit app) and 三方积分 (a key of the sender's at another site) pay every taker; Drip only decides who gets which share.
 // A taken share is a promise: it is paid, or retried, or (when the taker cannot receive LDC) given back.
 import type { Sql } from 'postgres';
 import { split, newCode } from './money.ts';
-import { letIn, pgArray, type GrabResult, type NewPacket } from './core.ts';
+import { letIn, LinkTaken, pgArray, type GrabResult, type NewPacket } from './core.ts';
 import { isBanned } from './blocks.ts';
 import { distribute, queryOrder } from './credit.ts';
+import { transferAt, type Points } from './points.ts';
 
-/** null = the sender has no 商户 saved, or is banned. */
-export async function createLdcPacket(sql: Sql, p: NewPacket): Promise<{ id: string; code: string } | null> {
-  const amounts = split(p.total, p.count, p.kind as 'lucky' | 'equal', p.rule);
-  const code = newCode();
+/** null = the sender has no 商户 (or no key for these points) saved, or is banned. `points`: in whole steps of theirs. */
+export async function createLdcPacket(sql: Sql, p: NewPacket, points: Points | null = null, pool?: number): Promise<{ id: string; code: string } | null> {
+  const k = points?.step ?? 1, amounts = pool ? [pool] : split(p.total / k, p.count, p.kind as 'lucky' | 'equal', p.rule).map((n) => n * k);
+  const code = p.link ?? newCode();
   const rows = await sql`
     with pk as (
-      insert into packets (code, sender_id, kind, title, total, count, passwords, hint, public, open_at, expires_at, topic_id, rule, spread, request_id, request_hash, min_level, tokens_ok, checks, currency, pid, secret_enc)
-      select ${code}, m.user_id, ${p.kind}, ${p.title}, ${p.total}, ${p.count},
+      insert into packets (id, code, sender_id, kind, title, total, count, passwords, hint, public, open_at, expires_at, topic_id, rule, spread, request_id, request_hash, min_level, tokens_ok, checks, cover, currency, points_id, pid, secret_enc)
+      select coalesce(${p.id ?? null}::uuid, gen_random_uuid()), ${code}, m.user_id, ${p.kind}, ${p.title}, ${p.total}, ${p.count},
              ${p.passwords.length ? pgArray(p.passwords) : null}::text[], ${p.hint ?? null}, ${p.public},
              coalesce(${p.openAt}::timestamptz, now()),
              coalesce(${p.openAt}::timestamptz, now()) + make_interval(hours => ${p.ttlHours}),
-             ${p.topicId ?? null}::bigint, ${p.rule?.name ?? null}, ${p.rule?.name === 'band' ? p.rule.spread : null}::int, ${p.requestId ?? null}, ${p.requestHash ?? null}, ${p.minLevel ?? 0}::int, ${p.tokensOk ?? true}::boolean, ${pgArray([...(p.checks ?? [])])}::text[], 'ldc', m.pid, m.secret_enc
-      from user_merchants m where m.user_id = ${p.senderId} and not ${isBanned(sql, p.senderId)}
+             ${p.topicId ?? null}::bigint, ${p.rule?.name ?? null}, ${p.rule?.name === 'band' ? p.rule.spread : null}::int, ${p.requestId ?? null}, ${p.requestHash ?? null}, ${p.minLevel ?? 0}::int, ${p.tokensOk ?? true}::boolean, ${pgArray([...(p.checks ?? [])])}::text[], ${p.cover ?? 'red'}, ${points ? 'points' : 'ldc'}, ${points?.id ?? null}::uuid, m.pid, m.secret_enc
+      from (${points ? sql`select user_id, null::text as pid, key_enc as secret_enc from points_keys where points_id = ${points.id}` : sql`select user_id, pid, secret_enc from user_merchants`}) m where m.user_id = ${p.senderId} and not ${isBanned(sql, p.senderId)}
       returning id
     ), sh as (
       insert into shares (packet_id, idx, amount)
       select pk.id, s.idx, s.amount from pk,
         unnest(${pgArray(amounts.map((_, i) => i))}::int[], ${pgArray(amounts)}::bigint[]) as s(idx, amount)
     )
-    select id from pk`;
+    select id from pk`.catch((e) => { if (p.link && e?.code === '23505' && e.constraint_name === 'packets_code_key') throw new LinkTaken(); throw e; });
   return rows.length ? { id: rows[0].id, code } : null;
 }
 
 export type LdcGrab =
-  | { ok: true; amount: number; left: number; ms: number; payout: string; pid: string; secretEnc: string }
+  | { ok: true; amount: number; left: number; ms: number; payout: string; pid: string; secretEnc: string; title: string; /** 三方积分: where. */ url: string | null }
   | { ok: false; reason: Extract<GrabResult, { ok: false }>['reason'] | 'own' | 'paused' };
 
 export async function grabLdc(sql: Sql, code: string, userId: number, passwordHash: string | null = null, tokenId: string | null = null): Promise<LdcGrab> {
@@ -38,8 +39,8 @@ export async function grabLdc(sql: Sql, code: string, userId: number, passwordHa
   try {
     const rows = await sql`
       with p as (
-        select id, open_at, pid, secret_enc from packets
-        where code = ${code} and currency = 'ldc' and paused is null and secret_enc is not null and sender_id <> ${userId}
+        select id, open_at, pid, secret_enc, title, (select url from points where id = points_id) as url from packets
+        where code = ${code} and currency <> 'drip' and kind in ('lucky', 'equal') and paused is null and secret_enc is not null and sender_id <> ${userId}
           and refunded_at is null and open_at <= now() and expires_at > now()
           and (passwords is null or ${passwordHash}::text = any(passwords)) and ${letIn(sql, userId, tokenId)}
         for key share -- so forgetSecrets cannot erase the key under a grab that is still finishing
@@ -55,13 +56,13 @@ export async function grabLdc(sql: Sql, code: string, userId: number, passwordHa
       ), o as (
         insert into payouts (id, packet_id, idx, user_id, amount) select ${payout}, packet_id, idx, ${userId}, amount from t
       )
-      select t.amount, p.pid, p.secret_enc,
+      select t.amount, p.pid, p.secret_enc, p.title, p.url,
         greatest((select count(*) from shares where packet_id = p.id and taker_id is null) - 1, 0)::int as left,
         greatest(0, extract(epoch from now() - p.open_at) * 1000)::float8 as ms
       from t, p`;
     if (rows.length) {
       const r = rows[0];
-      return { ok: true, amount: Number(r.amount), left: r.left, ms: Math.round(Number(r.ms)), payout, pid: r.pid, secretEnc: r.secret_enc };
+      return { ok: true, amount: Number(r.amount), left: r.left, ms: Math.round(Number(r.ms)), payout, pid: r.pid, secretEnc: r.secret_enc, title: r.title, url: r.url };
     }
   } catch (e: any) {
     if (e?.code === '23505') return { ok: false, reason: 'already' };
@@ -91,7 +92,7 @@ export async function grabLdc(sql: Sql, code: string, userId: number, passwordHa
 }
 
 /** Refusals that are about the sender, so nobody else can be paid either. Any other may be about that one taker. */
-const SENDER_SIDE = '余额不足|每日限额|认证失败';
+const SENDER_SIDE = '余额不足|每日限额|认证失败', NOBODY = '收款人不存在';
 
 export type Pay = { id: string; userId: number; username: string; amount: number };
 export type PayStatus = 'done' | 'pending' | 'failed' | 'void';
@@ -114,23 +115,36 @@ export async function payShare(sql: Sql, pid: string, secret: string, o: Pay, f:
   const q = await queryOrder(pid, secret, o.id, f);
   if (q.state === 'paid') return { status: await done(sql, o.id, q.tradeNo) };
   if (!r.answered || (q.state !== 'missing' && r.msg !== '认证失败')) return { status: 'pending', note: r.msg };
-  if (r.msg === '收款人不存在') {
+  if (r.msg === '收款人不存在') return giveBack(sql, o, r.msg);
+  return keepOwing(sql, o, r.msg);
+}
+/** Nobody there to be paid: the share is free again. */
+async function giveBack(sql: Sql, o: Pay, why: string): Promise<{ status: PayStatus; note: string }> {
     await sql`
       with o as (
-        update payouts set status = 'void', note = ${r.msg}, done_at = now() where id = ${o.id} and status in ('pending', 'failed')
+        update payouts set status = 'void', note = ${why}, done_at = now() where id = ${o.id} and status in ('pending', 'failed')
         returning packet_id, idx, user_id
       )
       update shares s set taker_id = null, taken_at = null, token_id = null from o
       where s.packet_id = o.packet_id and s.idx = o.idx and s.taker_id = o.user_id`;
-    return { status: 'void', note: r.msg };
-  }
+    return { status: 'void', note: why };
+}
+/** The promise stays. If it is the sender who cannot pay, or a second taker is refused, the 红包 stops for now. */
+async function keepOwing(sql: Sql, o: Pay, why: string): Promise<{ status: PayStatus; note: string }> {
   await sql`
     with o as (
-      update payouts set status = 'failed', note = ${r.msg.slice(0, 200)} where id = ${o.id} and status in ('pending', 'failed') returning id, packet_id
+      update payouts set status = 'failed', note = ${why.slice(0, 200)} where id = ${o.id} and status in ('pending', 'failed') returning id, packet_id
     )
-    update packets p set paused = ${r.msg.slice(0, 200)} from o where p.id = o.packet_id and p.paused is null
-      and (${r.msg} ~ ${SENDER_SIDE} or exists (select 1 from payouts x where x.packet_id = o.packet_id and x.id <> o.id and x.status = 'failed'))`;
-  return { status: 'failed', note: r.msg };
+    update packets p set paused = ${why.slice(0, 200)} from o where p.id = o.packet_id and p.paused is null
+      and (${why} ~ ${SENDER_SIDE} or (${why} <> ${NOBODY} and exists (select 1 from payouts x where x.packet_id = o.packet_id and x.id <> o.id and x.status = 'failed' and x.note <> ${NOBODY})))`;
+  return { status: 'failed', note: why };
+}
+/** The same for 三方积分. In a 判定器 what somebody won stays theirs: they can open an account there and get it then. */
+export async function payPoints(sql: Sql, url: string, key: string, o: Pay & { title: string; keep: boolean }, f?: typeof fetch): Promise<{ status: PayStatus; note?: string }> {
+  const r = await transferAt(url, key, { ...o, remark: [...`Drip · ${o.title}`].slice(0, 60).join('') }, f);
+  if (r.state === 'paid') return { status: await done(sql, o.id, r.tradeNo) };
+  if (r.state === 'unknown') return { status: 'pending', note: r.why };
+  return r.why === NOBODY && !o.keep ? giveBack(sql, o, r.why) : keepOwing(sql, o, r.why);
 }
 
 /**
@@ -138,7 +152,7 @@ export async function payShare(sql: Sql, pid: string, secret: string, o: Pay, f:
  * Claiming a row by moving tried_at keeps two runs from sending the same one side by side. The list takes a while to
  * work through, so each row is claimed once more right before it is sent: another run may have settled it meanwhile.
  */
-export async function retryPayouts(sql: Sql, open: (sealed: string) => Promise<string>, opt: { packetId?: string; limit: number; waitSeconds: number }, f: typeof fetch = fetch): Promise<{ tried: number; done: number; note: string | null }> {
+export async function retryPayouts(sql: Sql, open: (sealed: string) => Promise<string>, opt: { packetId?: string; /** Of one person only. */ userId?: number; limit: number; waitSeconds: number }, f: typeof fetch = fetch): Promise<{ tried: number; done: number; note: string | null }> {
   const rows = await sql`
     with c as (
       select y.id from payouts y where y.status in ('pending', 'failed') and y.tried_at < now() - make_interval(secs => ${opt.waitSeconds}) and y.id in (
@@ -146,6 +160,7 @@ export async function retryPayouts(sql: Sql, open: (sealed: string) => Promise<s
         where o.status in ('pending', 'failed') and p.secret_enc is not null
           and o.tried_at < now() - make_interval(secs => ${opt.waitSeconds})
           and o.created_at > now() - interval '14 days'
+          and (${opt.userId ?? null}::bigint is null or o.user_id = ${opt.userId ?? null}::bigint)
           and (${opt.packetId ?? null}::uuid is null or o.packet_id = ${opt.packetId ?? null}::uuid)
         -- one of each sender's before a second of anybody's
         order by row_number() over (partition by p.sender_id order by o.tried_at), o.tried_at limit ${opt.limit})
@@ -153,22 +168,23 @@ export async function retryPayouts(sql: Sql, open: (sealed: string) => Promise<s
     )
     update payouts o set tried_at = now() from c, packets p, users u
     where o.id = c.id and p.id = o.packet_id and u.id = o.user_id
-    returning o.id, o.user_id, o.amount, o.packet_id, o.tried_at::text as claimed, p.pid, p.secret_enc, u.username`;
+    returning o.id, o.user_id, o.amount, o.packet_id, o.tried_at::text as claimed, p.pid, p.secret_enc, p.title, p.kind = 'riddle' as keep, (select url from points where id = p.points_id) as url, u.username`;
   let ok = 0, note: string | null = null;
   const stuck = new Set<string>();
   for (const r of rows) {
     if (stuck.has(r.packet_id)) continue; // the sender still cannot pay: no use asking again for the next one
     const mine = await sql`update payouts set tried_at = clock_timestamp() where id = ${r.id} and status in ('pending', 'failed') and tried_at::text = ${r.claimed} returning id`;
     if (!mine.length) continue;
-    const x = await payShare(sql, r.pid, await open(r.secret_enc), { id: r.id, userId: Number(r.user_id), username: r.username, amount: Number(r.amount) }, f);
+    const o = { id: r.id, userId: Number(r.user_id), username: r.username, amount: Number(r.amount) }, secret = await open(r.secret_enc);
+    const x = r.url ? await payPoints(sql, r.url, secret, { ...o, title: r.title, keep: r.keep }, f) : await payShare(sql, r.pid, secret, o, f);
     if (x.status === 'done') ok++;
     else note = x.note ?? null;
-    if (x.status === 'failed') stuck.add(r.packet_id);
+    if (x.status === 'failed' && x.note !== NOBODY) stuck.add(r.packet_id);
   }
   await sql`
     update packets p set paused = null
     where p.paused is not null and not exists (select 1 from payouts o where o.packet_id = p.id and o.status = 'failed' and o.note ~ ${SENDER_SIDE})
-      and (select count(*) from payouts o where o.packet_id = p.id and o.status = 'failed') < 2`;
+      and (select count(*) from payouts o where o.packet_id = p.id and o.status = 'failed' and o.note <> ${NOBODY}) < 2`;
   return { tried: rows.length, done: ok, note };
 }
 
@@ -176,6 +192,6 @@ export async function retryPayouts(sql: Sql, open: (sealed: string) => Promise<s
 export async function forgetSecrets(sql: Sql) {
   await sql`
     update packets p set secret_enc = null
-    where p.currency = 'ldc' and p.secret_enc is not null and p.refunded_at is not null
+    where p.currency <> 'drip' and p.secret_enc is not null and p.refunded_at is not null
       and not exists (select 1 from payouts o where o.packet_id = p.id and o.status in ('pending', 'failed') and o.created_at > now() - interval '14 days')`;
 }

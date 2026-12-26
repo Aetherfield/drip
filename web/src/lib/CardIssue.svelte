@@ -8,7 +8,7 @@
   import CardFace from './CardFace.svelte';
   import { gains, RAIN, TIER, type Look } from './card';
   import { dur, reduced } from './motion';
-  let { look, inviter = '', name, number, balance, to, again = false, onaccept, ondone }: { look: Look; /** In an envelope, from them. */ inviter?: string; name: string; number: string; balance: string; to: HTMLElement | undefined; /** Only shown once more: nothing to accept. */ again?: boolean; /** They said yes. False: it did not work. */ onaccept?: () => Promise<boolean>; ondone: (accepted: boolean) => void } = $props();
+  let { look, face = null, inviter = '', name, number, to, again = false, onaccept, ondone }: { look: Look; face?: import('./cover').Face | null; /** In an envelope, from them. */ inviter?: string; name: string; number: string; to: HTMLElement | undefined; /** Only shown once more: nothing to accept. */ again?: boolean; /** They said yes. False: it did not work. */ onaccept?: () => Promise<boolean>; ondone: (accepted: boolean) => void } = $props();
 
   // svelte-ignore state_referenced_locally — one thing for the life of this
   const letter = !!inviter;
@@ -92,7 +92,7 @@
         <ul>{#each gains('staff') as g (g)}<li>{g}</li>{/each}</ul>
         <span class="sign">@{inviter}</span>
         {#if past('yes')}<span class="stamp">{t('接受了')}</span>{/if}
-      </div>{:else}<CardFace tier={look} {name} {balance} last4={number.slice(-4)} {step} />{/if}{#if sweep}<i class="sweep"></i>{/if}</div>
+      </div>{:else}<CardFace tier={look} {face} {name} {number} {step} />{/if}{#if sweep}<i class="sweep"></i>{/if}</div>
     {/if}
     {#if letter}
       <div class="part pocket">
@@ -183,7 +183,7 @@
   @keyframes left { 25% { transform: translate(-7px, -3px) rotate(-7deg); opacity: 1; } 100% { transform: translate(-70px, 210px) rotate(-70deg); opacity: 0; } }
   @keyframes right { 25% { transform: translate(7px, -3px) rotate(7deg); opacity: 1; } 100% { transform: translate(70px, 220px) rotate(64deg); opacity: 0; } }
 
-  .card { position: absolute; left: 0; top: 0; width: 100%; aspect-ratio: 1.586; border-radius: 24px; box-shadow: 0 10px 34px rgba(0, 0, 0, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.4); }
+  .card { position: absolute; left: 0; top: 0; width: 100%; aspect-ratio: 1.586; border-radius: var(--r-bank); box-shadow: 0 10px 34px rgba(0, 0, 0, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.4); }
   .letter .card { transform: translateY(2%) scale(0.92); transition: transform 0.75s cubic-bezier(0.3, 0.9, 0.35, 1); }
   .letter:global(.p-pull) .card { transform: translateY(-46%) scale(0.92); }
   .letter.past .card { transform: none; transition: transform 0.7s cubic-bezier(0.3, 1.250, 0.4, 1); }

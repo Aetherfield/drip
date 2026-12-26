@@ -6,7 +6,8 @@
 - 后端：Cloudflare Worker（Hono），`worker/`
 - 数据库：Postgres（Supabase），`db/migrations/`
 - 整个站跑在一个 Durable Object 里（`worker/site.ts`）：到数据库的几条连接一直开着，大家看的同一样东西几秒内只查一次（`worker/memo.ts`），谁改了谁负责作废
-- 连数据库的 TLS 是自己做的（`worker/tls.ts`、`tls/`）：Workers 只认公共 CA，Supabase 用自家的，所以把 rustls 编成 wasm，只信 Supabase 的两张根证书
+- 数据库平时走 Hyperdrive，它连不上或当天额度用完就换到自己的备用连接，页面上会写「降级运行中」，恢复了自己换回来（`worker/lines.ts`）
+- 备用连接的 TLS 是自己做的（`worker/tls.ts`、`tls/`）：Workers 只认公共 CA，Supabase 用自家的，所以把 rustls 编成 wasm，只信 Supabase 的两张根证书
 - 实时：每个红包一个 Durable Object，WebSocket 推剩余份数，页面不轮询
 
 ## 钱怎么动

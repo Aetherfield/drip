@@ -1,5 +1,5 @@
 import { flushSync } from 'svelte';
-import { api, broken, demo, embedded, type Me } from './api';
+import { api, broken, demo, embedded, line, type Me } from './api';
 import { reduced } from './motion';
 import { fromServer, oopsOf, type Oops } from './oops';
 
@@ -12,6 +12,10 @@ export const oops = $state<{ now: Oops | null }>({ now: fromServer() });
 // stays, with whatever they were writing; there the button they pressed says that it did not work.
 let since = performance.now();
 broken.tell = (e) => { if (performance.now() - since < 10_000) oops.now = oopsOf(e); };
+
+/** Hyperdrive is out and the site runs on its spare line. `until`: when that ends, if anyone knows. */
+export const degraded = $state<{ on: boolean; until: string | null }>({ on: false, until: null });
+line.tell = (s) => { const [on, until] = s.split(' '); degraded.on = on === 'spare'; degraded.until = until || null; };
 
 export async function refreshMe() {
   try { session.me = await api<Me>('/me'); session.down = null; }

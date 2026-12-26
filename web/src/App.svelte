@@ -1,7 +1,7 @@
 <script lang="ts">
-  import { t } from './lib/i18n.svelte';
+  import { t, locale } from './lib/i18n.svelte';
   import { onMount } from 'svelte';
-  import { oops, route, session, refreshMe } from './lib/state.svelte';
+  import { degraded, oops, route, session, refreshMe } from './lib/state.svelte';
   import { embedded, loginUrl } from './lib/api';
   import Amount from './lib/Amount.svelte';
   import Home from './pages/Home.svelte';
@@ -33,6 +33,8 @@
   const TITLES: Record<string, string> = { '/': t('Drip 红包'), '/square': t('广场 · Drip'), '/send': t('发红包 · Drip'), '/contest': t('比代码 · Drip'), '/wallet': t('雨额 · Drip'), '/mine': t('我的红包 · Drip'), '/merchant': t('LDC 商户 · Drip'), '/connect': t('接入 · Drip'), '/check': t('试试人机验证 · Drip'), '/devices': t('登录过的设备 · Drip'), '/admin': t('管理后台 · Drip') };
   $effect(() => { if (!code && !failed) { const name = payId ? t('付款 · Drip') : TITLES[route.path]; if (name) document.title = name; } });
   const TABS = [['/square', t('广场')], ['/send', t('发红包')], ['/mine', t('我的红包')], ['/connect', t('接入')]] as const;
+  const back = $derived.by(() => { const d = degraded.until ? new Date(degraded.until) : null; return d && +d > Date.now() ? d.toLocaleTimeString(locale(), { hour: '2-digit', minute: '2-digit' }) : null; });
+  $effect(() => { document.documentElement.toggleAttribute('data-spare', degraded.on && !failed); });
   let scrolled = $state(false);
   onMount(() => {
     const f = () => (scrolled = scrollY > 8);
@@ -58,6 +60,7 @@
     <UserMenu />
   {/if}
 </header>
+{#if degraded.on && !failed}<p class="spare" role="status"><i></i>{back ? t('降级运行中，功能照常，可能慢一点。大约 {0} 恢复', back) : t('降级运行中，功能照常，可能慢一点')}</p>{/if}
 
 {#if failed}
   {#key failed}<Oops oops={failed} />{/key}
@@ -108,6 +111,8 @@
   .brand:active img { transform: scale(0.88); }
   .nav.scrolled { box-shadow: 0 10px 34px rgba(0, 0, 0, 0.2), inset 0 0.5px 0 var(--shine); }
   .spacer { flex: 1; }
+  .spare { position: absolute; z-index: 1; top: calc(max(10px, env(safe-area-inset-top)) + 62px); left: 50vw; transform: translateX(-50%); margin: 0; display: flex; align-items: center; gap: 8px; width: max-content; max-width: calc(100% - 32px); padding: 6px 14px; border-radius: 16px; background: color-mix(in srgb, var(--orange, #ff9500) 16%, var(--bg)); font-size: 13px; line-height: 20px; }
+  .spare i { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--orange, #ff9500); }
   .tabs { display: none; }
   @media (min-width: 880px) {
     .nav { width: min(1112px, calc(100% - 20px - env(safe-area-inset-left) - env(safe-area-inset-right))); }

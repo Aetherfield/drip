@@ -19,16 +19,17 @@ import { allowed, createToken, readToken, sendPacket, sentToday, type Token } fr
 import { allPassed, altchaChallenge, altchaSolved, askService, capChallenge, capSolved, checksOn, dropChallenge, dropped, goodPass, isOutside, KINDS, makePass, OUTSIDE, readChecks, type Kind, type Outside } from './human.ts';
 import { safeBack, sign, verify } from './session.ts';
 import { touched, type Memo } from './memo.ts';
+import type { Lines } from './lines.ts';
 export { PacketRoom } from './room.ts';
 export { Site } from './site.ts';
 
 export type Env = {
   SITE: DurableObjectNamespace<import('./site.ts').Site>;
-  /** Only at home, where there is no DB_HOST. */
-  HYPERDRIVE?: Hyperdrive;
+  HYPERDRIVE: Hyperdrive;
+  /** The spare line, past Hyperdrive. */
   DB_HOST?: string; DB_PORT?: string; DB_NAME?: string; DB_USER?: string; DB_PASSWORD?: string; /** One more CA, for trying it at home. */ DB_ROOT?: string;
   /** Put there by the Site itself. */
-  SQL?: postgres.Sql; MEMO?: Memo;
+  SQL?: postgres.Sql; LINES?: Lines; MEMO?: Memo;
   ROOM: DurableObjectNamespace<import('./room.ts').PacketRoom>;
   ASSETS: Fetcher;
   APP_ORIGIN: string;
@@ -135,10 +136,11 @@ let up = { at: 0, ok: false };
 app.get('/api/up', async (c) => {
   if (Date.now() - up.at > 10_000) {
     up = { at: Date.now(), ok: up.ok };
-    const ok = await Promise.race([db(c.env)`select 1`.then(() => true, () => false), new Promise<boolean>((r) => setTimeout(() => r(false), 6000))]);
+    const ok = await Promise.race([db(c.env)`select 1`.then(() => true, (e) => { c.env.LINES?.failed(e); return false; }), new Promise<boolean>((r) => setTimeout(() => r(false), 6000))]);
     up = { at: Date.now(), ok };
   }
-  return c.json({ ok: up.ok }, up.ok ? 200 : 503, { 'Cache-Control': 'no-store' });
+  const l = c.env.LINES;
+  return c.json({ ok: up.ok, line: l?.spare ? 'spare' : 'main', until: l?.spare?.until ?? undefined, spare: l?.spareOk ?? undefined }, up.ok ? 200 : 503, { 'Cache-Control': 'no-store' });
 });
 
 // Pages from the afternoon of 2026-12-25 ask this over and over until they are refused. No database for them.
@@ -273,6 +275,7 @@ app.onError((e, c) => {
   if (e instanceof HttpError) return isPage(c) ? oops(c, e.status, e.status === 502 ? 'connect' : 'page') : c.json({ error: e.code }, e.status);
   console.error(c.req.method, new URL(c.req.url).pathname, e instanceof Error ? `${e.name}: ${e.message}\n${e.stack}` : e);
   const down = downOf(e);
+  c.env.LINES?.failed(e);
   if (down) {
     c.header('Retry-After', String(down.until ? Math.max(60, Math.ceil((+new Date(down.until) - Date.now()) / 1000)) : 60));
     return isPage(c) ? oops(c, 503, 'down', down) : c.json({ error: 'down', ...down }, 503);
@@ -1543,7 +1546,7 @@ export async function tick(env: Env) {
   const sql = db(env);
   const open = opener(env);
   // One job failing must not stop the ones after it.
-  const step = async (name: string, f: () => Promise<unknown>) => { try { await f(); } catch (e) { console.error('cron', name, e); } };
+  const step = async (name: string, f: () => Promise<unknown>) => { try { await f(); } catch (e) { env.LINES?.failed(e); console.error('cron', name, e); } };
   await step('refundExpired', () => refundExpired(sql));
   await step('settleContests', async () => { for (const code of await settleContests(sql)) await env.ROOM.get(env.ROOM.idFromName(code)).publish({ over: true }).catch(() => {}); });
   await step('reconcile', () => reconcile(sql, open));

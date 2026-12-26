@@ -4,6 +4,8 @@ export class ApiError extends Error {
 
 /** Told whenever the site itself is down (state.svelte.ts). */
 export const broken = { tell: (_: ApiError) => {} };
+/** Told with every answer that knows: 'main', or 'spare' and maybe until when. */
+export const line = { tell: (_: string) => {} };
 
 type Init = { method?: string; body?: unknown; /** JSON of its own, on the line after the body. */ tail?: string };
 /** The UI preview (/ui/…, see demo/): the real pages, answered from memory instead of by the server. */
@@ -21,6 +23,8 @@ export async function api<T>(path: string, init?: Init): Promise<T> {
     body: init?.body ? JSON.stringify(init.body) + (init.tail ? `\n${init.tail}` : '') : undefined,
     credentials: 'same-origin',
   });
+  const on = res.headers.get('x-drip-line');
+  if (on) line.tell(on);
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
     // An answer that is not ours is Cloudflare's: the Worker did not run, or did not live to the end.

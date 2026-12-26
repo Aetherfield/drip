@@ -1,5 +1,5 @@
 #!/bin/sh
-# Makes this computer a judge machine for Drip (比代码):   curl -fsSL https://drip.abnt.it/judge.sh | sudo sh
+# Makes this computer a judge machine for Drip (比代码, 游戏):   curl -fsSL https://drip.abnt.it/judge.sh | sudo sh
 # Again: updates it. Off:                                 curl -fsSL https://drip.abnt.it/judge.sh | sudo sh -s remove
 # Ubuntu 24.04. What it does is all below; the program is in https://github.com/Aetherfield/drip (web/public/judge).
 set -eu
@@ -14,8 +14,8 @@ main() {
   [ -d /run/systemd/system ] || die '这台机器没有 systemd'
 
   if [ "${1:-}" = remove ]; then
-    systemctl disable --now drip-judge.service drip-judge-box.socket 2>/dev/null || true
-    rm -rf "$DIR" "$ETC" "$UNITS"/drip-judge.service "$UNITS"/drip-judge-box.socket "$UNITS"/drip-judge-box@.service
+    systemctl disable --now drip-judge.service drip-judge-box.socket drip-judge-game.socket 2>/dev/null || true
+    rm -rf "$DIR" "$ETC" /var/lib/drip-judge "$UNITS"/drip-judge-game.socket "$UNITS"/drip-judge-game@.service "$UNITS"/drip-judge.service "$UNITS"/drip-judge-box.socket "$UNITS"/drip-judge-box@.service
     systemctl daemon-reload
     say '卸掉了。编译器还留着，Drip 后台里也把它移除一下'
     exit 0
@@ -37,7 +37,7 @@ main() {
 
   say '下判题程序'
   mkdir -p "$DIR/inc/bits" "$ETC"
-  for f in box.py judge.py js.wasm inc/stub.cpp inc/bits/stdc++.h; do
+  for f in box.py judge.py games.py game.py game.js js.wasm game.wasm inc/stub.cpp inc/bits/stdc++.h; do
     curl -fsSL --retry 5 --retry-delay 2 "$URL/judge/$f" -o "$DIR/$f.new" </dev/null || die "下不动 $f，网络不稳的话再跑一遍"
     mv "$DIR/$f.new" "$DIR/$f"
   done
@@ -56,7 +56,9 @@ REQ
 import sys; sys.path.insert(0, '$DIR')
 import box
 W, e = box.engine()
-open('$DIR/js.cwasm', 'wb').write(W.Module.from_file(e, '$DIR/js.wasm').serialize())" </dev/null || die 'JS 引擎没编好'
+open('$DIR/js.cwasm', 'wb').write(W.Module.from_file(e, '$DIR/js.wasm').serialize())
+import game
+open('$DIR/game.cwasm', 'wb').write(W.Module.from_file(game.engine(W), '$DIR/game.wasm').serialize())" </dev/null || die 'JS 引擎没编好'
   chown -R root:root "$DIR"; chmod -R a+rX,go-w "$DIR"
 
   id drip-judge >/dev/null 2>&1 || useradd --system --no-create-home --shell /usr/sbin/nologin drip-judge
@@ -137,20 +139,96 @@ SystemCallErrorNumber=EPERM
 UMask=0077
 UNIT
 
+  cat >"$UNITS/drip-judge-game.socket" <<UNIT
+[Unit]
+Description=Drip judge: a connection makes a box for a game
+
+[Socket]
+ListenStream=/run/drip-judge/game.sock
+SocketUser=root
+SocketGroup=drip-judge
+SocketMode=0660
+DirectoryMode=0755
+Accept=yes
+MaxConnections=8
+
+[Install]
+WantedBy=sockets.target
+UNIT
+
+  # The same for a game, which stays as long as it is played. Nothing is compiled in here, so it gets by with less.
+  cat >"$UNITS/drip-judge-game@.service" <<UNIT
+[Unit]
+Description=Drip judge: one game in its box
+CollectMode=inactive-or-failed
+
+[Service]
+ExecStart=$DIR/env/bin/python -I $DIR/game.py
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal
+Environment=PATH=/usr/bin HOME=/tmp LANG=C.UTF-8
+DynamicUser=yes
+WorkingDirectory=/tmp
+RuntimeMaxSec=26h
+MemoryMax=300M
+MemorySwapMax=64M
+TasksMax=16
+CPUQuota=60%
+CPUWeight=40
+Nice=5
+OOMScoreAdjust=800
+LimitCORE=0
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX
+IPAddressDeny=any
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateUsers=yes
+PrivateIPC=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectProc=invisible
+ProcSubset=pid
+ProtectClock=yes
+ProtectHostname=yes
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+InaccessiblePaths=-$ETC -/run/drip-judge -/run/dbus -/run/systemd/private -/var/log -/var/lib -/root -/srv -/mnt -/media -/etc/ssh
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+RemoveIPC=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources @mount @keyring @debug
+SystemCallFilter=setrlimit prlimit64 sched_setaffinity sched_getaffinity
+SystemCallErrorNumber=EPERM
+UMask=0077
+UNIT
+
   cat >"$UNITS/drip-judge.service" <<UNIT
 [Unit]
 Description=Drip judge machine
-After=network-online.target drip-judge-box.socket
+After=network-online.target drip-judge-box.socket drip-judge-game.socket
 Wants=network-online.target
-Requires=drip-judge-box.socket
+Requires=drip-judge-box.socket drip-judge-game.socket
 
 [Service]
 ExecStart=$DIR/env/bin/python -I $DIR/judge.py
 Environment=DRIP_URL=$URL
 User=drip-judge
+StateDirectory=drip-judge
+StateDirectoryMode=0700
 Restart=always
 RestartSec=5
-MemoryMax=300M
+MemoryMax=500M
 ProtectSystem=strict
 ProtectHome=yes
 PrivateTmp=yes
@@ -166,12 +244,12 @@ RestrictSUIDSGID=yes
 WantedBy=multi-user.target
 UNIT
   systemctl daemon-reload
-  systemctl enable -q drip-judge-box.socket drip-judge.service
+  systemctl enable -q drip-judge-box.socket drip-judge-game.socket drip-judge.service
   systemctl stop drip-judge.service 2>/dev/null || true
-  systemctl restart drip-judge-box.socket
+  systemctl restart drip-judge-box.socket drip-judge-game.socket
 
-  say '试一遍：C、C++、Rust、JS 各跑一份，再确认箱子里上不了网、看不到钥匙'
-  "$DIR/env/bin/python" -I - <<'PY' || { journalctl -n 30 --no-pager -u 'drip-judge-box@*' >&2; die '箱子不对劲，把上面这些贴给我'; }
+  say '试一遍：C、C++、Rust、JS 各跑一份，开一局游戏，再确认箱子里上不了网、看不到钥匙'
+  "$DIR/env/bin/python" -I - <<'PY' || { journalctl -n 30 --no-pager -u 'drip-judge-box@*' -u 'drip-judge-game@*' >&2; die '箱子不对劲，把上面这些贴给我'; }
 import json, socket, sys, time
 T = [{'in': '2 3\n', 'out': '5', 'show': True}]
 def box(lang, source):
@@ -195,6 +273,15 @@ for name, lang, source, want in [
     t = time.time(); r = box(lang, source); good = r.get('why') == want and (want != 'compile' or 'No such file' in r['detail'] or 'ermission' in r['detail'] or 'not found' in r['detail'])
     ok &= good
     print(f"  {'✓' if good else '✗'} {name}  {time.time() - t:.1f} 秒" + ('' if good else '  ' + json.dumps(r, ensure_ascii=False)[:600]), flush=True)
+t = time.time(); s = socket.socket(socket.AF_UNIX); s.settimeout(60); s.connect('/run/drip-judge/game.sock'); f = s.makefile('rw')
+def tell(m): f.write(json.dumps(m) + '\n'); f.flush(); return json.loads(f.readline() or '{}')
+try:
+    tell({'code': 'let n=0;function onAct(p,d){n+=d;if(d<0)for(;;);tell(p,n)}', 'seed': [1, 2, 3, 4], 'pot': 100, 't': 1})
+    a = [tell({'e': e, 't': 2}) for e in (['open', 1, 'a'], ['act', 1, 2], ['act', 1, -1], ['act', 1, 3])]
+    good = a[1].get('o') == [[1, '2']] and a[2] == {'undone': 'time'} and a[3].get('o') == [[1, '5']]
+except (OSError, ValueError) as e: a, good = repr(e), False
+ok &= good
+print(f"  {'✓' if good else '✗'} 游戏  {time.time() - t:.1f} 秒" + ('' if good else f'  {a}'), flush=True)
 sys.exit(not ok)
 PY
 

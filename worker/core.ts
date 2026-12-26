@@ -33,8 +33,8 @@ export async function balanceOf(sql: Sql, userId: number): Promise<number> {
 
 export type NewPacket = {
   senderId: number;
-  /** 'code': 比代码 (contest.ts), which brings its own shares. */
-  kind: 'lucky' | 'equal' | 'code';
+  /** 'code': 比代码 (contest.ts), 'game': 游戏 (game.ts). They bring their own shares. */
+  kind: 'lucky' | 'equal' | 'code' | 'game';
   rule?: Rule; // lucky only
   title: string;
   total: number; // 分
@@ -59,7 +59,7 @@ export type NewPacket = {
 
 /** Debit the sender and create the packet with its shares. null = not enough 💧, the account owes some, or is banned. `held`: frozen 💧 that must stay. */
 export async function createPacket(sql: Sql, p: NewPacket, held = 0, prizes?: number[]): Promise<{ id: string; code: string } | null> {
-  if ((p.kind === 'code') !== !!prizes) throw new Error('prizes');
+  if ((p.kind === 'code' || p.kind === 'game') !== !!prizes) throw new Error('prizes');
   const amounts = prizes ?? split(p.total, p.count, p.kind as 'lucky' | 'equal', p.rule);
   const idx = amounts.map((_, i) => i);
   const code = newCode();
@@ -108,7 +108,7 @@ export async function grab(sql: Sql, code: string, userId: number, passwordHash:
     const rows = await sql`
       with p as (
         select id, open_at from packets
-        where code = ${code} and currency = 'drip' and kind <> 'code' and refunded_at is null and open_at <= now() and expires_at > now()
+        where code = ${code} and currency = 'drip' and kind in ('lucky', 'equal') and refunded_at is null and open_at <= now() and expires_at > now()
           and (passwords is null or ${passwordHash}::text = any(passwords)) and ${letIn(sql, userId, tokenId)}
         for key share -- a grab and the refund of what is left never overlap (refundExpired)
       ), s as (
@@ -167,7 +167,7 @@ export async function grab(sql: Sql, code: string, userId: number, passwordHash:
 
 /** Who has a share, once every one of them is taken; null while one is free. 💧 only: what was taken there stays taken. */
 export async function takersOf(sql: Sql, code: string): Promise<Set<number> | null> {
-  const rows = await sql`select s.taker_id from shares s join packets p on p.id = s.packet_id where p.code = ${code} and p.currency = 'drip' and p.kind <> 'code'`;
+  const rows = await sql`select s.taker_id from shares s join packets p on p.id = s.packet_id where p.code = ${code} and p.currency = 'drip' and p.kind in ('lucky', 'equal')`;
   return rows.length && rows.every((r) => r.taker_id !== null) ? new Set(rows.map((r) => Number(r.taker_id))) : null;
 }
 
@@ -182,7 +182,7 @@ export async function refundExpired(sql: Sql): Promise<number> {
   const t = tx as unknown as Sql;
   const due = await t`
     select id from packets
-    where refunded_at is null and expires_at <= now() and kind <> 'code' -- those wait for their judging (contest.ts)
+    where refunded_at is null and expires_at <= now() and kind in ('lucky', 'equal') -- the others end in their own way (contest.ts, game.ts)
     order by expires_at limit 200
     for update skip locked`;
   if (!due.length) return 0;
@@ -199,6 +199,10 @@ export async function closePacket(sql: Sql, code: string, senderId: number): Pro
     if (p.over) return 'over';
     // Once somebody has worked for it, it stays until the end.
     if (p.kind === 'code' && (await t`select 1 from entries where packet_id = ${p.id} and user_id <> ${senderId} limit 1`).length) return 'entered';
+    if (p.kind === 'game') {
+      if ((await t`select 1 from game_players where packet_id = ${p.id} and user_id <> ${senderId} limit 1`).length) return 'entered';
+      await t`update games set state = 'over', why = 'closed', ended_at = now() where packet_id = ${p.id}`;
+    }
     await t`update packets set expires_at = least(expires_at, now()) where id = ${p.id}`;
     await closeLocked(t, [p.id]);
     return 'ok';

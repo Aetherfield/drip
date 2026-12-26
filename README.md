@@ -42,6 +42,11 @@
   - **收银台**（`worker/cashier.ts`、`/pay/:id`）：买家自己选。付雨额；付 LDC，直接进卖家自己的 Credit 应用，Drip 只带路和传通知，不用登录；或者先把缺的那点用 LDC 换成雨额，到账自动付。同一单付重了，多出来的 LDC 自动退
   - **new-api**：`web/public/new-api.sh` 给它的源码加一个 `drip` 付款方式，跟原来的易支付并排，能撤。v0.8.6.0 到 v1.0.0-rc.53 每个版本都试过打上和撤掉
 - **比代码**（`worker/contest.ts`）：红包的每一份就是一个名次的奖金，截止后按榜发，没人拿的名次退给发的人
+- **游戏**（`/game`）：发的人写一段 JavaScript 定规则，可以带一个网页，谁赢由代码说了算，从奖池里付
+  - 代码在判题机上跑，一局一个箱子（`web/public/judge/game.py`，QuickJS 编成 WebAssembly）。变量就是存档：每件事先记进这一局自己的 SQLite（`games.py`），机器重启后放回内存、重放一遍，跟没断过一样。跑太久的一步会撤销
+  - 钱只在 Postgres 里动（`worker/game.ts`）：付款有编号，报几次都只付一次，付不过奖池
+  - 玩家和机器之间是 `worker/table.ts`；附带的网页关在 `worker/frame.ts` 的框里，上不了网，也碰不到登录
+  - 开局就给代码的 SHA-256，结束后公开代码和随机数种子
   - 程序由站长自己的机器判（`web/public/judge/`），它只报「过了几个、多少条指令」，名次和钱都在 Worker 里算
   - 装一台：Ubuntu 24.04 上 `curl -fsSL https://drip.abnt.it/judge.sh | sudo sh`，再到后台「判题」对四位数点允许。再跑一遍是更新，`| sudo sh -s remove` 是卸载
   - 每份代码编译成 WebAssembly，在一次性的 systemd 沙箱里跑：没网、看不到密钥、只读系统、限内存和时间。指令数每次跑都一样

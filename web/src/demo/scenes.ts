@@ -1,7 +1,7 @@
 import { t } from '../lib/i18n.svelte';
 import { oops } from '../lib/state.svelte';
 import type { Oops } from '../lib/oops';
-import { contest, done, CLAIM, CODE, NOTICE, PASSWORD, PAY_ID, PEOPLE, ago, later, packet, type World } from './world';
+import { contest, done, game, CLAIM, CODE, NOTICE, PASSWORD, PAY_ID, PEOPLE, ago, later, packet, type World } from './world';
 
 export type Scene = { id: string; name: string; path: string; set?: (w: World) => void; /** Clicked in turn once the page is there. */ click?: string[] };
 export type Group = { name: string; scenes: Scene[] };
@@ -39,6 +39,8 @@ export const groups = (): Group[] => [
     { id: 'code', name: t('比代码，在比'), path: R, set: (w) => { Object.assign(w, contest()); } },
     { id: 'code-fuel', name: t('比代码，比指令数'), path: R, set: (w) => { Object.assign(w, contest({}, { score: 'fuel', board: w.contest.board.map((r, i) => ({ ...r, points: 61204411 * (i * i * 3 + 1) })) })); } },
     { id: 'code-over', name: t('比代码，结束了'), path: R, set: (w) => { Object.assign(w, contest({ over: true, expiresAt: ago(30) }, { settled: true, waiting: 0, mine: [] })); } },
+    { id: 'game', name: t('游戏，还没坐下'), path: R, set: (w) => { Object.assign(w, game()); } },
+    { id: 'game-over', name: t('游戏，结束了'), path: R, set: (w) => { Object.assign(w, game({ over: true, expiresAt: ago(20), takers: [{ username: PEOPLE.kite.username, avatar: PEOPLE.kite.avatar, amount: '30.00', at: ago(21) }] }, { state: 'over', given: '30.00', seed: [2891336453, 1181783497, 98, 4021] })); } },
     { id: 'packet-missing', name: t('找不到这个红包'), path: R, set: (w) => { w.packet = null; } },
     { id: 'ldc', name: t('LDC 红包'), path: R, set: (w) => { w.packet = packet({ currency: 'ldc', kind: 'equal', rule: null }); w.share = '2.50'; } },
     { id: 'ldc-late', name: t('LDC，等着补发'), path: R, set: (w) => { w.packet = packet({ currency: 'ldc', mine: '2.50', pay: 'failed', left: 4 }); } },
@@ -48,6 +50,7 @@ export const groups = (): Group[] => [
     { id: 'send', name: t('发雨额'), path: '/send' },
     { id: 'send-ldc', name: t('发 LDC，没配商户'), path: '/send', click: [tab(2)] },
     { id: 'send-code', name: t('出题'), path: '/contest' },
+    { id: 'send-game', name: t('写游戏'), path: '/game' },
     { id: 'send-out', name: t('没登录'), path: '/send', set: out },
     { id: 'mine', name: t('我发的'), path: '/mine' },
     { id: 'mine-got', name: t('我抢到的'), path: '/mine', click: [tab(2)] },

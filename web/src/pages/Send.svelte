@@ -50,7 +50,8 @@
   let on = $state<Check[]>([]); // those the 站长 offers
   let checks = $state<Check[]>([]);
   onMount(async () => { try { on = (await api<{ on: Check[] }>('/checks')).on; } catch {} });
-  let canRace = $state(false);
+  let canRace = $state(false), canPlay = $state(false);
+  onMount(async () => { try { canPlay = (await api<{ open: boolean }>('/games/open')).open; } catch {} });
   onMount(async () => { try { canRace = (await api<{ open: boolean }>('/contests/open')).open; } catch {} });
   let busy = $state(false);
   let err = $state('');
@@ -126,7 +127,7 @@
     </div>
 
     <div class="col main">
-      {#if canRace}<div class="group" transition:slide={unfold()}><a class="row" href="/contest"><Tile icon="terminal" tint="#1c1c1e" /><span class="grow"><span>{t('比代码')}</span><span class="footnote">{t('出题，按名次发奖')}</span></span></a></div>{/if}
+      {#if canRace || canPlay}<div class="group" transition:slide={unfold()}>{#if canPlay}<a class="row" href="/game"><Tile icon="dice" tint="#6d3df0" /><span class="grow"><span>{t('游戏')}</span><span class="footnote">{t('写规则，玩着分')}</span></span></a>{/if}{#if canRace}<a class="row" href="/contest"><Tile icon="terminal" tint="#1c1c1e" /><span class="grow"><span>{t('比代码')}</span><span class="footnote">{t('出题，按名次发奖')}</span></span></a>{/if}</div>{/if}
       <div class="group">
         <div class="row"><Tile icon="people" tint="#0a84ff" /><span class="k">{t('份数')}</span>
           <span class="grow"></span><Stepper less={t('少一份')} more={t('多一份')} onstep={step} atMin={count <= 1}>

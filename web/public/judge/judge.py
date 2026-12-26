@@ -1,15 +1,19 @@
 """The judge machine of Drip. Waits for word over a WebSocket, fetches entries, has each judged in a box (box.py) and sends
 back how it did. It only ever calls out: nothing listens on the network here."""
-import asyncio, gzip, json, os, socket, time, urllib.error, urllib.request
+import asyncio, gzip, json, os, socket, sys, time, urllib.error, urllib.request
 import websockets
 from collections import OrderedDict
 from threading import Lock
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import games
 
 URL = os.environ.get('DRIP_URL', 'https://drip.abnt.it')
 KEY = open(os.environ.get('DRIP_KEY', '/etc/drip-judge/key')).read().strip()
 BOX = '/run/drip-judge/box.sock'
 AT_ONCE = max(1, min(2, os.cpu_count() or 1))
-HEAD = {'Authorization': 'Bearer ' + KEY, 'User-Agent': 'drip-judge/2', 'Content-Type': 'application/json'}
+HEAD = {'Authorization': 'Bearer ' + KEY, 'User-Agent': 'drip-judge/3', 'Content-Type': 'application/json'}
 
 
 def log(*a):
@@ -122,8 +126,8 @@ async def listen(bells):
 
 
 async def main():
-    bells = [asyncio.Event() for _ in range(AT_ONCE)]
-    await asyncio.gather(listen(bells), *(worker(b) for b in bells))
+    bells, play = [asyncio.Event() for _ in range(AT_ONCE)], asyncio.Event()
+    await asyncio.gather(listen([*bells, play]), games.main(call, log, URL, HEAD, play), *(worker(b) for b in bells))
 
 
 if __name__ == '__main__':

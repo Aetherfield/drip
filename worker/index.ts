@@ -10,6 +10,8 @@ import { ban, banOf, block, blocksOf, unblock } from './blocks.ts';
 import { failWithdraw, finishWithdraw, createDeposit, epayVerify, feeOf, getMerchant, openSecret, payOut, queryOrder, reconcile, reserve, sealSecret, settleDeposit, startWithdraw, watchDeposits, collectOwed, giveBack, withdrawnToday, orderApp, rememberApp, today, type Merchant } from './credit.ts';
 import { createLdcPacket, forgetSecrets, grabLdc, payShare, retryPayouts } from './ldc.ts';
 import { appOf, createKey, newPid, newSecret, MAX_APPS, openDispute, withdrawDispute, refuseDispute, refundSilent, DISPUTE_DAYS, payOrder, pointsBalance, pointsQuery, pointsTransfer, readUrl, refundOrder, sendNotifies, submitOrder, wayBack } from './open.ts';
+import { claimGames, createGame, endGame, endLost, Full, GAME_HOURS, gamesUp, join, MAX_PLAYERS, payGame, readGame } from './game.ts';
+import { frame } from './frame.ts';
 import { askLegs, grossFor, legOf, payWaiting, refundLdc, settleLeg, startLdc, startTopUp } from './cashier.ts';
 import { BadTests, boardOf, createContest, enter, entryDone, hello, judgeOf, judgesOnline, judgesUp, LANGS, MAX_ENTRIES, MAX_SOURCE, nextEntry, readContest, settleContests, testsOf } from './contest.ts';
 import { readPromo, room } from './promo.ts';
@@ -22,6 +24,7 @@ import { safeBack, sign, verify } from './session.ts';
 import { touched, type Memo } from './memo.ts';
 import type { Lines } from './lines.ts';
 export { PacketRoom } from './room.ts';
+export { Table } from './table.ts';
 export { Site } from './site.ts';
 
 export type Env = {
@@ -32,6 +35,7 @@ export type Env = {
   /** Put there by the Site itself. */
   SQL?: postgres.Sql; LINES?: Lines; MEMO?: Memo;
   ROOM: DurableObjectNamespace<import('./room.ts').PacketRoom>;
+  TABLE: DurableObjectNamespace<import('./table.ts').Table>;
   ASSETS: Fetcher;
   APP_ORIGIN: string;
   LD_CLIENT_ID: string;
@@ -208,6 +212,37 @@ app.post('/api/judge/done', async (c) => {
     c.executionCtx.waitUntil(tellBoard(c, r.code, paid.length > 0));
   }
   return c.json({ ok: !!r });
+});
+
+// The machine's side of 游戏 (game.ts). Between the two of them a game goes over its Table.
+type Ticket = { id: string; seat: number; name: string; exp: number };
+const ticketKey = (env: Env) => `${env.SESSION_SECRET}:table`;
+const ticket = (env: Env, id: string, seat: number, name: string, seconds: number) => sign(ticketKey(env), { id, seat, name, exp: Math.floor(Date.now() / 1000) + seconds } satisfies Ticket);
+const UUID = /^[0-9a-f-]{36}$/;
+/** Nothing waits and nothing ended: until then the machine's question needs no database. */
+app.post('/api/judge/games', async (c) => {
+  const id = await needJudge(c), sql = c.get('sql'), b = (await body(c)) as { running?: unknown; room?: unknown; wrong?: unknown };
+  const running = Array.isArray(b.running) ? b.running.filter((x): x is string => typeof x === 'string' && UUID.test(x)).slice(0, 20) : [], room = Math.min(20, Math.max(0, Math.floor(Number(b.room)) || 0));
+  const r = await claimGames(sql, id, running, room);
+  for (const [g, text] of Object.entries((b.wrong ?? {}) as object).slice(0, 20)) if (running.includes(g) && typeof text === 'string') await sql`update games set wrong = ${text.replaceAll('\0', '').slice(0, 1000)} where packet_id = ${g} and judge_id = ${id}`;
+  for (const g of r.games) memo(c).drop(`game:${g.code}`);
+  return c.json({ stop: r.stop, games: await Promise.all(r.games.map(async (g) => ({ ...g, ticket: await ticket(c.env, g.id, 0, '', Math.max(0, (g.until - Date.now()) / 1000) + 3600) }))) });
+});
+app.post('/api/judge/pay', async (c) => {
+  const judge = await needJudge(c), b = (await body(c)) as { id?: unknown; pays?: unknown };
+  const n = (v: unknown) => Number.isSafeInteger(v) && (v as number) > 0 && (v as number) <= 1e9;
+  if (typeof b.id !== 'string' || !UUID.test(b.id) || !Array.isArray(b.pays) || b.pays.length > 200 || !b.pays.every((x) => n(x?.n) && n(x?.seat) && n(x?.amount))) throw new HttpError(400, 'bad_input');
+  const r = await payGame(c.get('sql'), judge, b.id, b.pays);
+  if (!r) throw new HttpError(404, 'missing');
+  if (r.paid.length) memo(c).drop(`pkt:${r.code}`, `game:${r.code}`, 'sq:');
+  return c.json({ paid: r.paid, left: r.left });
+});
+app.post('/api/judge/over', async (c) => {
+  const judge = await needJudge(c), b = (await body(c)) as { id?: unknown; why?: unknown; detail?: unknown }, s = (v: unknown) => (typeof v === 'string' && v ? v.replaceAll('\0', '') : null);
+  if (typeof b.id !== 'string' || !UUID.test(b.id)) throw new HttpError(400, 'bad_input');
+  const code = await endGame(c.get('sql'), b.id, judge, s(b.why), s(b.detail));
+  if (code) { memo(c).drop(`pkt:${code}`, `game:${code}`, 'sq:'); c.executionCtx.waitUntil(c.env.ROOM.get(c.env.ROOM.idFromName(code)).publish({ over: true }).catch(() => {})); }
+  return c.json({ ok: !!code });
 });
 
 /** The new ranking to everybody who looks, so that none of them has to come and ask. */
@@ -1347,6 +1382,53 @@ app.post('/api/contests/:code/entries', async (c) => {
   return c.json({ id: r.id });
 });
 
+// ---------- 游戏 ----------
+app.get('/api/games/open', async (c) => c.json({ open: !!(await c.get('sql')`select ${gamesUp(c.get('sql'))} as ok`)[0].ok }));
+app.post('/api/games', async (c) => {
+  const uid = needUser(c), sql = c.get('sql');
+  if (c.get('token')) throw new HttpError(403, 'token_scope');
+  if (Number(c.req.header('Content-Length') ?? 0) > 2_000_000) throw new HttpError(400, 'bad_input');
+  const b = (await body(c)) as Record<string, unknown>, game = readGame(b);
+  const total = typeof b.total === 'string' ? parseAmount(b.total) : null, count = Number(b.count), title = typeof b.title === 'string' ? b.title.trim() : '', ttlHours = Number(b.ttlHours), minLevel = Number(b.minLevel ?? 0), topicId = b.topicId == null ? null : Number(b.topicId);
+  if (!game || !total || total > MAX_TOTAL || !Number.isInteger(count) || count < 1 || count > MAX_PLAYERS || total < count || !title || [...title].length > 40 || !GAME_HOURS.includes(ttlHours)
+      || ![0, 1, 2, 3, 4].includes(minLevel) || (topicId !== null && (!Number.isSafeInteger(topicId) || topicId <= 0)) || typeof b.requestId !== 'string' || !/^[A-Za-z0-9_-]{8,64}$/.test(b.requestId)) throw new HttpError(400, 'bad_input');
+  if (!(await sql`select ${gamesUp(sql)} as ok`)[0].ok) throw new HttpError(409, 'no_judge');
+  const packet = { senderId: uid, kind: 'game', title, total, count, passwords: [] as string[], hint: null, public: b.public === true, openAt: null, ttlHours, topicId, minLevel, tokensOk: false } satisfies NewPacket;
+  const made = await sendPacket(sql, packet, {
+    request: { id: b.requestId, body: { ...packet, game } }, held: (t) => heldFor(t, uid),
+    make: async (t, p) => { await t`select 1 from wallets where user_id = ${uid} for update`; return createGame(t, p, game, await heldFor(t, uid)); },
+  }).catch((e) => { if (e instanceof Full) throw new HttpError(409, e.message); throw e; });
+  if (!made.ok) {
+    if (made.reason !== 'balance') throw new HttpError(409, made.reason);
+    if (await banOf(sql, uid)) throw new HttpError(403, 'banned');
+    const [w] = await sql`select owed > 0 as owes, balance >= ${total} as enough from wallets where user_id = ${uid}`;
+    throw new HttpError(409, w?.owes ? 'frozen' : w?.enough ? 'held' : 'balance');
+  }
+  c.executionCtx.waitUntil(callJudges(c.env));
+  return c.json({ code: made.code });
+});
+app.get('/api/games/:code', async (c) => {
+  const sql = c.get('sql'), uid = c.get('uid'), code = c.req.param('code');
+  const g = await memo(c).get(`game:${code}`, 4000, async () => (await sql`
+    select g.*, p.sender_id, p.refunded_at is not null as over, (select count(*)::int from game_players where packet_id = p.id) as people, coalesce((select sum(amount) from game_pays where packet_id = p.id), 0)::bigint as given, ${gamesUp(sql)} as up
+    from games g join packets p on p.id = g.packet_id where p.code = ${code}`)[0] ?? null);
+  if (!g) throw new HttpError(404, 'missing');
+  const own = uid !== null && Number(g.sender_id) === uid, shown = g.open || g.over || own;
+  return c.json({
+    about: g.about, page: g.page, open: g.open, hash: g.hash, state: g.state, people: g.people, given: formatAmount(Number(g.given)), up: g.up, why: g.why,
+    source: shown ? g.source : null, seed: g.over ? JSON.parse(g.seed) : null, wrong: own ? g.detail ?? g.wrong : null,
+  });
+});
+/** A seat, and a ticket for the line to the table. */
+app.post('/api/games/:code/join', async (c) => {
+  const uid = needUser(c), code = c.req.param('code'), sql = c.get('sql');
+  if (c.get('token')) throw new HttpError(403, 'token_scope');
+  const r = await join(sql, code, uid);
+  if (!r.ok) throw new HttpError(r.reason === 'missing' ? 404 : 409, r.reason);
+  const [p] = await sql`select id from packets where code = ${code}`;
+  return c.json({ seat: r.seat, name: r.name, ticket: await ticket(c.env, p.id, r.seat, r.name, 60) });
+});
+
 app.get('/api/admin/judges', async (c) => {
   needAdmin(c);
   const sql = c.get('sql');
@@ -1369,6 +1451,7 @@ app.post('/api/packets/:code/close', async (c) => {
   const r = await closePacket(c.get('sql'), code, uid);
   if (r === 'missing') throw new HttpError(404, 'missing');
   if (r === 'entered') throw new HttpError(409, 'entered');
+  if (r === 'ok') c.executionCtx.waitUntil(callJudges(c.env));
   if (r === 'ok') c.executionCtx.waitUntil(c.env.ROOM.get(c.env.ROOM.idFromName(code)).publish({ over: true }).catch(() => {}));
   return c.json({ balance: formatAmount(await balanceOf(c.get('sql'), uid)) });
 });
@@ -1399,7 +1482,7 @@ const packetOf = (c: C, code: string) => memo(c).get(`pkt:${code}`, 4000, async 
     select u.username, u.avatar, s.amount, s.taken_at, s.token_id is not null as token from shares s join users u on u.id = s.taker_id
     where s.packet_id = ${p.id} and s.taker_id is not null order by s.taken_at desc limit 30`,
     // Prizes come by rank, all at once: nobody was lucky or fast.
-    p.kind === 'code' ? { fastest: null, luckiest: null, unluckiest: null, slowest: null, twins: [] } : kings(sql, p.id, p.kind === 'lucky', over || p.left === 0)]);
+    p.kind === 'code' || p.kind === 'game' ? { fastest: null, luckiest: null, unluckiest: null, slowest: null, twins: [] } : kings(sql, p.id, p.kind === 'lucky', over || p.left === 0)]);
   return { p, over, takers, k };
 });
 app.get('/api/packets/:code', async (c) => {
@@ -1629,8 +1712,8 @@ app.get('/r/:code', async (c) => {
   try {
     const p = (await packetOf(c, c.req.param('code')))?.p;
     if (p) {
-      title = `${p.title} · ${p.sender} 的${p.kind === 'code' ? '比赛' : '红包'}`;
-      desc = `${formatAmount(p.total)} ${p.currency === 'ldc' ? 'LDC' : '💧'}，${p.kind === 'code' ? `前 ${p.count} 名分` : `${p.count} 份，还剩 ${p.left} 份`}`;
+      title = `${p.title} · ${p.sender} 的${p.kind === 'code' ? '比赛' : p.kind === 'game' ? '游戏' : '红包'}`;
+      desc = `${formatAmount(p.total)} ${p.currency === 'ldc' ? 'LDC' : '💧'}，${p.kind === 'code' ? `前 ${p.count} 名分` : p.kind === 'game' ? '玩着分' : `${p.count} 份，还剩 ${p.left} 份`}`;
     } else status = 404;
   } catch (e) {
     console.error('preview', e); // only the preview is lost; the page itself loads its own data
@@ -1652,6 +1735,7 @@ export async function tick(env: Env) {
   const step = async (name: string, f: () => Promise<unknown>) => { try { await f(); } catch (e) { env.LINES?.failed(e); console.error('cron', name, e); } };
   await step('refundExpired', () => refundExpired(sql));
   await step('settleContests', async () => { for (const code of await settleContests(sql)) await env.ROOM.get(env.ROOM.idFromName(code)).publish({ over: true }).catch(() => {}); });
+  await step('endLost', async () => { for (const code of await endLost(sql)) await env.ROOM.get(env.ROOM.idFromName(code)).publish({ over: true }).catch(() => {}); });
   await step('reconcile', () => reconcile(sql, open));
   await step('watchDeposits', () => watchDeposits(sql, open, { limit: 16 }));
   await step('askLegs', () => askLegs(sql, open, { limit: 2 }));
@@ -1691,6 +1775,15 @@ export default {
       }
       return env.ROOM.get(env.ROOM.idFromName(line[1] ?? JUDGES)).fetch(req);
     }
+    // A game's line: the ticket says whose it is.
+    const table = req.headers.get('Upgrade') === 'websocket' && url.pathname === '/api/games/live';
+    if (table) {
+      const k = await verify<Ticket>(ticketKey(env), url.searchParams.get('k') ?? undefined);
+      if (!k) return Response.json({ error: 'ticket' }, { status: 403 });
+      const headers = new Headers({ Upgrade: 'websocket', 'x-drip-seat': String(k.seat), 'x-drip-name': encodeURIComponent(k.name) });
+      return env.TABLE.get(env.TABLE.idFromName(k.id)).fetch(new Request('https://table/', { headers }));
+    }
+    if (url.pathname === '/api/games/frame') return frame();
     if (/^\/(?:pay|ui)\//.test(url.pathname)) return env.ASSETS.fetch(new URL('/', url));
     const same = sameForAll(req, url), keep = same && new Request(new URL(`https://same.drip${url.pathname}${url.search}`));
     if (same === 'nobody') return Response.json({ user: null }, { headers: { 'Cache-Control': 'no-store' } });

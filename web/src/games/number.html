@@ -1,0 +1,58 @@
+<!doctype html>
+<meta charset="utf-8">
+<style>
+  :root { color-scheme: light dark; --bg: #f2f2f7; --card: #fff; --ink: #000; --dim: #8a8a8e; --line: #0001; --blue: #007aff; --red: #ff3b30; }
+  @media (prefers-color-scheme: dark) { :root { --bg: #000; --card: #1c1c1e; --ink: #fff; --dim: #98989f; --line: #fff2; --blue: #0a84ff; } }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  body { margin: 0; padding: 14px; font: 16px/1.4 Inter, 'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif; background: var(--bg); color: var(--ink); user-select: none; -webkit-user-select: none; }
+  header { display: flex; align-items: center; gap: 12px; }
+  h1 { margin: 0; font-size: 22px; } h1 small { display: block; font-size: 13px; font-weight: 400; color: var(--dim); }
+  #ring { margin-left: auto; width: 56px; height: 56px; border-radius: 50%; display: grid; place-items: center; font-weight: 700; font-size: 20px; background: conic-gradient(var(--red) var(--p, 0%), var(--line) 0); transition: --p 1s linear; }
+  #ring b { width: 46px; height: 46px; border-radius: 50%; display: grid; place-items: center; background: var(--bg); }
+  #note { min-height: 24px; margin: 10px 2px; color: var(--dim); }
+  #all { display: grid; grid-template-columns: repeat(auto-fill, minmax(98px, 1fr)); gap: 10px; }
+  .p { position: relative; padding: 12px 8px 10px; border: 0; border-radius: 20px; font: inherit; color: inherit; background: var(--card); text-align: center; transition: transform .35s cubic-bezier(.3,1.6,.5,1), opacity .4s, box-shadow .2s; }
+  .p i { display: block; font-style: normal; font-weight: 800; font-size: 38px; line-height: 1.15; font-variant-numeric: tabular-nums; }
+  .p span { display: block; font-size: 13px; color: var(--dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .p.me { box-shadow: inset 0 0 0 2.5px var(--blue); } .p.low i { color: var(--red); }
+  .p.out { opacity: .32; transform: scale(.88) rotate(-4deg); } .p.out i { text-decoration: line-through; } .p.away { opacity: .6; }
+  .pick .p:not(.me):not(.out) { box-shadow: inset 0 0 0 2.5px #ff9500; cursor: pointer; } .pick .p:not(.me):not(.out):active { transform: scale(.94); }
+  .pop i { animation: pop .5s cubic-bezier(.3,1.8,.4,1); } @keyframes pop { from { transform: scale(.3) rotate(-20deg); opacity: 0; } }
+  footer { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 14px; }
+  footer button { min-height: 50px; border: 0; border-radius: 25px; font: 600 17px/1 inherit; font-family: inherit; color: #fff; background: var(--blue); transition: transform .3s cubic-bezier(.3,1.8,.4,1), opacity .2s; }
+  footer button + button { background: #ff9500; } footer button:active { transform: scale(.95); } footer button:disabled { opacity: .3; }
+</style>
+<header><h1 id="title">读数淘汰<small id="sub">最小的出局，活到最后的全拿</small></h1><div id="ring"><b id="left">–</b></div></header>
+<p id="note"></p>
+<div id="all"></div>
+<footer><button id="roll">重掷</button><button id="swap">跟人交换</button></footer>
+<script>
+  const $ = (id) => document.getElementById(id), was = new Map();
+  let s = null, pick = false;
+  const me = () => s?.all.find((p) => p.id === drip.me?.id);
+  drip.on = (d) => { s = d; if (d.note) $('note').textContent = d.note; draw(); };
+  function draw() {
+    if (!s) return;
+    const live = s.all.filter((p) => !p.out), low = Math.min(...live.map((p) => p.n ?? 999)), m = me();
+    $('title').firstChild.data = s.round ? `第 ${s.round} 轮` : '读数淘汰';
+    $('sub').textContent = s.round ? `还剩 ${live.length} 人` : s.waiting ? `还差 ${s.waiting} 人就开` : '马上开始';
+    if (!s.round && !s.note) $('note').textContent = s.waiting ? '把链接发给朋友，人齐了自动开' : '人齐了，再等等后面的';
+    tick();
+    $('all').className = pick ? 'pick' : '';
+    $('all').replaceChildren(...[...s.all].sort((a, b) => a.out - b.out).map((p) => {
+      const b = document.createElement('button'), i = document.createElement('i'), n = document.createElement('span');
+      b.className = ['p', p.id === drip.me?.id && 'me', p.out && 'out', !p.here && 'away', s.round && !p.out && p.n === low && 'low', was.get(p.id) !== p.n && 'pop'].filter(Boolean).join(' ');
+      i.textContent = p.n ?? '?'; n.textContent = p.name; b.append(i, n); was.set(p.id, p.n);
+      b.onclick = () => { if (pick && p.id !== drip.me?.id && !p.out) { pick = false; drip.send({ swap: p.id }); } };
+      return b;
+    }));
+    const on = s.round && m && !m.out && live.length > 1;
+    $('roll').textContent = `重掷 ×${m?.roll ?? 0}`; $('roll').disabled = !on || !m.roll;
+    $('swap').textContent = pick ? '点一个人，或者取消' : `跟人交换 ×${m?.swap ?? 0}`; $('swap').disabled = !on || !m.swap;
+    drip.height(Math.max(420, document.documentElement.scrollHeight));
+  }
+  const tick = () => { $('left').textContent = s?.left || '–'; $('ring').style.setProperty('--p', `${(s?.left ?? 0) / (s?.round ? 12 : 20) * 100}%`); };
+  setInterval(() => { if (s?.left > 1) { s.left--; tick(); } }, 1000);
+  $('roll').onclick = () => drip.send({ roll: true });
+  $('swap').onclick = () => { pick = !pick; draw(); };
+</script>

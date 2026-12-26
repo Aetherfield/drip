@@ -21,13 +21,13 @@ export class Memo {
 
 /** What a change made at this address may have changed. */
 export function touched(method: string, path: string): string[] {
-  const code = /^\/api\/(?:packets|contests)\/([^/]+)\/./.exec(path)?.[1];
+  const code = /^\/api\/(?:packets|contests|games)\/([^/]+)\/./.exec(path)?.[1];
   if (/^\/api\/auth\//.test(path)) return ['dev:'];
   if (method === 'GET' || method === 'HEAD') return [];
   if (/^\/api\/(?:human\/|lookup|pay\/)/.test(path)) return [];
   if (/^\/api\/devices/.test(path)) return ['dev:'];
   if (/^\/api\/judge\//.test(path)) return []; // these say themselves what they changed
-  if (code && !/\/resume$/.test(path)) return [`pkt:${code}`, `con:${code}`, 'sq:'];
+  if (code && !/\/resume$/.test(path)) return [`pkt:${code}`, `con:${code}`, `game:${code}`, 'sq:'];
   if (/^\/api\/admin\//.test(path)) return [''];
-  return ['pkt:', 'con:', 'sq:'];
+  return ['pkt:', 'con:', 'game:', 'sq:'];
 }

@@ -2,6 +2,7 @@
 // where a screen shows a difference (a wrong 口令, the last share, a refund) and forgets everything on reload.
 import { ApiError, demo, type Claim, type Credit, type Me, type Notice, type Packet, type SquareItem } from '../lib/api';
 import type { Contest } from '../lib/contest';
+import { samples, type Game } from '../lib/game';
 
 const now = Date.now();
 const none = () => ({ key: null as string | null, hasSecret: false });
@@ -54,6 +55,8 @@ const race = (over: Partial<Contest> = {}): Contest => ({
   ], ...over,
 });
 export const contest = (over: Partial<Packet> = {}, more: Partial<Contest> = {}) => ({ packet: packet({ kind: 'code', rule: null, title: '最短的回文判断', total: '30.00', count: 3, left: 3, takers: [], fastest: null, luckiest: null, unluckiest: null, ...over }), contest: race(more) });
+const play = (over: Partial<Game> = {}): Game => { const s = samples()[0]; return { about: s.about, page: s.page, open: true, hash: '6b1f0c9e4a7d35c2f8e01b9a77d4c6e3051f9a8b2c4d6e7f8091a2b3c4d5e6f7', state: 'running', people: 9, given: '0.00', up: true, why: null, source: s.source, seed: null, wrong: null, ...over }; };
+export const game = (over: Partial<Packet> = {}, more: Partial<Game> = {}) => ({ packet: packet({ kind: 'game', rule: null, title: '读数淘汰，活到最后全拿', total: '30.00', count: 50, left: 1, takers: [], fastest: null, luckiest: null, unluckiest: null, ...over }), game: play(more) });
 const item = (code: string, title: string, sender: string, total: string, count: number, left: number, more: Partial<SquareItem> = {}): SquareItem =>
   ({ code, currency: 'drip', kind: 'lucky', title, total, count, left, openAt: ago(20), sender, avatar: Object.values(PEOPLE).find((p) => p.username === sender)?.avatar ?? null, hasPassword: false, minLevel: 0, ...more });
 export const SQUARE = [
@@ -74,7 +77,7 @@ export const CLAIM: Claim = { id: 'c1', pid: 'p1', no: '20261223007', name: '一
 export type World = ReturnType<typeof fresh>;
 export const fresh = () => ({
   user: { user: me, balance: '67.94', canMint: false, isAdmin: false, owed: null, held: null, notices: [], claims: [], disputes: 0, letters: 'on' } as Me,
-  contest: race(), judges: { waiting: 2, items: [{ id: 'j2', name: 'VM-0-7-ubuntu', pair: '4172' as string | null, online: false, seenAt: null as string | null, done: 0 }, { id: 'j1', name: 'shanghai', pair: null, online: true, seenAt: ago(0.5), done: 318 }] },
+  contest: race(), game: play(), judges: { waiting: 2, items: [{ id: 'j2', name: 'VM-0-7-ubuntu', pair: '4172' as string | null, online: false, seenAt: null as string | null, done: 0 }, { id: 'j1', name: 'shanghai', pair: null, online: true, seenAt: ago(0.5), done: 318 }] },
   packet: packet() as Packet | null, share: '2.68', live: false, square: SQUARE, ledger: LEDGER, more: false, credit,
   sent: [{ ...item(CODE, '谢谢大家', 'yuki', '20.00', 8, 5), over: false, amount: null as string | null, at: ago(45) }, { ...item('nanf0001', '手慢无', 'yuki', '5.00', 5, 2), over: true, amount: null, at: ago(1500) }, { ...item('lant0001', '晚安', 'yuki', '8.88', 8, 0), over: true, amount: null, at: ago(4300) }],
   got: [{ ...item('kite0001', '周末愉快', 'kite', '6.66', 6, 2), over: false, amount: '2.35' as string | null, at: ago(6) }, { ...item('lant0002', '新站开张，来踩踩', 'lan_tian', '100.00', 50, 31, { currency: 'ldc' }), over: false, amount: '1.72', at: ago(900) }],
@@ -125,7 +128,10 @@ const RULES: Rule[] = [
   ['GET', /^\/admin\/human$/, (w) => w.admin.human],
   ['GET', /^\/admin\/judges$/, (w) => w.judges],
   ['POST', /^\/admin\/judges\/(.+)$/, (w, [, id], b) => { if (b.on) Object.assign(w.judges.items.find((j) => j.id === id)!, { pair: null, online: true }); else w.judges.items = w.judges.items.filter((j) => j.id !== id); return {}; }],
-  ['GET', /^\/contests\/open$/, () => ({ open: true })],
+  ['GET', /^\/(?:contests|games)\/open$/, () => ({ open: true })],
+  ['GET', /^\/games\/\w+$/, (w) => w.game],
+  ['POST', /^\/games\/\w+\/join$/, (w) => ({ seat: 1, name: w.user.user?.username ?? 'yuki', ticket: 'demo' })],
+  ['POST', /^\/games$/, (w, _, b) => { Object.assign(w, game({ title: b.title, total: b.total, count: b.count, isSender: true, sender: me }, { about: b.about, source: b.source, page: b.page, open: b.open, people: 0 })); return { code: CODE }; }],
   ['POST', /^\/contests$/, (w, _, b) => { Object.assign(w, contest({ title: b.title, total: b.total, count: b.count, isSender: true, sender: me }, { statement: b.statement, score: b.score, tests: b.tests.length, samples: b.tests.map((x: any, i: number) => ({ ...x, n: i + 1, cut: false })).filter((x: any) => x.show), prizes: Array(b.count).fill((b.total / b.count).toFixed(2)), board: [], mine: [], people: 0 })); return { code: CODE }; }],
   ['GET', /^\/contests\/\w+$/, (w) => w.contest],
   ['GET', /^\/contests\/\w+\/entries\/.+$/, () => ({ source: "s=input.toLowerCase().match(/\\w/g)\nprint(s+''==s.reverse()?'yes':'no')" })],

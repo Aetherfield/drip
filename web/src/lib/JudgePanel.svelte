@@ -47,7 +47,7 @@
   {/if}
   <h2 class="section-head">{t('加一台')}</h2>
   <div class="group"><button class="row cmd" onclick={copy}><code class="code">{CMD}</code><Icon icon={copied ? 'check' : 'link'} size={16} /></button></div>
-  <p class="footnote under">{copied ? t('复制了') : t('Ubuntu 24.04，跑完把四位数跟这里对上。以后更新在这里点一下就行。没有机器在线时，发不了比赛和游戏。')}</p>
+  <p class="footnote under">{copied ? t('复制了') : t('Ubuntu 24.04，跑完把四位数跟这里对上。以后更新在这里点一下就行。')}</p>
 {/if}
 {#if msg}<p class="footnote under red" role="status">{msg}</p>{/if}
 

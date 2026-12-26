@@ -21,8 +21,8 @@
   "hyperdrive": [
     { "binding": "HYPERDRIVE", "id": "80696b310a56481ca30e4fa2f8134440", "localConnectionString": "postgres://postgres:pg@127.0.0.1:5432/drip_dev" }
   ],
-  "durable_objects": { "bindings": [{ "name": "ROOM", "class_name": "PacketRoom" }, { "name": "SITE", "class_name": "Site" }, { "name": "TABLE", "class_name": "Table" }] },
-  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["PacketRoom"] }, { "tag": "v2", "new_sqlite_classes": ["Site"] }, { "tag": "v3", "new_sqlite_classes": ["Table"] }],
+  "durable_objects": { "bindings": [{ "name": "ROOM", "class_name": "PacketRoom" }, { "name": "SITE", "class_name": "Site" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["PacketRoom"] }, { "tag": "v2", "new_sqlite_classes": ["Site"] }, { "tag": "v3", "new_sqlite_classes": ["Table"] }, { "tag": "v4", "deleted_classes": ["Table"] }],
   // Refund expired 红包 every 10 minutes.
   "triggers": { "crons": ["*/10 * * * *"] },
   // Supabase's session pooler. The password follows from SESSION_SECRET (worker/login.ts).

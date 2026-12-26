@@ -33,8 +33,8 @@ export async function balanceOf(sql: Sql, userId: number): Promise<number> {
 
 export type NewPacket = {
   senderId: number;
-  /** 'code': 比代码 (contest.ts), 'game': 游戏 (game.ts). They bring their own shares. */
-  kind: 'lucky' | 'equal' | 'code' | 'game';
+  /** 'code': 比代码 (contest.ts), which brings its own shares. */
+  kind: 'lucky' | 'equal' | 'code';
   rule?: Rule; // lucky only
   title: string;
   total: number; // 分
@@ -59,7 +59,7 @@ export type NewPacket = {
 
 /** Debit the sender and create the packet with its shares. null = not enough 💧, the account owes some, or is banned. `held`: frozen 💧 that must stay. */
 export async function createPacket(sql: Sql, p: NewPacket, held = 0, prizes?: number[]): Promise<{ id: string; code: string } | null> {
-  if ((p.kind === 'code' || p.kind === 'game') !== !!prizes) throw new Error('prizes');
+  if ((p.kind === 'code') !== !!prizes) throw new Error('prizes');
   const amounts = prizes ?? split(p.total, p.count, p.kind as 'lucky' | 'equal', p.rule);
   const idx = amounts.map((_, i) => i);
   const code = newCode();
@@ -182,7 +182,7 @@ export async function refundExpired(sql: Sql): Promise<number> {
   const t = tx as unknown as Sql;
   const due = await t`
     select id from packets
-    where refunded_at is null and expires_at <= now() and kind in ('lucky', 'equal') -- the others end in their own way (contest.ts, game.ts)
+    where refunded_at is null and expires_at <= now() and kind in ('lucky', 'equal') -- a contest waits for its judging (contest.ts)
     order by expires_at limit 200
     for update skip locked`;
   if (!due.length) return 0;
@@ -199,10 +199,6 @@ export async function closePacket(sql: Sql, code: string, senderId: number): Pro
     if (p.over) return 'over';
     // Once somebody has worked for it, it stays until the end.
     if (p.kind === 'code' && (await t`select 1 from entries where packet_id = ${p.id} and user_id <> ${senderId} limit 1`).length) return 'entered';
-    if (p.kind === 'game') {
-      if ((await t`select 1 from game_players where packet_id = ${p.id} and user_id <> ${senderId} limit 1`).length) return 'entered';
-      await t`update games set state = 'over', why = 'closed', ended_at = now() where packet_id = ${p.id}`;
-    }
     await t`update packets set expires_at = least(expires_at, now()) where id = ${p.id}`;
     await closeLocked(t, [p.id]);
     return 'ok';

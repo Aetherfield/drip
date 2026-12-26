@@ -1449,57 +1449,6 @@ test('收银台: LDC to the seller, or changed into 💧 first', { skip: !sql },
   await ledgerOk(db);
 });
 
-test('游戏: the machine says who gets what, and the money obeys the rules', { skip: !sql }, async () => {
-  const db = sql!, { createGame, claimGames, payGame, endGame, endLost, join, Full } = await import('../worker/game.ts');
-  const { closePacket, refundExpired } = await import('../worker/core.ts');
-  const S = 7300, A = 7301, B = 7302, C = 7303; for (const i of [S, A, B, C]) await upsertUser(db, user(i));
-  await mint(db, S, 100_00);
-  const [j] = await db`insert into judges (hash, name, pair, ok_at) values ('g1', 'm', '1', now()) returning id`, [other] = await db`insert into judges (hash, name, pair, ok_at) values ('g2', 'm', '1', now()) returning id`;
-  const g = { about: '', source: 'x', page: '', open: false };
-  const make = (over = {}) => db.begin((t) => createGame(t as any, { senderId: S, kind: 'game', title: 'g', total: 10_00, count: 2, passwords: [], public: false, openAt: null, ttlHours: 1, ...over }, g, 0)) as Promise<{ id: string; code: string }>;
-  const a = await make();
-  assert.equal(await balanceOf(db, S), 90_00); assert.deepEqual(await grab(db, a.code, A), { ok: false, reason: 'gone' });
-  // Seats: the same one again, no more than there are, many at once.
-  const seats = await Promise.all([A, A, B, C, S].map((u) => join(db, a.code, u)));
-  assert.equal(new Set(seats.filter((s) => s.ok).map((s: any) => s.seat)).size, 2); assert.equal(seats.filter((s) => !s.ok && s.reason === 'full').length >= 1, true);
-  const b = await make({ count: 3 }), sa = (await join(db, b.code, A)) as any, sb = (await join(db, b.code, B)) as any, ss = (await join(db, b.code, S)) as any;
-  assert.deepEqual([sa.seat, sb.seat, ss.seat], [1, 2, 3]);
-  await assert.rejects(make(), Full, 'two of one sender');
-
-  // Claimed once, whoever asks; after a restart the same machine gets its own again.
-  const [c1, c2] = await Promise.all([claimGames(db, j.id, [], 5), claimGames(db, other.id, [], 5)]);
-  assert.equal(c1.games.length + c2.games.length, 2);
-  await db`update games set judge_id = ${j.id}`;
-  assert.equal((await claimGames(db, j.id, [], 0)).games.length, 2); assert.equal((await claimGames(db, j.id, [a.id, b.id], 5)).games.length, 0);
-  assert.deepEqual((await claimGames(db, other.id, [a.id], 0)).stop, [a.id]);
-
-  // Told many times at once, paid once. Another machine has no say.
-  assert.equal(await payGame(db, other.id, b.id, [{ n: 1, seat: 1, amount: 100 }]), null);
-  await Promise.all(Array.from({ length: 6 }, () => payGame(db, j.id, b.id, [{ n: 1, seat: 1, amount: 3_00 }, { n: 2, seat: 2, amount: 1 }])));
-  assert.equal(await balanceOf(db, A), 3_00); assert.equal(await balanceOf(db, B), 1);
-  // Not the sender, not an empty seat, not more than there is; the rest of the same call still counts.
-  const p = (await payGame(db, j.id, b.id, [{ n: 3, seat: 3, amount: 100 }, { n: 4, seat: 9, amount: 100 }, { n: 5, seat: 1, amount: 7_00 }, { n: 6, seat: 1, amount: 2_00 }]))!;
-  assert.deepEqual(p.paid.map((x) => x.n), [6]); assert.equal(p.left, 4_99); assert.equal(await balanceOf(db, A), 5_00);
-  assert.equal(await closePacket(db, b.code, S), 'entered'); await refundExpired(db);
-  // All of it, then nothing is left to give or to take back.
-  assert.equal((await payGame(db, j.id, b.id, [{ n: 7, seat: 2, amount: 4_99 }]))!.left, 0); assert.deepEqual((await payGame(db, j.id, b.id, [{ n: 8, seat: 2, amount: 1 }]))!.paid, []);
-  await endGame(db, b.id, j.id, null, null); assert.equal(await balanceOf(db, S), 80_00);
-  assert.deepEqual((await payGame(db, j.id, b.id, [{ n: 7, seat: 2, amount: 4_99 }, { n: 9, seat: 2, amount: 1 }]))!.paid.map((x) => x.n), [7], 'over: what was paid stays paid, nothing new');
-
-  // The end and a payment at the same moment: either it is paid or it goes back, never both.
-  await payGame(db, j.id, a.id, [{ n: 1, seat: 1, amount: 1_00 }]);
-  await Promise.all([endGame(db, a.id, j.id, null, null), payGame(db, j.id, a.id, [{ n: 2, seat: 1, amount: 2_00 }]), endGame(db, a.id, j.id, null, null)]);
-  await ledgerOk(db);
-  // A machine that went silent does not keep the pot.
-  const d = await make(); await claimGames(db, j.id, [], 5); assert.deepEqual(await endLost(db), []);
-  await db`update games set seen_at = now() - interval '21 minutes' where packet_id = ${d.id}`; assert.deepEqual(await endLost(db), [d.code]);
-  // Nobody sat down: the sender may end it.
-  const e = await make(); assert.equal(await closePacket(db, e.code, S), 'ok'); assert.equal((await db`select state from games where packet_id = ${e.id}`)[0].state, 'over');
-  await ledgerOk(db);
-  const [sum] = await db`select (select coalesce(sum(total), 0) from packets where sender_id = ${S})::bigint - (select coalesce(sum(delta), 0) from ledger where user_id in (${A}, ${B}, ${C}))::bigint - (select coalesce(sum(delta), 0) from ledger where user_id = ${S} and kind = 'refund')::bigint as n`;
-  assert.equal(Number(sum.n), 0, 'all that went in came out');
-});
-
 test('更新判题机: only when asked, and a failed try can be asked for again', { skip: !sql }, async () => {
   const db = sql!, { heardVersion, standing } = await import('../worker/judges.ts');
   const A = 'a'.repeat(16), B = 'b'.repeat(16), now = { v: B, counts: '2'.repeat(16), setup: 1, news: '' }, old = { v: A, counts: '1'.repeat(16), setup: 1, last: { v: A, at: 1, note: '' } };

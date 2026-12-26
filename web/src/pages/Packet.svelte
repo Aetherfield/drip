@@ -16,7 +16,6 @@
   import Check from '../lib/Check.svelte';
   import Tile from '../lib/Tile.svelte';
   import Contest from './Contest.svelte';
-  import Game from './Game.svelte';
   import { tagsOf } from '../lib/titles';
 
   let { code }: { code: string } = $props();
@@ -54,7 +53,7 @@
         const d = JSON.parse(m.data);
         if (!p) return;
         if (d.board) pushed = d.board;
-        if (d.over && (p.kind === 'code' || p.kind === 'game')) load();
+        if (d.over && p.kind === 'code') load();
         if (typeof d.left === 'number') p.left = Math.min(p.left, d.left);
         if (d.paused) p.paused = true;
         if (d.over) p.over = true;
@@ -226,8 +225,6 @@
   <Oops_ oops={err} retry={() => { err = null; load(); }} />
 {:else if p?.kind === 'code'}
   <Contest {p} {pushed} reload={load} />
-{:else if p?.kind === 'game'}
-  <Game {p} reload={load} />
 {:else}
 <main class="page split">
   {#if !p}

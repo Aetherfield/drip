@@ -5,6 +5,7 @@
   import { unfold } from '../lib/motion';
   import Oops from '../lib/Oops.svelte';
   import Icon from '../lib/Icon.svelte';
+  import { MediaQuery } from 'svelte/reactivity';
   import Seg from '../lib/Seg.svelte';
   import Disputes from '../lib/Disputes.svelte';
   import JudgePanel from '../lib/JudgePanel.svelte';
@@ -78,6 +79,9 @@
     } catch (e) { msg = e instanceof ApiError && e.code === 'bad_input' ? t('不能封站长，理由也要写') : t('失败了'); }
   }
   const valid = $derived(/^\d{1,9}(\.\d{1,2})?$/.test(amount.trim()) && Number(amount) > 0 && reason.trim().length > 0);
+  const TABS = $derived([['overview', t('总览')], ['users', t('用户')], ['ledger', t('流水')], ['disputes', live ? t('争议 {0}', live) : t('争议##tab')], ['merchant', t('商户')], ['human', t('验证##tab')], ['promo', t('立减')], ['judge', t('判题')], ['staff', t('管理员')], ['flags', t('功能')], ['points', t('三方积分')]] as const);
+  // Eleven in a row do not fit a phone, and a slider cannot be scrolled: dragging it moves the thumb. There they stand in rows.
+  const roomy = new MediaQuery('min-width: 1060px');
 </script>
 
 {#if denied}
@@ -85,7 +89,8 @@
 {:else}
 <main class="page broad">
   <h1 class="large-title">{t('管理后台')}</h1>
-    <div class="tabs"><Seg label={t('栏目')} bind:value={tab} options={[['overview', t('总览')], ['users', t('用户')], ['ledger', t('流水')], ['disputes', live ? t('争议 {0}', live) : t('争议##tab')], ['merchant', t('商户')], ['human', t('验证##tab')], ['promo', t('立减')], ['judge', t('判题')], ['staff', t('管理员')], ['flags', t('功能')], ['points', t('三方积分')]]} /></div>
+    {#if roomy.current}<div class="tabs"><Seg label={t('栏目')} bind:value={tab} options={TABS} /></div>
+    {:else}<div class="tabs cells" role="radiogroup" aria-label={t('栏目')}>{#each TABS as [v, text] (v)}<button role="radio" aria-checked={tab === v} onclick={() => (tab = v)}>{text}</button>{/each}</div>{/if}
     {#if tab === 'merchant'}<Merchant />{#if session.me?.isOwner}<SpareKey /><PurseKey />{/if}{/if}
     {#if tab === 'staff'}<Staff />{/if}
     {#if tab === 'flags'}<Flags />{/if}
@@ -177,7 +182,10 @@
 
 <style>
   /* As wide as its longest label asks, times five; phones scroll it. */
-  .tabs { margin: 16px 0; max-width: 100%; overflow-x: auto; scrollbar-width: none; }
+  .tabs { margin: 16px 0; }
+  .cells { display: grid; grid-template-columns: repeat(auto-fill, minmax(78px, 1fr)); gap: 6px; }
+  .cells button { min-height: 44px; padding: 0 4px; border-radius: 14px; background: var(--fill); font-size: 15px; font-weight: 500; line-height: 1.2; transition: background 0.2s ease; }
+  .cells [aria-checked='true'] { background: var(--blue-fill); color: #fff; }
   .tabs > :global(.seg) { width: max-content; min-width: min(100%, 420px); }
   .purse { display: flex; flex-direction: column; gap: 4px; margin-top: 8px; padding-top: 14px; border-top: 1px solid var(--sep); }
   .purse .line { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; } .purse .short { color: var(--red); } .purse .old { opacity: .5; } .purse .warn { color: var(--red); }

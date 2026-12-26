@@ -17,7 +17,7 @@ const card = (tier: 'pro' | 'max') => (w: World) => { Object.assign(w.user.card!
 const guess = (over: Parameters<typeof packet>[0] = {}) => packet({ kind: 'riddle', rule: null, title: '猜数字', cover: 'night', count: 1, left: 1, takers: packet().takers.slice(0, 2).map((x) => ({ ...x, amount: '4.00' })), ...over });
 const J = '00000000-0000-4000-8000-00000000000';
 const all = (w: World) => { card('max')(w); w.user.features = ['write', 'riddle', 'contest', 'cover', 'link', 'face']; };
-const tab = (n: number) => `.seg [role=radio]:nth-of-type(${n})`;
+const tab = (n: number) => `:is(.seg, .cells) [role=radio]:nth-of-type(${n})`;
 
 /** Built when asked, so the names come in the language of the moment. */
 export const groups = (): Group[] => [

@@ -18,7 +18,7 @@
   let g = $state<Game | null>(null), bad = $state(false), now = $state(Date.now());
   let me = $state<{ id: number; name: string } | null>(null), on = $state(false), frame = $state<GameFrame | null>(null);
   let pot = $state<number | null>(null), msg = $state(''), busy = $state(false), slow = $state(false), full = $state(false), pageBad = $state('');
-  let won = $state<{ id: number; amount: string }[]>([]), n = 0;
+  let won = $state<{ id: number; amount: string }[]>([]), done = $state(false), n = 0;
   let button = $state<HTMLButtonElement>();
   // svelte-ignore state_referenced_locally — one packet for the life of this page
   const SAT = `drip.sat.${p.code}`;
@@ -49,7 +49,7 @@
       if (k === 'expired') { reload(); load(); }
     } finally { busy = false; }
   }
-  const retry = () => { if (stop || over) return; clearTimeout(again); again = setTimeout(sit, (wait = Math.min(wait * 2, 20000))); };
+  const retry = () => { if (stop || over || done) return; clearTimeout(again); again = setTimeout(sit, (wait = Math.min(wait * 2, 20000))); };
   let soon: ReturnType<typeof setTimeout> | undefined;
   const refresh = () => { soon ??= setTimeout(() => { soon = undefined; reload(); load(); }, 400 + Math.random() * 1600); };
   function heard(m: { d?: unknown; on?: boolean; pot?: number; paid?: [number, number][]; left?: number; over?: boolean; slow?: boolean }) {
@@ -61,7 +61,7 @@
       refresh();
     }
     if (m.slow) { slow = true; setTimeout(() => (slow = false), 2000); }
-    if (m.over) { full = false; refresh(); }
+    if (m.over) { done = true; refresh(); }
   }
   const send = (d: unknown) => { if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify(d)); };
   onMount(() => {
@@ -102,9 +102,10 @@
     {#if g}<p>{over && g.why ? WHY[g.why] ?? t('结束了') : t('{0} 个人玩过', g.people)}{over && !g.why ? t(' · 一共付出 {0}', g.given) : ''}{p.minLevel ? t(' · {0} 级以上', p.minLevel) : ''}</p>{/if}
   </section>
 
-  {#if g && me && !over}
+  <!-- It stays when the game is over: the last thing it shows is who won. -->
+  {#if g && me}
     <div class={['stage', { full }]} transition:slide={unfold()}>
-      <div class="bar"><span class={['light', { on }]}></span><span class="footnote grow">{on ? slow ? t('慢一点，太快了') : t('连上了') : g.state === 'waiting' ? t('机器在准备') : t('在等机器连上')}</span>
+      <div class="bar"><span class={['light', { on, off: done || over }]}></span><span class="footnote grow">{done || over ? t('结束了') : on ? slow ? t('慢一点，太快了') : t('连上了') : g.state === 'waiting' ? t('机器在准备') : t('在等机器连上')}</span>
         <button class="small" onclick={() => (full = !full)}>{full ? t('退出全屏') : t('全屏')}</button></div>
       <div class="edge"><GameFrame bind:this={frame} page={g.page || PLAIN} {me} pot={(left ?? 0) / 100} {full} onsend={send} onerror={(s) => (pageBad = s)} /></div>
       {#each won as x (x.id)}<div class="won" in:fly={{ y: 60, duration: dur(620), easing: backOut }} out:fly={{ y: -50, duration: dur(300) }}>+<Amount value={x.amount} size={30} /></div>{/each}
@@ -158,6 +159,7 @@
   .bar { display: flex; align-items: center; gap: 8px; padding: 0 6px 8px 14px; }
   .light { width: 9px; height: 9px; border-radius: 50%; background: #ff9500; animation: blink 1.2s ease-in-out infinite; }
   .light.on { background: #34c759; animation: none; }
+  .light.off { background: var(--label3); animation: none; }
   @keyframes blink { 50% { opacity: 0.3; } }
   .won { position: absolute; z-index: 2; left: 50%; bottom: 28px; margin-left: -90px; width: 180px; height: 60px; display: flex; align-items: center; justify-content: center; gap: 2px; border-radius: 30px; font-size: 30px; font-weight: 700; color: var(--label); background: var(--pop); box-shadow: 0 16px 50px rgba(0, 0, 0, 0.3); pointer-events: none; }
   .go { margin-top: 18px; text-align: center; }

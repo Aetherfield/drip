@@ -116,6 +116,6 @@
   .foot { display: flex; justify-content: space-between; gap: 12px; min-height: 28px; align-items: center; font-size: max(11px, 3cqw); font-weight: 500; }
   .foot button { min-height: 28px; }
   .foot > * { opacity: 0.85; }
-  .back .light { position: absolute; inset: 0; pointer-events: none; background: radial-gradient(circle at calc(100% - var(--mx, 50%)) var(--my, 50%), rgba(255, 255, 255, 0.16), transparent 46%); opacity: var(--on, 0); }
+  .back .light { position: absolute; inset: 0; pointer-events: none; background: radial-gradient(circle at var(--mx, 50%) var(--my, 50%), rgba(255, 255, 255, 0.16), transparent 46%); opacity: var(--on, 0); }
   @media (prefers-reduced-motion: reduce) { .left { animation: none !important; } }
 </style>

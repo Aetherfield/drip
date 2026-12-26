@@ -12,6 +12,9 @@
   --code: ui-monospace, 'SF Mono', Menlo, 'Cascadia Mono', Consolas, monospace;
   --bg: #e9f0f7;
   --card: #ffffff;
+  /* Glass that content lies on. Over the bare page it comes out as --card. */
+  --pane: rgba(255, 255, 255, 0.72); --pane-edge: rgba(255, 255, 255, 0.9);
+  --water: #d3e6f8;
   --label: #000000;
   --label2: rgba(38, 54, 78, 0.72);
   --label3: rgba(38, 54, 78, 0.34);
@@ -37,6 +40,7 @@
 :root[data-theme='dark'] {
   color-scheme: dark;
   --bg: #101d2e; --card: #1d2f47; --label: #ffffff;
+  --pane: rgba(37, 58, 86, 0.62); --pane-edge: rgba(190, 215, 245, 0.16); --water: #1a3f6b;
   --label2: rgba(220, 233, 250, 0.66); --label3: rgba(220, 233, 250, 0.34);
   --sep: rgba(150, 184, 226, 0.17); --fill: rgba(130, 164, 208, 0.22);
   --red: #ff453a; --blue: #409cff; --blue-fill: #0a7cf0; --green: #30d158;
@@ -47,6 +51,7 @@
   :root:not([data-theme='light']) {
     color-scheme: dark;
     --bg: #101d2e; --card: #1d2f47; --label: #ffffff;
+  --pane: rgba(37, 58, 86, 0.62); --pane-edge: rgba(190, 215, 245, 0.16); --water: #1a3f6b;
     --label2: rgba(220, 233, 250, 0.66); --label3: rgba(220, 233, 250, 0.34);
     --sep: rgba(150, 184, 226, 0.17); --fill: rgba(130, 164, 208, 0.22);
     --red: #ff453a; --blue: #409cff; --blue-fill: #0a7cf0; --green: #30d158;
@@ -95,7 +100,7 @@ input.num { font-weight: 400; }
   background: url(/drop.svg) center / contain no-repeat;
 }
 
-/* Glass is only for controls that float over content. */
+/* Glass for controls that float over content. */
 .glass {
   background: var(--glass);
   -webkit-backdrop-filter: blur(24px) saturate(180%); backdrop-filter: blur(24px) saturate(180%);
@@ -104,7 +109,17 @@ input.num { font-weight: 400; }
 }
 
 /* Grouped lists, like Settings. */
-.group { background: var(--card); border-radius: var(--r-card); overflow: hidden; }
+.group { border-radius: var(--r-card); overflow: hidden; }
+/* Glass that content lies on. The blur is on a sheet of its own: on the box itself, a menu that opens in it could not
+   blur what is outside the box. */
+.group, .pane { position: relative; z-index: 0; }
+:is(.group, .pane)::before {
+  content: ''; position: absolute; inset: 0; z-index: -1; border-radius: inherit; pointer-events: none; background: var(--pane);
+  -webkit-backdrop-filter: blur(22px) saturate(150%); backdrop-filter: blur(22px) saturate(150%);
+  box-shadow: inset 0 0 0 0.5px var(--pane-edge), inset 0 1px 0 var(--pane-edge);
+}
+/* Its menu may lie over anything; the rest of it stays where it is. */
+.group:has([aria-expanded='true'][aria-haspopup]) { z-index: auto; }
 /* An open menu may stand out of its card. */
 .group:has([aria-expanded='true'][aria-haspopup='menu']) { overflow: visible; }
 .group:has([aria-expanded='true'][aria-haspopup='menu']) > .row:first-child::before { opacity: 0; }
@@ -187,7 +202,10 @@ a[href^='/api/auth/login'] { transition: opacity 0.2s ease; }
 
 /* Motion. Springy, short, and off when the system asks for less. */
 @keyframes rise { from { opacity: 0; transform: translateY(12px); } }
-.rise { animation: rise 0.5s cubic-bezier(0.2, 0.8, 0.2, 1) both; animation-delay: calc(var(--i, 0) * 40ms); }
+@keyframes rise-pane { from { transform: translateY(12px); } }
+.rise { animation: rise 0.5s cubic-bezier(0.2, 0.8, 0.2, 1) backwards; animation-delay: calc(var(--i, 0) * 40ms); }
+/* Fading in, glass sees nothing of what is behind it and would turn soft with a jump at the end. */
+.pane.rise { animation-name: rise-pane; }
 ::view-transition-old(root) { animation: 0.18s ease both fade-out; }
 ::view-transition-new(root) { animation: 0.32s cubic-bezier(0.2, 0.8, 0.2, 1) both fade-in; }
 @keyframes fade-out { to { opacity: 0; } }
@@ -205,6 +223,8 @@ a[href^='/api/auth/login'] { transition: opacity 0.2s ease; }
 }
 
 /* A preview frame nobody is pointing at (demo/stage.ts): blur is by far the dearest thing on the page. */
+[data-still] :is(.group, .pane)::before { -webkit-backdrop-filter: none; backdrop-filter: none; background: var(--card); }
+@media (prefers-reduced-transparency: reduce) { :is(.group, .pane)::before { -webkit-backdrop-filter: none; backdrop-filter: none; background: var(--card); } }
 [data-still] .glass { -webkit-backdrop-filter: none; backdrop-filter: none; background: color-mix(in srgb, var(--card) 80%, transparent); }
 /* Without this the browser paints white behind reCAPTCHA's rounded corners in dark mode. */
 iframe[src*="recaptcha"] { color-scheme: light; }

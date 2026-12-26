@@ -20,6 +20,7 @@
   import Admin from './pages/Admin.svelte';
   import Invited from './pages/Invited.svelte';
   import Oops from './lib/Oops.svelte';
+  import Water from './lib/Water.svelte';
   import UserMenu from './lib/UserMenu.svelte';
 
   onMount(refreshMe);
@@ -44,6 +45,7 @@
   });
 </script>
 
+<Water />
 <header class={["nav glass", { scrolled }]} style="view-transition-name: nav">
   <a href="/" class="brand" aria-label={t('Drip 首页')}>
     <img src="/icon.svg" alt="" width="36" height="36" />

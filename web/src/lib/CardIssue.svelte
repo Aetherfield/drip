@@ -132,7 +132,7 @@
 <style>
   .stage { --w: min(86vw, 400px); --h: calc(var(--w) * 0.658); position: fixed; inset: 0; z-index: 50; display: grid; place-items: center; overflow: hidden; color: #fff; -webkit-tap-highlight-color: transparent; }
   .stage > * { grid-area: 1 / 1; }
-  .dark { position: absolute; inset: 0; background: rgba(5, 12, 22, 0.975); transition: opacity 0.5s ease; }
+  .dark { position: absolute; inset: 0; background: light-dark(rgba(14, 34, 64, 0.8), rgba(6, 14, 26, 0.52)); -webkit-backdrop-filter: blur(26px) saturate(190%); backdrop-filter: blur(26px) saturate(190%); transition: opacity 0.5s ease; }
   :global(.p-land) .dark { opacity: 0; }
   .scene { position: relative; width: var(--w); height: var(--h); }
   .stage:not(.letter) .scene { height: calc(var(--w) / 1.586); }

@@ -26,7 +26,7 @@
 
 <main class="page">
   {#if say || (x && !x.stand)}
-    <section>
+    <section class="pane">
       <Icon icon={say ? 'mail' : 'gift'} size={34} />
       {#if say}<h1 class="title2">{say}</h1><a class="btn btn-dark" href={x?.stand === 'taken' || x?.stand === 'have' ? '/wallet' : '/'}>{x?.stand === 'taken' || x?.stand === 'have' ? t('看我的卡') : t('回首页')}</a>
       {:else}<p class="subhead">@{x!.by} {x!.look === 'staff' ? t('邀请你当') : t('邀请你用')}</p><h1 class="large-title">{what}</h1><a class="btn btn-dark" href={loginUrl()}>{embedded ? t('在 Drip 打开') : t('登录后拆开')}</a>{/if}
@@ -39,7 +39,7 @@
 {/if}
 
 <style>
-  section { display: flex; flex-direction: column; align-items: center; gap: 8px; max-width: 420px; margin: 8vh auto 0; padding: 36px 22px 24px; border-radius: 28px; background: var(--card); text-align: center; }
+  section { display: flex; flex-direction: column; align-items: center; gap: 8px; max-width: 420px; margin: 8vh auto 0; padding: 36px 22px 24px; border-radius: 28px; text-align: center; }
   section > * { margin: 0; } section :global(svg) { color: var(--blue); margin-bottom: 8px; }
   .title2 { text-wrap: balance; }
   .btn { width: 100%; margin-top: 18px; }

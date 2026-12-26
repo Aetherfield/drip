@@ -140,7 +140,7 @@
   {#if !o}
     <div class="bone" style="height: 340px" aria-busy="true"></div>
   {:else}
-    <section class="card">
+    <section class="card pane">
       {#if avatar(o.owner.avatar, 96)}<img src={avatar(o.owner.avatar, 96)} alt="" width="56" height="56" />{/if}
       <h1 class="title2">{o.app}</h1>
       <p class="footnote">{t('{0} · 收款人 @{1}', o.site, o.owner.username)}</p>
@@ -225,7 +225,7 @@
 {/if}
 
 <style>
-  .card { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 32px 20px 24px; border-radius: 28px; background: var(--card); text-align: center; max-width: 420px; margin: 0 auto; }
+  .card { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 32px 20px 24px; border-radius: 28px; text-align: center; max-width: 420px; margin: 0 auto; }
   .card img { border-radius: 50%; }
   .card p { margin: 0; overflow-wrap: anywhere; }
   .card .btn { width: 100%; margin-top: 16px; }

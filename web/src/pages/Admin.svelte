@@ -89,7 +89,7 @@
     {#if tab === 'disputes'}<Disputes />{/if}
 
     {#if tab === 'overview' && ov}
-      <section class="keep rise">
+      <section class="keep pane rise">
         <span class="subhead">{t('你的 Credit 号里至少留')}</span>
         <span class="huge"><span class="num">{ov.keep.total}</span> <span class="title2">LDC</span></span>
         <span class="subhead">{t('可用加未来的 LDC 合计。其中')}<b>{t('可用')}</b>{t('要有')} <span class="num">{ov.keep.available}</span>{t('，够今天转出。')}</span>
@@ -102,12 +102,12 @@
         {#if ov.keep.owed !== '0.00'}<span class="footnote">{t('另外有人因为争议还欠着 {0}，这部分已经是你垫的。', ov.keep.owed)}</span>{/if}
       </section>
       <div class="tiles">
-        <div class="tile rise" style="--i:0"><span class="footnote">{t('用户')}</span><span class="big num">{ov.users}</span><span class="footnote">{t('今天来过 {0}', ov.usersToday)}</span></div>
-        <div class="tile rise" style="--i:1"><span class="footnote">{t('红包')}</span><span class="big num">{ov.packets}</span><span class="footnote">{t('进行中 {0}', ov.packetsLive)}</span></div>
-        <div class="tile rise" style="--i:2"><span class="footnote">{t('今天被抢')}</span><span class="big num">{ov.grabsToday}</span><span class="footnote">{t('份')}</span></div>
-        <div class="tile rise" style="--i:3"><span class="footnote">{t('钱包里')}</span><span class="big"><Amount value={ov.inWallets} tween /></span><span class="footnote">{t('所有人余额合计')}</span></div>
-        <div class="tile rise" style="--i:4"><span class="footnote">{t('红包里')}</span><span class="big"><Amount value={ov.inPackets} tween /></span><span class="footnote">{t('还没被抢的')}</span></div>
-        <div class="tile rise" style="--i:5"><span class="footnote">{t('应有总量')}</span><span class="big"><Amount value={ov.issued} tween /></span><span class="footnote">{t('发放 + 调整 + 转入 − 转出')}</span></div>
+        <div class="tile pane rise" style="--i:0"><span class="footnote">{t('用户')}</span><span class="big num">{ov.users}</span><span class="footnote">{t('今天来过 {0}', ov.usersToday)}</span></div>
+        <div class="tile pane rise" style="--i:1"><span class="footnote">{t('红包')}</span><span class="big num">{ov.packets}</span><span class="footnote">{t('进行中 {0}', ov.packetsLive)}</span></div>
+        <div class="tile pane rise" style="--i:2"><span class="footnote">{t('今天被抢')}</span><span class="big num">{ov.grabsToday}</span><span class="footnote">{t('份')}</span></div>
+        <div class="tile pane rise" style="--i:3"><span class="footnote">{t('钱包里')}</span><span class="big"><Amount value={ov.inWallets} tween /></span><span class="footnote">{t('所有人余额合计')}</span></div>
+        <div class="tile pane rise" style="--i:4"><span class="footnote">{t('红包里')}</span><span class="big"><Amount value={ov.inPackets} tween /></span><span class="footnote">{t('还没被抢的')}</span></div>
+        <div class="tile pane rise" style="--i:5"><span class="footnote">{t('应有总量')}</span><span class="big"><Amount value={ov.issued} tween /></span><span class="footnote">{t('发放 + 调整 + 转入 − 转出')}</span></div>
       </div>
       <p class="footnote">{t('钱包里 + 红包里，应该正好等于应有总量。对不上就是有 bug。')}</p>
     {/if}
@@ -163,7 +163,7 @@
   /* As wide as its longest label asks, times five; phones scroll it. */
   .tabs { margin: 16px 0; max-width: 100%; overflow-x: auto; scrollbar-width: none; }
   .tabs > :global(.seg) { width: max-content; min-width: min(100%, 420px); }
-  .keep { display: flex; flex-direction: column; gap: 6px; padding: 20px; margin-bottom: 12px; border-radius: var(--r-card); background: var(--card); }
+  .keep { display: flex; flex-direction: column; gap: 6px; padding: 20px; margin-bottom: 12px; border-radius: var(--r-card); }
   .huge { font-size: 44px; line-height: 1.15; }
   dl { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 12px; margin: 10px 0 0; padding-top: 14px; border-top: 0.5px solid var(--sep); }
   dt { font-size: 13px; color: var(--label2); }
@@ -176,7 +176,7 @@
   .which { width: fit-content; margin: 12px 0; }
   .ban { margin-left: 6px; padding: 1px 7px; border-radius: 8px; font-size: 12px; font-weight: 600; color: var(--red); background: color-mix(in srgb, var(--red) 14%, transparent); }
   .lift { width: 100%; margin-top: 12px; }
-  .tile { display: flex; flex-direction: column; gap: 4px; padding: 16px; border-radius: var(--r-card); background: var(--card); }
+  .tile { display: flex; flex-direction: column; gap: 4px; padding: 16px; border-radius: var(--r-card); }
   .big { font-weight: 600; font-size: 28px; }
   .search { display: flex; align-items: center; gap: 10px; padding: 0 16px; height: 44px; margin-bottom: 12px; color: var(--label2); }
   .search input { flex: 1; border: 0; outline: none; background: transparent; color: var(--label); font-size: 16px; }

@@ -179,6 +179,7 @@
           {#each [[t('易支付地址'), 'https://drip.abnt.it/epay'], [t('下单'), 'https://drip.abnt.it/epay/pay/submit.php'], [t('查单（GET）、退款（POST）'), 'https://drip.abnt.it/epay/api.php']] as [k, v] (k)}
             <div class="row"><span class="grow"><span class="footnote">{k}</span><span class="code v copy whole">{v}</span></span></div>
           {/each}
+          <div class="row"><span class="grow"><span class="footnote">{t('new-api 站长：在源码目录运行，跟原来的易支付并排，先看看脚本再跑')}</span><span class="code v copy whole">curl -fsSLO https://drip.abnt.it/new-api.sh</span></span></div>
           <div class="row small-text">{t('type 填 epay，签名用 MD5。付完会 GET 你的通知地址，要回 success，没回会再试 5 次。没付的订单 30 分钟过期。买家 7 天内可以发起争议，你 7 天没处理就自动退款；争议中查单的 status 是 0。')}</div>
         </div>
       {/if}

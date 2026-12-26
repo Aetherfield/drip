@@ -473,8 +473,8 @@ test('收款应用: sign, pay once, notify until heard, refund once', { skip: !s
   assert.equal((await order({ money: '-1' })).ok, false);
   assert.equal((await order({ return_url: 'javascript:alert(1)' })).ok, false);
   assert.equal(readUrl('https://drip.abnt.it/api', self), null);
-  const a = await order({}); assert.ok(a.ok);
-  assert.deepEqual(await order({}), a, 'sent twice: one order');
+  const a = await order({ type: 'drip' }); assert.ok(a.ok);
+  assert.deepEqual(await order({ type: 'drip' }), a, 'sent twice: one order');
   assert.equal((await order({ money: '4' })).ok, false);
 
   assert.equal(await payOrder(db, a.id, 302), 'balance');
@@ -484,6 +484,7 @@ test('收款应用: sign, pay once, notify until heard, refund once', { skip: !s
   assert.equal(await wayBack(db, open, a.id, 302), null, 'only the payer gets the signed way back');
   const b = Object.fromEntries(new URL((await wayBack(db, open, a.id, 301))!).searchParams);
   assert.ok(epayVerify(b, 'sec')); assert.equal(b.money, '3.00'); assert.equal(b.out_trade_no, 'A1');
+  assert.equal(b.type, 'drip', 'the shop gets back what it called this');
 
   let calls: string[] = [];
   const f = (body: string, status = 200) => (async (u: any) => { calls.push(String(u)); return new Response(body, { status }); }) as typeof fetch;

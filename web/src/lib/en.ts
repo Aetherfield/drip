@@ -60,6 +60,7 @@ export const en: Record<string, string> = {
   '付款的人会看到': 'Shown to people who pay', '主页': 'Home page', '通知地址': 'Notify URL', '付完回到': 'Return URL', '保存改动': 'Save', '建一个应用': 'Make an app', '不改了': 'Cancel', '{0} 笔': '{0} paid',
   '订单': 'Orders', '改': 'Edit', '换 key': 'New key', '在读…': 'Loading…', '已退款': 'Refunded', '买家发起了争议，去雨额页处理': 'Disputed. Answer it on the Drops page', '已通知': 'Notified',
   '在发': 'sending', '，会重试': ', will retry', '没通知到（{0}）{1}': 'Not notified ({0}){1}', '再通知': 'Notify again', '还没有人付过。': 'Nobody has paid yet.', '怎么接': 'How to connect', '易支付地址': 'Epay address', '下单': 'New order', '查单（GET）、退款（POST）': 'Query (GET), refund (POST)',
+  'new-api 站长：在源码目录运行，跟原来的易支付并排，先看看脚本再跑': 'Running new-api? Run this in its source folder. It sits beside your current epay. Read the script first',
   'type 填 epay，签名用 MD5。付完会 GET 你的通知地址，要回 success，没回会再试 5 次。没付的订单 30 分钟过期。买家 7 天内可以发起争议，你 7 天没处理就自动退款；争议中查单的 status 是 0。': 'Set type to epay and sign with MD5. After a payment we GET your notify URL; answer “success”, or we try 5 more times. Unpaid orders expire in 30 minutes. Buyers can dispute for 7 days, and it is refunded if you do not answer within 7 days. A disputed order has status 0.',
 
   // Home

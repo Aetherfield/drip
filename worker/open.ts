@@ -157,10 +157,10 @@ export async function submitOrder(sql: Sql, open: Open, q: Record<string, string
   if ((q.out_trade_no ?? '').length > 64) return no('out_trade_no 最多 64 个字符');
   const notify = q.notify_url ? readUrl(q.notify_url, self) : app.notify_url, back = q.return_url ? readUrl(q.return_url, self) : app.return_url;
   if (!notify || !back) return no('notify_url 或 return_url 不是能用的网址');
-  const id = `drip_p_${hex()}`;
+  const id = `drip_p_${hex()}`, type = /^[\w-]{1,20}$/.test(q.type ?? '') ? q.type : 'epay';
   const [o] = await sql`
-    insert into pay_orders (id, pid, out_trade_no, name, amount, notify_url, return_url, expires_at)
-    values (${id}, ${app.pid}, ${q.out_trade_no || id}, ${name}, ${amount}, ${notify}, ${back}, now() + make_interval(mins => ${ORDER_MINUTES}))
+    insert into pay_orders (id, pid, out_trade_no, name, amount, type, notify_url, return_url, expires_at)
+    values (${id}, ${app.pid}, ${q.out_trade_no || id}, ${name}, ${amount}, ${type}, ${notify}, ${back}, now() + make_interval(mins => ${ORDER_MINUTES}))
     on conflict (pid, out_trade_no) do update
       set expires_at = case when pay_orders.status = 'unpaid' then excluded.expires_at else pay_orders.expires_at end
       where pay_orders.amount = excluded.amount
@@ -259,7 +259,7 @@ export async function appOf(sql: Sql, open: Open, pid: string, key: string): Pro
 /** The signed "paid" message, for the notify call and for the way back. */
 function paidQuery(url: string, o: any, secret: string): string {
   const p: Record<string, string> = {
-    pid: o.pid, trade_no: o.id, out_trade_no: o.out_trade_no, type: 'epay', name: o.name, money: formatAmount(o.amount), trade_status: 'TRADE_SUCCESS',
+    pid: o.pid, trade_no: o.id, out_trade_no: o.out_trade_no, type: o.type, name: o.name, money: formatAmount(o.amount), trade_status: 'TRADE_SUCCESS',
   };
   const u = new URL(url);
   for (const [k, v] of Object.entries({ ...p, sign: epaySign(p, secret), sign_type: 'MD5' })) u.searchParams.set(k, v);

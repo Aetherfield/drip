@@ -115,7 +115,7 @@ app.get('/epay/api.php', async (c) => {
   const [o] = await sql`select * from pay_orders where pid = ${pid} and (out_trade_no = ${q.out_trade_no ?? ''} or id = ${q.trade_no ?? ''}) limit 1`;
   if (!o) return c.json({ code: -1, msg: '订单不存在' }, 404);
   return c.json({
-    code: 1, msg: '查询订单号成功！', trade_no: o.id, out_trade_no: o.out_trade_no, type: 'epay', pid,
+    code: 1, msg: '查询订单号成功！', trade_no: o.id, out_trade_no: o.out_trade_no, type: o.type, pid,
     addtime: beijing(o.created_at), endtime: beijing(o.paid_at), name: o.name, money: formatAmount(o.amount), // As at Credit: 0 while the buyer disputes it.
     status: o.status === 'paid' && !(o.dispute_at && !o.dispute_end) ? 1 : 0,
   });

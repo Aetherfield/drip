@@ -5,12 +5,13 @@
   import Amount from '../lib/Amount.svelte';
   import { scale, slide } from 'svelte/transition';
   import { backOut } from 'svelte/easing';
-  import { api, ApiError, avatar, demo, loginUrl, money, toCents } from '../lib/api';
+  import { api, ApiError, avatar, demo, embedded, loginUrl, money, toCents } from '../lib/api';
   import { mark } from '../lib/mark';
   import Oops_ from '../lib/Oops.svelte';
   import { oopsOf, type Oops } from '../lib/oops';
   import { dur, shake, unfold } from '../lib/motion';
   import type { IconName } from '../lib/icons';
+  import CardFace from '../lib/CardFace.svelte';
   import Tile from '../lib/Tile.svelte';
   import { session, refreshMe } from '../lib/state.svelte';
 
@@ -22,7 +23,7 @@
   let msg = $state('');
   let button = $state<HTMLButtonElement>();
   const short = $derived(!!o && !!session.me?.user && Number(session.me.balance ?? 0) < Number(o.amount) && !o.own);
-  const ERR: Record<string, string> = { balance: t('雨额不够'), frozen: t('有争议没还清，先不能付'), held: t('有一部分雨额因为争议冻结了，不够付'), expired: t('这笔订单过期了，回原来的站重新下单'), done: t('这笔已经付过了'), missing: t('这笔订单不在了'), off: t('这家店现在不收 LDC 了'), own: t('不能付给自己'), too_many: t('这笔试太多次了，回原来的站重新下单'), changed: t('要付的数变了，看一眼新的再点'), unpaid: t('你有太多转入没付，过一会儿再来') };
+  const ERR: Record<string, string> = { balance: t('雨额不够'), frozen: t('有争议没还清，先不能付'), held: t('有一部分雨额因为争议冻结了，不够付'), expired: t('这笔订单过期了，回原来的站重新下单'), done: t('这笔已经付过了'), missing: t('这笔订单不在了'), card: t('卡号或 CVV 不对，或者这张卡现在不能付'), card_slow: t('这个网络试错太多次了，过一小时再试，或者登录付款'), card_day: t('今天用卡付满 {0} 雨额了，登录就能付', 50), card_once: t('单笔超过 {0} 雨额，要登录付', 20), off: t('这家店现在不收 LDC 了'), own: t('不能付给自己'), too_many: t('这笔试太多次了，回原来的站重新下单'), changed: t('要付的数变了，看一眼新的再点'), unpaid: t('你有太多转入没付，过一会儿再来') };
 
   // How to pay. The buyer's pick stands; until then, whatever works right now.
   type Way = 'drip' | 'ldc' | 'topup';
@@ -32,13 +33,30 @@
   const ways = $derived.by(() => {
     if (!o) return [];
     const w: { id: Way; icon: IconName; tint: string; name: string; sub: string; off?: boolean }[] = [];
-    w.push({ id: 'drip', icon: 'drop', tint: '#0a84ff', name: t('雨额'), off: short, sub: !user ? t('要先登录') : short ? t('你有 {0}，不够付', session.me!.balance) : t('你有 {0}', session.me!.balance) });
+    w.push({ id: 'drip', icon: 'drop', tint: '#0a84ff', name: t('雨额'), off: short, sub: !user ? (byCard ? t('用户名加 CVV 就能付') : t('要先登录')) : short ? t('你有 {0}，不够付', session.me!.balance) : t('你有 {0}', session.me!.balance) });
     if (o.ldc && !o.own) w.push({ id: 'ldc', icon: 'card', tint: '#34c759', name: 'LDC', sub: t('去 Credit 付，直接到收款人的号') });
     // Seldom wanted where LDC goes straight there.
     if (o.topUp && (more || !o.ldc)) w.push({ id: 'topup', icon: 'swap', tint: '#ff9500', name: t('LDC 换成雨额再付'), sub: t('补 {0} 雨额，要付 {1} LDC（含 Credit 手续费）', o.topUp.need, o.topUp.gross) });
     return w;
   });
   const way = $derived<Way>(ways.find((w) => w.id === picked && !w.off)?.id ?? (user && !short ? 'drip' : ways.find((w) => w.id !== 'drip')?.id ?? 'drip'));
+
+  // 用卡付: what is on the card, without logging in. Only on Drip itself, never in a frame of some other page.
+  const byCard = $derived(!!o && !user && !embedded && toCents(o.amount) <= 20_00);
+  /** One lies on the other: the picked one in front, whole; of those behind only the top shows. */
+  const deck = $derived(user ? ways.filter((w) => w.id !== 'topup') : []);
+  let who = $state(''), code = $state('');
+  async function payCard() {
+    if (busy || !o) return;
+    if (!who.trim() || !/^\d{6}$/.test(code)) { msg = !who.trim() ? t('写上用户名或卡号') : t('CVV 是 6 位数字，在卡的背面'); shake(button); return; }
+    busy = true; msg = '';
+    try {
+      const r = await api<{ back: string }>(`/pay/${id}/card`, { body: { who: who.trim(), cvv: code } });
+      code = ''; fresh = true; o.status = 'paid'; o.mine = true; o.back = r.back;
+      setTimeout(() => location.assign(r.back), 1600);
+    } catch (e) { code = ''; msg = (e instanceof ApiError && ERR[e.code]) || t('没连上。先刷新看看付没付成，再试'); shake(button); }
+    finally { busy = false; }
+  }
 
   // The number of my own Credit order: it shows that I paid, logged in or not.
   const LEG = () => `drip.leg.${id}`, GONE = () => `drip.gone.${id}`;
@@ -156,19 +174,36 @@
       {:else if asked}
         <p class="done wait" role="status"><i class="spin"></i>{t('在问 Credit 付好没有…')}</p>
       {:else if !session.loading}
-        {#if ways.length > 1}
+        {#if deck.length}
+          <div class="deck" role="radiogroup" aria-label={t('怎么付')} style:--n={deck.length - 1}>
+            {#each deck as w (w.id)}
+              <button class={['pick', { front: w.id === (way === 'topup' ? 'drip' : way), off: w.off }]} role="radio" aria-checked={way === w.id} aria-label="{w.name}，{w.sub}" disabled={w.off || busy} onclick={() => { picked = w.id; msg = ''; }}>
+                {#if w.id === 'drip'}<CardFace tier={session.me!.card?.tier ?? 'drip'} name={session.me!.user!.username} last4={session.me!.card?.number.slice(-4)} balance={session.me!.balance} />{#if w.off}<span class="lack">{t('还差 {0}', money(toCents(o.amount) - toCents(session.me!.balance ?? '0')))}</span>{/if}
+                {:else}<span class="ldc"><b>LDC</b><span>{t('去 Credit 付，直接到收款人的号')}</span></span>{/if}
+              </button>
+            {/each}
+          </div>
+        {/if}
+        {#if user ? ways.some((w) => w.id === 'topup') : ways.length > 1}
           <div class="ways" role="radiogroup" aria-label={t('怎么付')}>
-            {#each ways as w (w.id)}
+            {#each user ? ways.filter((w) => w.id === 'topup') : ways as w (w.id)}
               <button class={['way', { on: way === w.id }]} role="radio" aria-checked={way === w.id} disabled={w.off || busy} onclick={() => { picked = w.id; msg = ''; }} transition:slide={unfold()}>
                 <Tile icon={w.icon} tint={w.tint} /><span class="grow"><span>{w.name}</span><span class="footnote">{w.sub}</span></span>
                 <span class="dot">{#if way === w.id}<span in:scale={{ start: 0.2, duration: dur(320), easing: backOut }}><Icon icon="check" size={13} /></span>{/if}</span>
               </button>
             {/each}
           </div>
-          {#if o.ldc && o.topUp && !more}<button class="link" onclick={() => (more = true)}>{t('还有别的付法')}</button>{/if}
         {/if}
+        {#if o.ldc && o.topUp && !more}<button class="link" onclick={() => (more = true)}>{t('还有别的付法')}</button>{/if}
         {#if way === 'drip'}
-          {#if !user}<a class="btn btn-dark" href={loginUrl()}>{t('用 LINUX DO 登录后付款')}</a>
+          {#if byCard}
+            <form class="bycard" onsubmit={(e) => { e.preventDefault(); payCard(); }}>
+              <label><span>{t('用户名或卡号')}</span><input bind:value={who} maxlength="60" autocapitalize="off" autocomplete="off" spellcheck="false" /></label>
+              <label><span>CVV</span><input class="num" bind:value={code} inputmode="numeric" maxlength="6" autocomplete="off" placeholder="••••••" /></label>
+              <button class="btn btn-dark" bind:this={button} disabled={busy}>{busy ? t('在付…') : t('用卡付 {0} 雨额', o.amount)}</button>
+            </form>
+            <a class="link" href={loginUrl()}>{t('用 LINUX DO 登录后付款')}</a>
+          {:else if !user}<a class="btn btn-dark" href={loginUrl()}>{t('用 LINUX DO 登录后付款')}</a>
           {:else if short}{#if ways.length < 2}<p class="footnote">{t('你有 {0}，不够付', session.me!.balance)}</p>{/if}<a class="btn btn-dark" href="/wallet">{t('去转入')}</a>
           {:else}
             {#if o.promo}<span class="off may" in:scale={{ start: 0.7, duration: dur(420), easing: backOut }}><Icon icon="gift" size={14} /> {t('今天随机立减，最高')} <Amount value={o.promo} /></span>{/if}
@@ -211,6 +246,22 @@
   .dot { flex: none; display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; box-shadow: inset 0 0 0 1.5px var(--label3, var(--label2)); color: #fff; }
   .on .dot { background: var(--blue); box-shadow: none; }
   .dot span { display: grid; }
+  .deck { position: relative; width: 100%; max-width: 340px; margin-top: 20px; }
+  .deck::before { content: ''; display: block; padding-top: calc(100% / 1.586 + var(--n) * 58px); }
+  .pick { position: absolute; left: 0; right: 0; top: 0; aspect-ratio: 1.586; border-radius: 20px; overflow: hidden; text-align: left; box-shadow: 0 -2px 14px rgba(0, 0, 0, 0.18); transition: transform 0.5s cubic-bezier(0.3, 1.25, 0.4, 1), filter 0.25s ease; }
+  .pick.front { z-index: 2; transform: translateY(calc(var(--n) * 58px)); }
+  .pick:not(.front):not(:disabled):active { transform: translateY(-4px); }
+  .pick.off { filter: grayscale(0.85) brightness(0.8); }
+  .lack { position: absolute; right: 16px; top: 13px; padding: 3px 11px; border-radius: 13px; background: rgba(0, 0, 0, 0.6); color: #fff; font-size: 14px; font-weight: 600; }
+  .ldc { position: absolute; inset: 0; display: flex; flex-direction: column; justify-content: space-between; padding: 16px 20px; color: #fff; background: #14523f; font-size: 14px; }
+  .ldc b { font-size: 17px; line-height: 1.3; }
+  .bycard { width: 100%; margin-top: 18px; display: flex; flex-direction: column; gap: 8px; }
+  .bycard label { display: flex; align-items: center; gap: 12px; min-height: 52px; padding: 0 16px; border-radius: 16px; background: var(--fill); }
+  .bycard input { flex: 1; min-width: 0; height: 48px; border: 0; outline: none; background: transparent; text-align: right; font-size: 17px; }
+  .bycard label:focus-within { box-shadow: inset 0 0 0 2px var(--blue); }
+  .bycard .num { letter-spacing: 0.12em; }
+  .bycard .btn { margin-top: 8px; }
+  a.link { display: inline-flex; align-items: center; }
   .wait { gap: 10px; min-height: 50px; }
   .spin { width: 18px; height: 18px; border-radius: 50%; border: 2.5px solid var(--fill); border-top-color: var(--blue); animation: spin 0.8s linear infinite; }
   @keyframes spin { to { transform: rotate(1turn); } }

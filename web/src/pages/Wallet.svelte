@@ -11,6 +11,11 @@
   import Splash from '../lib/Splash.svelte';
   import Amount from '../lib/Amount.svelte';
   import Notices from '../lib/Notices.svelte';
+  import Card from '../lib/Card.svelte';
+  import CardIssue from '../lib/CardIssue.svelte';
+  import InvitePanel from '../lib/InvitePanel.svelte';
+  import SendTo from '../lib/SendTo.svelte';
+  import { TIER, type Tier } from '../lib/card';
   import CreditPanel from '../lib/CreditPanel.svelte';
   import { dur, reduced, unfold } from '../lib/motion';
   import { api, loginUrl, type Credit } from '../lib/api';
@@ -21,11 +26,11 @@
   let more = $state(false);
   let reading = $state(false);
   let credit = $state<Credit | null>(null);
-  let panel = $state<'in' | 'out' | null>(null);
+  let panel = $state<'in' | 'out' | 'to' | null>(null);
   let banner = $state('');
   let splash = $state<'in' | 'out' | null>(null);
   function show(dir: 'in' | 'out') { if (reduced()) return; splash = null; requestAnimationFrame(() => (splash = dir)); setTimeout(() => (splash = null), 1500); }
-  const toggle = (d: 'in' | 'out') => (panel = panel === d ? null : d);
+  const toggle = (d: 'in' | 'out' | 'to') => (panel = panel === d ? null : d);
   const KIND: Record<string, string> = { send: t('发红包'), grab: t('抢到'), refund: t('退回'), mint: t('测试发放'), adjust: t('站长调整'), transfer_in: t('收到转账'), transfer_out: t('转账'), deposit: t('转入'), withdraw: t('转出'), dispute: t('争议') };
 
   async function load() {
@@ -54,6 +59,23 @@
   }
   onMount(async () => { if (session.loading) await refreshMe(); load(); followUp(); });
 
+  const mine = $derived(session.me?.card ?? null);
+  let el = $state<HTMLElement>(), turned = $state(false), sure = $state('');
+  // The card is handed over once, on the first visit here.
+  let play = $state<'first' | 'again' | null>(null), seen = false;
+  $effect(() => { if (mine && !mine.greeted && !seen) { seen = true; play = 'first'; api('/card/greeted', { body: {} }).catch(() => {}); } });
+  const played = () => { play = null; if (session.me?.card) session.me.card.greeted = true; };
+  function replay() { turned = false; play = 'again'; }
+  async function cvv(fresh: boolean) {
+    const r = await api<{ cvv: string }>('/card/cvv', { body: { fresh } });
+    if (session.me?.card) { session.me.card.cvv = true; if (fresh) session.me.card.locked = null; }
+    return r.cvv;
+  }
+  const twice = (what: string) => { if (sure === what) { sure = ''; return true; } sure = what; setTimeout(() => (sure = ''), 4000); return false; };
+  async function setTier(tier: Tier) { if (tier === 'drip' && !twice('tier')) return; await api('/card/tier', { body: { tier } }).catch(() => {}); await refreshMe(); tiers++; }
+  async function resign() { if (!twice('staff')) return; await api('/admin/staff/end', { body: { id: session.me!.user!.id } }).catch(() => {}); await refreshMe(); }
+  /** Which invitations there are depends on the card. */
+  let tiers = $state(0);
   async function mint() { await api('/dev/mint', { method: 'POST', body: {} }); await refreshMe(); load(); }
   async function letters(on: boolean) {
     try { await api('/letters', { body: { on } }); if (session.me) session.me.letters = on ? 'on' : 'off'; } catch { await refreshMe(); }
@@ -73,14 +95,14 @@
     {/if}
   {:else}
     <div class="cols"><div class="col">
-    <section class={['card', { got: splash === 'in' }]}>
-      <span class="top"><span>{t('雨额')}</span><img src="/icon.svg" alt="" width="30" height="30" /></span>
-      <span class="bal"><Amount value={session.me.balance ?? '0.00'} size={56} tween /></span>
-      <span class="low"><span>@{session.me.user.username}</span><span>{t('1 雨额 = 1 LDC')}</span></span>
-      {#if splash}<Splash dir={splash} />{/if}
-    </section>
+    <div class={['slot', { got: splash === 'in', hid: play !== null }]}>
+      {#if mine}<Card tier={mine.tier} name={session.me.user.username} number={mine.number} balance={session.me.balance ?? '0.00'} since={new Date(mine.since).toLocaleDateString(locale(), { year: 'numeric', month: 'long', day: 'numeric' })} inviter={mine.tier === 'drip' ? null : mine.inviter} {cvv} onreplay={replay} bind:turned bind:el />{/if}
+      {#if splash}<span class="splash"><Splash dir={splash} /></span>{/if}
+    </div>
+    {#if mine?.locked}<p class="frozen">{t('有人输错了 5 次 CVV，用卡付停到 {0}。登录付款不受影响。在卡背面换一个 CVV，马上就能恢复。', at(mine.locked))}</p>{/if}
     <div class="acts">
       <a href="/send"><Icon icon="mail" size={22} />{t('发红包')}</a>
+      <button aria-expanded={panel === 'to'} onclick={() => toggle('to')}><Icon icon="swap" size={22} />{t('转账')}</button>
       {#if credit?.depositOn}<button aria-expanded={panel === 'in'} onclick={() => toggle('in')}><Icon icon="down" size={22} />{t('转入')}</button>{/if}
       {#if credit?.withdrawOn}<button aria-expanded={panel === 'out'} onclick={() => toggle('out')}><Icon icon="up" size={22} />{t('转出')}</button>{/if}
       {#if session.me.canMint}<button onclick={mint}><Icon icon="plus" size={22} />{t('领 100 测试雨额')}</button>{/if}
@@ -90,7 +112,8 @@
     <Notices ondone={async () => { await refreshMe(); load(); }} />
     {#if banner}<p class="footnote" role="status" transition:slide={unfold()}>{banner}</p>{/if}
     {#if credit && !credit.depositOn && !credit.withdrawOn}<p class="footnote">{t('转入、转出 Credit 还没开放。')}</p>{/if}
-    {#if credit && panel}<div class="sheet" transition:slide={unfold()}>{#key panel}<div in:fly={{ x: panel === 'out' ? 56 : -56, duration: dur(380), easing: quintOut }} out:fly={{ x: panel === 'out' ? -56 : 56, duration: dur(200) }}><CreditPanel dir={panel} {credit} balance={session.me.balance ?? '0.00'} ondone={async (said) => { if (said) { panel = null; banner = said; scrollTo({ top: 0, behavior: 'smooth' }); } await refreshMe(); load(); if (said) show('out'); }} /></div>{/key}</div>{/if}
+    {#if panel === 'to'}<div class="sheet" transition:slide={unfold()}><div class="to"><SendTo ondone={() => { panel = null; show('out'); load(); }} /></div></div>{/if}
+    {#if credit && (panel === 'in' || panel === 'out')}<div class="sheet" transition:slide={unfold()}>{#key panel}<div in:fly={{ x: panel === 'out' ? 56 : -56, duration: dur(380), easing: quintOut }} out:fly={{ x: panel === 'out' ? -56 : 56, duration: dur(200) }}><CreditPanel dir={panel} {credit} balance={session.me.balance ?? '0.00'} ondone={async (said) => { if (said) { panel = null; banner = said; scrollTo({ top: 0, behavior: 'smooth' }); } await refreshMe(); load(); if (said) show('out'); }} /></div>{/key}</div>{/if}
     </div>
     <div class="col main">
 
@@ -127,23 +150,29 @@
         {/if}
       </div>
     {/if}
+    {#if mine && (mine.given !== 'drip' || (session.me.isAdmin && !session.me.isOwner))}
+      <h2 class="section-head">{t('身份')}</h2>
+      <div class="group">
+        {#if mine.given !== 'drip'}<div class="row"><span class="grow">{mine.tier === 'drip' ? t('普通版') : t('在用 {0}', TIER[mine.tier])}</span>
+          {#if mine.tier === 'drip'}<button class="small" onclick={() => setTier(mine.given)}>{t('重新用 {0}', TIER[mine.given])}</button>
+          {:else}<button class={['small', { red: sure === 'tier' }]} onclick={() => setTier('drip')}>{sure === 'tier' ? t('再点一次') : t('退回普通版')}</button>{/if}</div>{/if}
+        {#if session.me.isAdmin && !session.me.isOwner}<div class="row"><span class="grow">{t('你是管理员')}</span><button class={['small', { red: sure === 'staff' }]} onclick={resign}>{sure === 'staff' ? t('再点一次') : t('不当了')}</button></div>{/if}
+      </div>
+    {/if}
+    {#if !session.me.isAdmin}{#key tiers}<InvitePanel head={t('邀请')} />{/key}{/if}
     <Blocks />
     <button class="btn btn-plain logout" onclick={logout}>{t('退出登录')}</button>
     </div></div>
   {/if}
 </main>
+{#if play && mine && session.me?.user}<CardIssue look={play === 'first' ? 'drip' : mine.tier} inviter={play === 'again' && mine.tier !== 'drip' ? mine.inviter ?? '' : ''} again={play === 'again'} name={session.me.user.username} number={mine.number} balance={session.me.balance ?? '0.00'} to={el} ondone={played} />{/if}
 
 <style>
-  .card { position: relative; display: flex; flex-direction: column; justify-content: space-between; height: 210px; padding: 20px 22px 18px; border-radius: 28px; color: #fff; overflow: hidden;
-    background: radial-gradient(120% 90% at 85% 110%, rgba(110, 92, 240, 0.95), transparent 60%), radial-gradient(90% 90% at 10% -10%, #8fe0ff, transparent 60%), linear-gradient(170deg, #3fb0ff, #0a6cf0); box-shadow: 0 16px 40px light-dark(rgba(10, 100, 230, 0.24), rgba(0, 0, 0, 0.5)), inset 0 1px 0 rgba(255, 255, 255, 0.45); }
-  /* Rings on the water. */
-  .card::before { content: ''; position: absolute; right: -90px; bottom: -120px; width: 380px; height: 260px; border-radius: 50%; background: repeating-radial-gradient(ellipse at center, rgba(255, 255, 255, 0.16) 0 1.5px, transparent 1.5px 26px); -webkit-mask: radial-gradient(ellipse at center, #000 20%, transparent 70%); mask: radial-gradient(ellipse at center, #000 20%, transparent 70%); }
-  .card > * { position: relative; }
-  .card.got { animation: bump 0.5s cubic-bezier(0.3, 1.8, 0.4, 1) 0.7s; }
-  .top, .low { display: flex; align-items: center; justify-content: space-between; font-size: 17px; font-weight: 600; }
-  .low { font-size: 13px; font-weight: 500; opacity: 0.85; }
-  .bal { letter-spacing: -0.02em; }
-  .bal :global(.drop) { filter: brightness(0) invert(1); opacity: 0.92; }
+  .slot { position: relative; max-width: 420px; aspect-ratio: 1.586; } .slot.hid { visibility: hidden; }
+  .splash { position: absolute; inset: 0; overflow: hidden; border-radius: 24px; pointer-events: none; }
+  .small { flex: none; min-height: 34px; padding: 0 14px; border-radius: 17px; background: var(--fill); font-size: 14px; font-weight: 600; } .small.red { color: #fff; background: #d8352a; }
+  .to { padding-top: 10px; }
+  .slot.got { animation: bump 0.5s cubic-bezier(0.3, 1.8, 0.4, 1) 0.7s; }
   @keyframes bump { 35% { transform: scale(1.03); } }
   .one { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   /* The old and the new panel lie on each other while they trade places. */
@@ -153,7 +182,7 @@
   .acts { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 10px; margin: 14px 0 4px; }
   .acts > * { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; min-height: 68px; border-radius: 20px; background: var(--card); color: var(--blue); font-size: 13px; font-weight: 600; transition: background 0.3s ease, color 0.3s ease, transform 0.35s cubic-bezier(0.3, 1.6, 0.4, 1); }
   .acts > :active { transform: scale(0.95); transition-duration: 0.08s; }
-  .acts [aria-expanded='true'] { background: var(--blue); color: #fff; }
+  .acts [aria-expanded='true'] { background: var(--blue-fill); color: #fff; }
   .older { width: 100%; margin-top: 12px; }
   .grow { flex: 1; display: flex; flex-direction: column; min-width: 0; }
   .frozen { margin: 16px 0 0; padding: 14px 16px; border-radius: var(--r-card); background: color-mix(in srgb, var(--red) 12%, var(--card)); font-size: 15px; }

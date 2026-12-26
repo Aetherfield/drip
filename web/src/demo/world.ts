@@ -2,12 +2,18 @@
 // where a screen shows a difference (a wrong 口令, the last share, a refund) and forgets everything on reload.
 import { ApiError, demo, type Claim, type Credit, type Me, type Notice, type Packet, type SquareItem } from '../lib/api';
 import type { Contest } from '../lib/contest';
+import type { Look } from '../lib/card';
+import type { Invite } from '../lib/Invites.svelte';
 
 const now = Date.now();
 const none = () => ({ key: null as string | null, hasSecret: false });
 const ALL_CHECKS = ['cap', 'altcha', 'drip', 'turnstile', 'hcaptcha', 'recaptcha', 'geetest', 'prosopo', 'friendly', 'yandex', 'mtcaptcha', 'tencent'];
 export const ago = (min: number) => new Date(now - min * 60_000).toISOString();
 export const later = (min: number) => ago(-min);
+export const INVITES: Invite[] = [
+  { id: 'a', look: 'pro', who: null, most: 5, endsAt: now + 6 * 86400_000, ended: false, link: 'https://drip.abnt.it/i/demo2345demo2345', taken: [{ name: 'mori', at: now - 190 * 60_000 }, { name: 'kite', at: now - 25 * 60_000 }] },
+  { id: 'b', look: 'max', who: 'nanfeng', most: 1, endsAt: now - 86400_000, ended: false, link: 'https://drip.abnt.it/i/demo2345demo2345', taken: [{ name: 'nanfeng', at: now - 3000 * 60_000 }] },
+];
 const face = (a: string, b: string, c: string) => `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96"><defs><linearGradient id="g" x2="1" y2="1"><stop stop-color="${a}"/><stop offset="1" stop-color="${b}"/></linearGradient></defs><rect width="96" height="96" fill="url(#g)"/><text x="48" y="64" font-family="sans-serif" font-size="46" font-weight="700" fill="#fff" text-anchor="middle">${c}</text></svg>`)}`;
 export const PEOPLE = {
   me: { id: 1, username: 'yuki', name: 'Yuki', avatar: face('#5ac8fa', '#007aff', 'Y') },
@@ -73,7 +79,10 @@ export const CLAIM: Claim = { id: 'c1', pid: 'p1', no: '20261223007', name: '一
 
 export type World = ReturnType<typeof fresh>;
 export const fresh = () => ({
-  user: { user: me, balance: '67.94', canMint: false, isAdmin: false, owed: null, held: null, notices: [], claims: [], disputes: 0, letters: 'on' } as Me,
+  user: { user: me, balance: '67.94', canMint: false, isAdmin: false, owed: null, held: null, notices: [], claims: [], disputes: 0, letters: 'on', card: { number: '025438176042', tier: 'drip', given: 'drip', greeted: true, cvv: true, locked: null, inviter: null, since: '2026-12-22T04:00:00Z' } } as Me,
+  cvv: '306184', invites: [] as Invite[], invited: { look: 'pro' as Look, by: 'lan_tian', stand: 'ok' as string | null },
+  staff: { items: [{ id: 1, username: me.username, avatar: me.avatar, owner: true, me: true, since: null as string | null, by: null as string | null }, { id: 5, username: dou.username, avatar: dou.avatar, owner: false, me: false, since: ago(2900), by: me.username }],
+    log: [{ id: 3, user: 'doudou', what: 'POST ban', body: '{"userId":6,"reason":"小号刷红包"}', status: 200, at: ago(55) }, { id: 2, user: 'yuki', what: 'POST merchant', body: '{"pid":"demo-client-id","secret":"***"}', status: 200, at: ago(700) }, { id: 1, user: 'doudou', what: 'POST adjust', body: '{"userId":4,"amount":"-900","reason":"扣错了"}', status: 409, at: ago(1400) }] },
   contest: race(), judges: { waiting: 2, news: '判得更快了', items: [{ id: 'j2', name: 'VM-0-7-ubuntu', pair: '4172' as string | null, online: false, seenAt: null as string | null, done: 0, update: null as string | null, note: null as string | null }, { id: 'j1', name: 'shanghai', pair: null, online: true, seenAt: ago(0.5), done: 318, update: 'new', note: null }] },
   packet: packet() as Packet | null, share: '2.68', live: false, square: SQUARE, ledger: LEDGER, more: false, credit,
   sent: [{ ...item(CODE, '谢谢大家', 'yuki', '20.00', 8, 5), over: false, amount: null as string | null, at: ago(45) }, { ...item('nanf0001', '手慢无', 'yuki', '5.00', 5, 2), over: true, amount: null, at: ago(1500) }, { ...item('lant0001', '晚安', 'yuki', '8.88', 8, 0), over: true, amount: null, at: ago(4300) }],
@@ -168,6 +177,21 @@ const RULES: Rule[] = [
   ['POST', /^\/credit\/check\/\w+$/, async (w) => { await new Promise((ok) => setTimeout(ok, 900)); w.user.balance = add(w.user.balance, 43); return { status: 'done' }; }],
   ['POST', /^\/credit\/deposit$/, () => no('off')],
   ['POST', /^\/letters$/, () => ({})],
+  ['POST', /^\/card\/greeted$/, (w) => { w.user.card!.greeted = true; return {}; }],
+  ['POST', /^\/card\/cvv$/, (w, _, b) => { if (b.fresh) { w.cvv = String(Math.random()).slice(2, 8); w.user.card!.locked = null; } return { cvv: w.cvv }; }],
+  ['POST', /^\/card\/tier$/, (w, _, b) => { w.user.card!.tier = b.tier; return {}; }],
+  ['GET', /^\/card\/\d+$/, () => mori],
+  ['POST', /^\/transfer$/, (w, _, b) => { const n = add(w.user.balance, -Number(b.amount)); if (Number(n) < 0) no('balance'); w.user.balance = n; w.ledger = [{ id: Date.now(), delta: `-${Number(b.amount).toFixed(2)}`, after: n, kind: 'transfer_out', at: ago(0), title: null, code: null, order: null, note: `@${[mori, lan, kite, dou, nan].find((u) => u.id === b.to)?.username}${b.remark ? `（${b.remark}）` : ''}` } as any, ...w.ledger]; return { balance: n }; }],
+  ['GET', /^\/invites$/, (w) => ({ may: w.user.isAdmin ? (['pro', 'max', 'staff'] as const).map((look) => ({ look, left: null })) : w.user.card!.tier === 'max' ? [{ look: 'pro', left: 7 }, { look: 'max', left: 2 }] : w.user.card!.tier === 'pro' ? [{ look: 'pro', left: 3 - w.invites.reduce((n, x) => n + (x.ended ? x.taken.length : x.most), 0) }] : [], items: w.invites })],
+  ['POST', /^\/invites$/, (w, _, b) => { const x: Invite = { id: `i${Date.now()}`, look: b.look, who: b.who, most: b.most, endsAt: Date.now() + b.minutes * 60_000, ended: false, link: 'https://drip.abnt.it/i/demo2345demo2345', taken: [] }; w.invites = [x, ...w.invites]; return x; }],
+  ['POST', /^\/invites\/(\w+)\/time$/, (w, m, b) => { w.invites.find((x) => x.id === m[1])!.endsAt = Date.now() + b.minutes * 60_000; return {}; }],
+  ['POST', /^\/invites\/(\w+)\/end$/, (w, m) => { w.invites.find((x) => x.id === m[1])!.ended = true; return {}; }],
+  ['GET', /^\/invites\/\w+$/, (w) => w.invited],
+  ['POST', /^\/invites\/\w+\/accept$/, (w) => { const l = w.invited.look; if (l === 'staff') w.user.isAdmin = true; else Object.assign(w.user.card!, { tier: l, given: l, inviter: w.invited.by }); return {}; }],
+  ['GET', /^\/admin\/staff$/, (w) => w.staff],
+  ['POST', /^\/admin\/staff\/end$/, (w, _, b) => { w.staff.items = w.staff.items.filter((x) => x.id !== b.id); if (b.id === me.id) w.user.isAdmin = false; return {}; }],
+  ['POST', /^\/admin\/spare$/, () => ({ key: `drip_spare_${SECRET}` })],
+  ['POST', /^\/pay\/\w+\/card$/, (w, _, b) => { if (b.cvv !== w.cvv) no('card'); const back = location.href.split('#')[0] + '#'; Object.assign(w.pay, { status: 'paid', mine: true, back }); return { back }; }],
   ['GET', /^\/users$/, (w, m) => { const q = new URLSearchParams(m.input.split('?')[1]).get('q') ?? ''; return { items: [mori, lan, kite, dou, nan].filter((u) => u.username.startsWith(q) && !w.blocks.some((x) => x.id === u.id)) }; }],
   ['GET', /^\/blocks$/, (w) => ({ items: w.blocks })],
   ['POST', /^\/blocks$/, (w, _, b) => { const u = [mori, lan, kite, dou, nan].find((x) => x.username === b.username.replace(/^@/, '')) ?? no('missing', 404); if (!w.blocks.some((x) => x.id === u.id)) w.blocks.unshift({ id: u.id, username: u.username, avatar: u.avatar }); return {}; }],

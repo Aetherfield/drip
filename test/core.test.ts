@@ -1467,3 +1467,106 @@ test('更新判题机: only when asked, and a failed try can be asked for again'
   assert.equal(standing(await row(), { ...now, setup: 2 }, false), 'run');
   assert.equal(await heardVersion(db, j.id, { v: "x'; drop" }, now), null);
 });
+
+test('卡: number, CVV, wrong tries, limits, and nobody pays twice', { skip: !sql }, async () => {
+  const db = sql!, C = await import('../worker/cards.ts'), { sendTo } = await import('../worker/open.ts');
+  const seal = async (s: string) => `x${s}`, open = async (s: string) => s.slice(1);
+  const [A, S, Z] = [880001, 880002, 880003]; for (const u of [A, S, Z]) { await upsertUser(db, user(u)); await adjust(db, u, 200_00, 't'); }
+  const cards = await Promise.all(Array.from({ length: 6 }, () => C.cardOf(db, A)));
+  assert.equal(new Set(cards.map((c) => c.number)).size, 1); assert.match(cards[0].number, /^0254\d{8}$/); assert.equal(cards[0].cvv, false);
+  await C.cardOf(db, S); await C.cardOf(db, Z);
+  await db`insert into pay_apps (pid, owner_id, name, home_url, notify_url, return_url, secret_enc) values ('cd', ${S}, 'shop', 'https://a.example', 'https://a.example/n', 'https://a.example/r', 'xs')`;
+  let n = 0;
+  const order = async (cents: number) => { const id = `drip_p_cd${n++}`; await db`insert into pay_orders (id, pid, out_trade_no, name, amount, notify_url, return_url, expires_at) values (${id}, 'cd', ${id}, 'n', ${cents}, 'https://a.example/n', 'https://a.example/r', now() + interval '1 hour')`; return id; };
+  const pay = async (id: string, who: string, cvv: string) => (await C.payByCard(db, open, id, who, cvv)).r;
+
+  // Never looked at: cannot pay, whatever is tried.
+  assert.equal(await pay(await order(1_00), 'u880001', '000000'), 'card');
+  const cvv = await C.readCvv(db, A, seal, open, false); assert.match(cvv, /^\d{6}$/); assert.equal(await C.readCvv(db, A, seal, open, false), cvv);
+  assert.equal(await pay(await order(1_00), 'nobody-here', cvv), 'card');
+  // By name in any case, with @, and by number with spaces.
+  const o1 = await order(1_00); assert.equal(await pay(o1, ' @U880001 ', cvv), 'ok'); assert.equal(await pay(o1, 'u880001', cvv), 'done');
+  assert.equal(await pay(await order(1_00), cards[0].number.replace(/(.{4})/g, '$1 '), cvv), 'ok');
+  assert.equal(await balanceOf(db, A), 198_00);
+  const [x] = await db`select p.by_card, t.remark, t.via from pay_orders p join transfers t on t.id = p.transfer_id where p.id = ${o1}`; assert.deepEqual({ ...x }, { by_card: true, remark: '用卡付 · shop · n', via: 'pay' });
+
+  // 20 at once is fine, one cent more is not, and that is said without looking at the CVV.
+  assert.equal(await pay(await order(20_01), 'u880001', cvv), 'card_once'); assert.equal(await pay(await order(20_01), 'u880001', '1'), 'card_once');
+  // 2 of the day's 50 are gone. Six of 10 at once: four fit.
+  const many = await Promise.all((await Promise.all(Array.from({ length: 6 }, () => order(10_00)))).map((id) => pay(id, 'u880001', cvv)));
+  assert.deepEqual(many.sort(), ['card_day', 'card_day', 'ok', 'ok', 'ok', 'ok']);
+  assert.equal(await balanceOf(db, A), 158_00);
+
+  // Forty wrong ones at once: five are counted, then the right one does not work either.
+  const bad = String((Number(cvv) + 1) % 1e6).padStart(6, '0'), o2 = await order(1_00);
+  assert.ok((await Promise.all(Array.from({ length: 40 }, () => pay(o2, 'u880001', bad)))).every((r) => r === 'card'));
+  assert.equal(await pay(o2, 'u880001', cvv), 'card'); assert.ok((await C.cardOf(db, A)).locked);
+  assert.equal((await db`select tries from cards where user_id = ${A}`)[0].tries, 5);
+  // An hour later it works, and one mistake does not lock it at once.
+  await db`update cards set locked_until = now() - interval '1 second' where user_id = ${A}`;
+  assert.equal(await pay(o2, 'u880001', bad), 'card'); assert.equal((await C.cardOf(db, A)).locked, null);
+  assert.equal(await pay(o2, 'u880001', cvv), 'ok');
+  // A new CVV: the old is void, the lock is gone.
+  await db`update cards set tries = 5, locked_until = now() + interval '1 hour' where user_id = ${A}`;
+  const next = await C.readCvv(db, A, seal, open, true); assert.notEqual(next, cvv); assert.equal((await C.cardOf(db, A)).locked, null);
+  const o3 = await order(1_00); assert.equal(await pay(o3, 'u880001', cvv), 'card'); assert.equal(await pay(o3, 'u880001', next), 'ok');
+  // 封了: the card does not pay.
+  await ban(db, A, 'x'); assert.equal(await pay(await order(1_00), 'u880001', next), 'card'); await ban(db, A, null);
+
+  // One place, and everywhere.
+  const g = new C.Guesses(); for (let i = 0; i < 10; i++) g.wrong('a', 0); assert.ok(g.blocked('a', 1)); assert.ok(!g.blocked('b', 1)); assert.ok(!g.blocked('a', C.Guesses.MS + 1));
+  const all = new C.Guesses(); for (let i = 0; i < 100; i++) all.wrong(`p${i}`, 0); assert.ok(all.blocked('new', 1)); all.right('p5'); assert.ok(!all.blocked('new', 1));
+
+  // 转给别人: the same number twice is once.
+  const no = crypto.randomUUID(), was = await balanceOf(db, A);
+  assert.deepEqual(await Promise.all([1, 2, 3].map(() => sendTo(db, A, Z, 5_00, 'hi', no))), ['ok', 'ok', 'ok']);
+  assert.equal(await balanceOf(db, A), was - 5_00); assert.equal(await sendTo(db, A, Z, 6_00, 'hi', no), 'conflict');
+  assert.equal(await sendTo(db, A, A, 1, '', crypto.randomUUID()), 'self'); assert.equal(await sendTo(db, A, 999999999, 1, '', crypto.randomUUID()), 'missing'); assert.equal(await sendTo(db, A, Z, 9999_00, '', crypto.randomUUID()), 'balance');
+  await ledgerOk(db);
+});
+
+test('邀请: seats, quotas, who may, and admins', { skip: !sql }, async () => {
+  const db = sql!, C = await import('../worker/cards.ts');
+  const [O, P, M, X, Y] = [881000, 881001, 881002, 881003, 881004], crowd = Array.from({ length: 12 }, (_, i) => 881100 + i);
+  for (const u of [O, P, M, X, Y, ...crowd]) { await upsertUser(db, user(u)); await C.cardOf(db, u); }
+  const boss = async () => { const s = await C.adminsOf(db); return (u: number) => u === O || s.has(u); };
+  const take = async (code: string, u: number) => C.acceptInvite(db, code, u, await boss());
+  const make = async (u: number, look: any, who: string | null, most = 1, minutes = 60) => C.invite(db, u, (await boss())(u), { look, who, most, minutes }) as Promise<any>;
+
+  assert.equal(await make(X, 'pro', null), 'not_yours');
+  // Twelve want five seats.
+  const five = await make(O, 'pro', null, 5), got = await Promise.all(crowd.map((u) => take(five.code, u)));
+  assert.equal(got.filter((r) => r === 'ok').length, 5); assert.equal(got.filter((r) => r === 'full').length, 7);
+  assert.equal((await C.invitesOf(db, O))[0].taken.length, 5);
+  const in1 = crowd[got.indexOf('ok')], out1 = crowd[got.indexOf('full')];
+  assert.equal(await take(five.code, in1), 'taken'); assert.equal((await C.cardOf(db, in1)).inviter, 'u881000');
+
+  // For one person.
+  const p = await make(O, 'pro', 'U881001'); assert.equal(await take(p.code, X), 'other'); assert.equal(await take(p.code, O), 'self'); assert.equal(await take(p.code, P), 'ok');
+  // Somebody who has not been here yet.
+  const later = await make(O, 'pro', 'u881999'); await upsertUser(db, user(881999)); assert.equal(await take(later.code, X), 'other'); assert.equal(await take(later.code, 881999), 'ok');
+  // Pro brings three, also when asked all at once; an ended one gives its seats back.
+  const all = await Promise.all(Array.from({ length: 6 }, () => make(P, 'pro', null))); assert.equal(all.filter((r) => r === 'quota').length, 3);
+  assert.equal(await make(P, 'max', null), 'not_yours'); assert.equal(await make(P, 'staff', 'u881003'), 'not_yours');
+  const live = all.find((r) => typeof r !== 'string')!; assert.ok(await C.endInvite(db, P, live.id)); assert.equal(await take(live.code, X), 'over'); assert.ok(!(await C.moveInvite(db, P, live.id, 99)));
+  assert.deepEqual(await C.rights(db, P, false), [{ look: 'pro', left: 1 }]);
+  assert.ok(!(await C.endInvite(db, X, all.filter((r) => typeof r !== 'string')[1]!.id)), 'not mine');
+
+  // Up, down, and up again; never above what was given.
+  const m = await make(O, 'max', 'u881002'); assert.equal(await take(m.code, M), 'ok');
+  assert.deepEqual((await C.rights(db, M, false)).map((r) => r.left), [10, 2]);
+  assert.ok(await C.setTier(db, M, 'drip')); assert.equal((await C.cardOf(db, M)).tier, 'drip'); assert.ok(await C.setTier(db, M, 'max')); assert.ok(!(await C.setTier(db, P, 'max'))); assert.ok(!(await C.setTier(db, X, 'pro')));
+  assert.equal(await take((await make(O, 'pro', 'u881002')).code, M), 'have');
+  // Too late, and moved in time.
+  const short = await make(O, 'pro', null); await db`update invites set ends_at = now() - interval '1 second' where id = ${short.id}`; assert.equal(await take(short.code, X), 'over');
+
+  // Admins.
+  assert.equal(await make(O, 'staff', 'nobody-at-all'), 'missing'); assert.equal(await make(O, 'staff', null), 'missing');
+  const s = await make(O, 'staff', 'u881003'); assert.equal((await C.readInvite(db, s.code, P, await boss()))!.stand, 'other'); assert.equal(await take(s.code, X), 'ok'); assert.ok((await C.adminsOf(db)).has(X));
+  assert.equal((await C.cardOf(db, X)).tier, 'drip', 'an admin is not Max');
+  // Whoever is removed takes their open invitation to be an admin with them, and cannot use the old one again.
+  const chain = await make(X, 'staff', 'u881004'); assert.ok(await C.endAdmin(db, X)); assert.ok(!(await C.endAdmin(db, X)));
+  assert.equal(await take(chain.code, Y), 'over'); assert.equal(await take(s.code, X), 'taken'); assert.equal((await C.adminsOf(db)).size, 0);
+  assert.equal(await take((await make(O, 'staff', 'u881003')).code, X), 'ok'); await C.endAdmin(db, X);
+  assert.equal(await take(five.code, out1), 'full'); assert.equal(await C.readInvite(db, 'a'.repeat(16), X, await boss()), null);
+});

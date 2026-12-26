@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { connect } from 'cloudflare:sockets';
 import { Hono, type Context } from 'hono';
 import { downOf } from './down.ts';
@@ -5,10 +6,11 @@ import { getCookie, setCookie, deleteCookie } from 'hono/cookie';
 import postgres from 'postgres';
 import { addPasswords, adjust, balanceOf, closePacket, grab, kings, takersOf, MAX_PASSWORDS, type King, mint, type NewPacket, pgArray, refundExpired, upsertUser } from './core.ts';
 import { describe, deviceOf, devicesOf, endDevice, endDevices, forgetDevices, openDevice, SESSION_DAYS, markDevice, netOf, touchDevice, type Seen, type Session } from './devices.ts';
+import { acceptInvite, adminsOf, cardOf, endAdmin, endInvite, greeted, Guesses, invite, invitesOf, moveInvite, numberOf, payByCard, readCvv, readInvite, rights, setTier, YEAR, type Look, type Tier } from './cards.ts';
 import { ban, banOf, block, blocksOf, unblock } from './blocks.ts';
 import { failWithdraw, finishWithdraw, createDeposit, epayVerify, feeOf, getMerchant, openSecret, payOut, queryOrder, reconcile, reserve, sealSecret, settleDeposit, startWithdraw, watchDeposits, collectOwed, giveBack, withdrawnToday, orderApp, rememberApp, today, type Merchant } from './credit.ts';
 import { createLdcPacket, forgetSecrets, grabLdc, payShare, retryPayouts } from './ldc.ts';
-import { appOf, createKey, newPid, newSecret, MAX_APPS, openDispute, withdrawDispute, refuseDispute, refundSilent, DISPUTE_DAYS, payOrder, pointsBalance, pointsQuery, pointsTransfer, readUrl, refundOrder, sendNotifies, submitOrder, wayBack } from './open.ts';
+import { appOf, createKey, newPid, newSecret, MAX_APPS, openDispute, withdrawDispute, refuseDispute, refundSilent, DISPUTE_DAYS, payOrder, pointsBalance, pointsQuery, pointsTransfer, readUrl, refundOrder, sendNotifies, sendTo, submitOrder, wayBack } from './open.ts';
 import { countingNow, heardVersion, standing, type Newest } from './judges.ts';
 import { askLegs, grossFor, legOf, payWaiting, refundLdc, settleLeg, startLdc, startTopUp } from './cashier.ts';
 import { boardOf, enter, entryDone, hello, judgeOf, judgesUp, LANGS, MAX_ENTRIES, MAX_SOURCE, nextEntry, settleContests, testsOf } from './contest.ts';
@@ -45,7 +47,7 @@ export type Env = {
   /** Comma-separated LINUX DO user ids that may open /admin. */
   ADMIN_IDS?: string;
 };
-type Vars = { sql: postgres.Sql; uid: number | null; token: Token | null; /** The device this cookie belongs to. */ device: string | null };
+type Vars = { sql: postgres.Sql; uid: number | null; token: Token | null; /** The device this cookie belongs to. */ device: string | null; /** Everybody who is an admin; read where it matters. */ admins: Set<number> };
 type C = Context<{ Bindings: Env; Variables: Vars }>;
 
 const CONNECT = {
@@ -77,6 +79,15 @@ const withDb = async (c: C, next: () => Promise<void>) => {
   await next();
 };
 const opener = (env: Env) => (sealed: string) => openSecret(env.SESSION_SECRET, sealed);
+
+// What the 站长's userscript shows next to the balance at Credit: how much LDC must stay there. Nothing else can be read with this key.
+app.get('/api/spare', withDb, async (c) => {
+  const key = /^Bearer (drip_spare_[0-9a-f]{64})$/.exec(c.req.header('Authorization') ?? '')?.[1];
+  const [k] = key ? await c.get('sql')`update spare_keys set used_at = now() where hash = ${createHash('sha256').update(key).digest('hex')} returning user_id` : [];
+  if (!k || !isOwner(c.env, Number(k.user_id))) return c.json({ error: 'key_invalid' }, 401);
+  const r = await reserve(c.get('sql'));
+  return c.json({ total: formatAmount(r.total), available: formatAmount(r.available) });
+});
 
 // ---------- for other sites' servers: no cookies, no Origin; their key or signature is the check ----------
 // lafish 三方积分, protocol 1. A crash answers without `result`, which the caller takes as "unknown" and queries.
@@ -256,7 +267,10 @@ app.use('/api/*', async (c, next) => {
       if (d) { c.set('uid', s.uid); c.set('device', d.id); }
       if (d?.stale) { d.stale = false; c.executionCtx.waitUntil(touchDevice(sql, d.id, seenAs(c)).catch((e) => console.error('touch', e))); }
     }
+    if (/^\/api\/(?:admin\/|me$|invites|pay\/)/.test(c.req.path)) c.set('admins', await memo(c).get('adm', 30_000, () => adminsOf(sql)));
+    const logged = await writeDown(c);
     await next();
+    if (logged) await sql`update admin_log set status = ${c.res.status} where id = ${logged}`.catch((e) => console.error('log', e));
     // Turned down, so nothing has changed. A popular 红包 turns down thousands, and they must not make everybody read anew.
     refused = c.res.status >= 400 && c.res.status < 500;
   } finally {
@@ -264,6 +278,15 @@ app.use('/api/*', async (c, next) => {
     if (drop.length && !refused) memo(c).drop(...drop);
   }
 });
+
+/** What an admin is about to do, before it is done: if this cannot be written, it is not done either. */
+async function writeDown(c: C): Promise<string | null> {
+  const uid = c.get('uid');
+  if (c.req.method === 'GET' || !/^\/api\/admin\//.test(c.req.path) || !isAdmin(c, uid)) return null;
+  const b = Object.entries(await body(c)).map(([k, v]) => [k, /secret|key|token/i.test(k) && v ? '***' : v]);
+  const [r] = await c.get('sql')`insert into admin_log (user_id, what, body) values (${uid}, ${`${c.req.method} ${c.req.path.slice(11)}`.slice(0, 200)}, ${JSON.stringify(Object.fromEntries(b)).slice(0, 1000)}) returning id`;
+  return String(r.id);
+}
 
 const needUser = (c: C) => {
   const uid = c.get('uid');
@@ -437,7 +460,7 @@ app.get('/api/me', async (c) => {
     from pay_orders o join pay_apps a on a.pid = o.pid join users b on b.id = o.payer_id
     where a.owner_id = ${uid} and o.dispute_at is not null and o.dispute_end is null order by o.dispute_at limit 20`;
   const held = Math.min(Number(u.balance), notices.length || claims.length ? await heldFor(sql, uid, {}, cases) : 0);
-  const admin = isAdmin(c.env, uid);
+  const admin = isAdmin(c, uid), owner = isOwner(c.env, uid);
   const [d] = admin ? await sql`select count(*)::int as n from credit_orders where dir = 'in' and status = 'disputed' and disputed_at > now() - interval '7 days'` : [{ n: 0 }];
   return c.json({
     held: held ? formatAmount(held) : null, disputes: d.n,
@@ -447,9 +470,9 @@ app.get('/api/me', async (c) => {
     balance: formatAmount(u.balance),
     owed: Number(u.owed) ? formatAmount(u.owed) : null, banned,
     // null: not set up on this site, or this is the 站长, who cannot be written to from their own account.
-    letters: !c.env.MAIL_FROM || !c.env.MAIL_TOKEN || admin ? null : !u.reachable ? 'relogin' : u.letters ? 'on' : 'off',
+    letters: !c.env.MAIL_FROM || !c.env.MAIL_TOKEN || owner ? null : !u.reachable ? 'relogin' : u.letters ? 'on' : 'off',
     canMint: c.env.ALLOW_MINT === '1',
-    isAdmin: admin,
+    isAdmin: admin, isOwner: owner, card: await cardOf(sql, uid),
   });
 });
 
@@ -907,12 +930,106 @@ app.post('/api/pay/:id', async (c) => {
   return c.json({ back: await wayBack(sql, opener(c.env), id, uid), off: Number(off) ? formatAmount(off) : null, balance: formatAmount(await balanceOf(sql, uid)) });
 });
 
+// ---------- 用卡付: no login, only what is on the card ----------
+const guesses = new Guesses();
+app.post('/api/pay/:id/card', async (c) => {
+  const b = (await body(c)) as { who?: unknown; cvv?: unknown }, sql = c.get('sql'), id = c.req.param('id'), place = netOf(c.env.SESSION_SECRET, c.req.header('CF-Connecting-IP') ?? '');
+  if (typeof b.who !== 'string' || typeof b.cvv !== 'string' || !b.who.trim() || b.who.length > 100 || !/^\d{6}$/.test(b.cvv)) throw new HttpError(400, 'card');
+  if (guesses.blocked(place)) throw new HttpError(409, 'card_slow');
+  // Counted while it is looked at, or a hundred at once would all still be allowed.
+  guesses.wrong(place);
+  const p = await payByCard(sql, opener(c.env), id, b.who, b.cvv);
+  if (p.r !== 'card') guesses.right(place);
+  if (p.r !== 'ok') throw new HttpError(p.r === 'missing' ? 404 : 409, p.r);
+  c.executionCtx.waitUntil(sendNotifies(sql, opener(c.env), { id, limit: 1 }).catch((e) => console.error('notify', e)));
+  return c.json({ back: await wayBack(sql, opener(c.env), id, p.uid!) });
+});
+
+// ---------- my card ----------
+app.post('/api/card/greeted', async (c) => { await greeted(c.get('sql'), needUser(c)); return c.json({ ok: true }); });
+/** What is on the back. `fresh`: another one instead. */
+app.post('/api/card/cvv', async (c) => {
+  const uid = needUser(c), b = (await body(c)) as { fresh?: unknown }, S = c.env.SESSION_SECRET;
+  await cardOf(c.get('sql'), uid);
+  c.header('Cache-Control', 'no-store');
+  return c.json({ cvv: await readCvv(c.get('sql'), uid, (s) => sealSecret(S, s), opener(c.env), b.fresh === true) });
+});
+app.post('/api/card/tier', async (c) => {
+  const uid = needUser(c), { tier } = (await body(c)) as { tier?: unknown };
+  if (tier !== 'drip' && tier !== 'pro' && tier !== 'max') throw new HttpError(400, 'bad_input');
+  if (!(await setTier(c.get('sql'), uid, tier as Tier))) throw new HttpError(403, 'not_yours');
+  return c.json({ ok: true });
+});
+/** Whose number is this? Asked before sending. */
+app.get('/api/card/:number', async (c) => {
+  needUser(c);
+  const n = numberOf(c.req.param('number'));
+  const [u] = n ? await c.get('sql')`select u.id, u.username, u.avatar from cards c join users u on u.id = c.user_id where c.number = ${n}` : [];
+  if (!u) throw new HttpError(404, 'missing');
+  return c.json({ id: Number(u.id), username: u.username, avatar: u.avatar });
+});
+app.post('/api/transfer', async (c) => {
+  const uid = needUser(c), sql = c.get('sql'), b = (await body(c)) as { to?: unknown; amount?: unknown; remark?: unknown; no?: unknown };
+  const amount = typeof b.amount === 'string' ? parseAmount(b.amount.trim()) : null, to = Number(b.to);
+  const remark = typeof b.remark === 'string' ? b.remark.replace(/\s+/g, ' ').trim() : '';
+  if (!amount || !Number.isSafeInteger(to) || to <= 0 || [...remark].length > 60 || typeof b.no !== 'string' || !/^[0-9a-f-]{36}$/.test(b.no)) throw new HttpError(400, 'bad_input');
+  if (await banOf(sql, uid)) throw new HttpError(403, 'banned');
+  const r = await sendTo(sql, uid, to, amount, remark, b.no);
+  if (r !== 'ok') throw new HttpError(r === 'missing' ? 404 : 409, r);
+  return c.json({ balance: formatAmount(await balanceOf(sql, uid)) });
+});
+
+// ---------- 邀请 ----------
+const inviteView = (c: C, x: { code: string }) => { const { code, ...v } = x; return { ...v, link: `${c.env.APP_ORIGIN}/i/${code}` }; };
+const minutesOf = (v: unknown) => (Number.isInteger(v) && (v as number) >= 1 && (v as number) <= YEAR ? (v as number) : null);
+app.get('/api/invites', async (c) => {
+  const uid = needUser(c), sql = c.get('sql');
+  return c.json({ may: await rights(sql, uid, isAdmin(c, uid)), items: (await invitesOf(sql, uid)).map((x) => inviteView(c, x)) });
+});
+app.post('/api/invites', async (c) => {
+  const uid = needUser(c), sql = c.get('sql'), b = (await body(c)) as { look?: unknown; who?: unknown; most?: unknown; minutes?: unknown };
+  const who = b.who === null ? null : typeof b.who === 'string' ? b.who.trim().replace(/^@/, '') : undefined, minutes = minutesOf(b.minutes), most = who === null ? Number(b.most) : 1;
+  if (!['pro', 'max', 'staff'].includes(b.look as string) || who === undefined || (who !== null && !/^[\p{L}\p{N}_.-]{1,60}$/u.test(who)) || (b.look === 'staff' && who === null) || !minutes || !Number.isInteger(most) || most < 1 || most > 100) throw new HttpError(400, 'bad_input');
+  if (await banOf(sql, uid)) throw new HttpError(403, 'banned');
+  await cardOf(sql, uid);
+  const x = await invite(sql, uid, isAdmin(c, uid), { look: b.look as Look, who, most, minutes });
+  if (typeof x === 'string') throw new HttpError(x === 'missing' ? 404 : x === 'not_yours' ? 403 : 409, x);
+  return c.json(inviteView(c, x));
+});
+const UUID = '{[0-9a-f-]{36}}';
+app.post(`/api/invites/:id${UUID}/time`, async (c) => {
+  const uid = needUser(c), minutes = minutesOf(((await body(c)) as { minutes?: unknown }).minutes);
+  if (!minutes) throw new HttpError(400, 'bad_input');
+  if (!(await moveInvite(c.get('sql'), uid, c.req.param('id'), minutes))) throw new HttpError(409, 'over');
+  return c.json({ ok: true });
+});
+app.post(`/api/invites/:id${UUID}/end`, async (c) => {
+  if (!(await endInvite(c.get('sql'), needUser(c), c.req.param('id')))) throw new HttpError(409, 'over');
+  return c.json({ ok: true });
+});
+const CODE = '{[a-z0-9]{16}}';
+app.get(`/api/invites/:code${CODE}`, async (c) => {
+  const x = await readInvite(c.get('sql'), c.req.param('code'), c.get('uid'), (u) => isAdmin(c, u));
+  if (!x) throw new HttpError(404, 'missing');
+  return c.json(x);
+});
+app.post(`/api/invites/:code${CODE}/accept`, async (c) => {
+  const uid = needUser(c), sql = c.get('sql'), now = await adminsOf(sql);
+  if (await banOf(sql, uid)) throw new HttpError(403, 'banned');
+  const r = await acceptInvite(sql, c.req.param('code'), uid, (u) => isOwner(c.env, u) || now.has(u));
+  memo(c).drop('adm');
+  if (r !== 'ok') throw new HttpError(r === 'missing' ? 404 : 409, r);
+  return c.json({ ok: true });
+});
+
 // ---------- admin ----------
-const isAdmin = (env: Env, uid: number | null) =>
+/** The 站长: named in the settings of the site, so nobody can remove him. */
+const isOwner = (env: Env, uid: number | null) =>
   !!uid && (env.ADMIN_IDS ?? '').split(',').map((s) => Number(s.trim())).includes(uid);
+const isAdmin = (c: C, uid: number | null) => !!uid && (isOwner(c.env, uid) || c.get('admins').has(uid));
 const needAdmin = (c: C) => {
   const uid = needUser(c);
-  if (!isAdmin(c.env, uid)) throw new HttpError(403, 'admin');
+  if (!isAdmin(c, uid)) throw new HttpError(403, 'admin');
   return uid;
 };
 
@@ -935,6 +1052,35 @@ app.get('/api/admin/overview', async (c) => {
     inWallets: formatAmount(r.in_wallets), inPackets: formatAmount(r.in_packets), issued: formatAmount(r.issued),
     keep: Object.fromEntries(Object.entries(keep).map(([k, v]) => [k, formatAmount(v)])),
   });
+});
+
+app.get('/api/admin/staff', async (c) => {
+  const me = needAdmin(c), sql = c.get('sql');
+  const owners = (c.env.ADMIN_IDS ?? '').split(',').map((s) => Number(s.trim())).filter(Boolean);
+  const rows = await sql`
+    select u.id, u.username, u.avatar, a.since, b.username as by from users u left join admins a on a.user_id = u.id left join users b on b.id = a.by_id
+    where (a.user_id is not null and a.ended_at is null) or u.id = any(${pgArray(owners.map(String))}::bigint[]) order by a.since nulls first`;
+  const log = await sql`select l.id, l.what, l.body, l.status, l.at, u.username from admin_log l join users u on u.id = l.user_id order by l.id desc limit 100`;
+  return c.json({
+    items: rows.map((r) => ({ id: Number(r.id), username: r.username, avatar: r.avatar, owner: isOwner(c.env, Number(r.id)), me: Number(r.id) === me, since: r.since, by: r.by })),
+    log: log.map((l) => ({ id: Number(l.id), user: l.username, what: l.what, body: l.body, status: l.status, at: l.at })),
+  });
+});
+/** Anybody but the 站长. Oneself, too: that is how to stop. */
+app.post('/api/admin/staff/end', async (c) => {
+  needAdmin(c);
+  const id = Number(((await body(c)) as { id?: unknown }).id);
+  if (!Number.isSafeInteger(id) || isOwner(c.env, id)) throw new HttpError(400, 'bad_input');
+  if (!(await endAdmin(c.get('sql'), id))) throw new HttpError(404, 'missing');
+  return c.json({ ok: true });
+});
+/** The key for the 站长's userscript, shown once. Another one ends the one before. */
+app.post('/api/admin/spare', async (c) => {
+  const uid = needAdmin(c);
+  if (!isOwner(c.env, uid)) throw new HttpError(403, 'owner');
+  const key = `drip_spare_${[1, 2].map(() => crypto.randomUUID().replaceAll('-', '')).join('')}`;
+  await c.get('sql')`insert into spare_keys (user_id, hash) values (${uid}, ${createHash('sha256').update(key).digest('hex')}) on conflict (user_id) do update set hash = excluded.hash, created_at = now(), used_at = null`;
+  return c.json({ key });
 });
 
 app.get('/api/admin/users', async (c) => {
@@ -969,7 +1115,7 @@ app.post('/api/admin/ban', async (c) => {
   const b = (await body(c)) as { userId?: unknown; reason?: unknown };
   const userId = Number(b.userId);
   const reason = b.reason === null ? null : typeof b.reason === 'string' ? b.reason.trim().slice(0, 100) || undefined : undefined;
-  if (reason === undefined || !Number.isSafeInteger(userId) || (reason !== null && (userId === me || isAdmin(c.env, userId)))) throw new HttpError(400, 'bad_input');
+  if (reason === undefined || !Number.isSafeInteger(userId) || (reason !== null && (userId === me || isAdmin(c, userId)))) throw new HttpError(400, 'bad_input');
   if (!(await ban(c.get('sql'), userId, reason))) throw new HttpError(404, 'missing');
   return c.json({ ok: true });
 });
@@ -1678,7 +1824,7 @@ export default {
       }
       return env.ROOM.get(env.ROOM.idFromName(line[1] ?? JUDGES)).fetch(req);
     }
-    if (/^\/(?:pay|ui)\//.test(url.pathname)) return env.ASSETS.fetch(new URL('/', url));
+    if (/^\/(?:pay|ui|i)\//.test(url.pathname)) return env.ASSETS.fetch(new URL('/', url));
     const same = sameForAll(req, url), keep = same && new Request(new URL(`https://same.drip${url.pathname}${url.search}`));
     if (same === 'nobody') return Response.json({ user: null }, { headers: { 'Cache-Control': 'no-store' } });
     if (keep) {

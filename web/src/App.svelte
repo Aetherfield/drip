@@ -18,6 +18,7 @@
   import Pointer from './lib/Pointer.svelte';
   import { pointer } from './lib/snap.svelte';
   import Admin from './pages/Admin.svelte';
+  import Invited from './pages/Invited.svelte';
   import Oops from './lib/Oops.svelte';
   import UserMenu from './lib/UserMenu.svelte';
 
@@ -25,12 +26,13 @@
 
   const code = $derived(/^\/r\/([a-z0-9]{4,16})\/?$/.exec(route.path)?.[1] ?? null);
   const payId = $derived(/^\/pay\/(drip_p_[0-9a-f]{32})\/?$/.exec(route.path)?.[1] ?? null);
+  const inviteCode = $derived(/^\/i\/([a-z0-9]{16})\/?$/.exec(route.path)?.[1] ?? null);
   // Pages that begin with who you are cannot begin. The first page, a 红包 and a payment speak for themselves.
   const failed = $derived(oops.now ?? (session.down && !session.me?.user && route.path !== '/' && !code && !payId ? session.down : null));
   const alert = $derived(!!(session.me?.notices?.length || session.me?.claims?.length));
   // The 红包 page names itself once it has loaded.
   const TITLES: Record<string, string> = { '/': t('Drip 红包'), '/square': t('广场 · Drip'), '/send': t('发红包 · Drip'), '/wallet': t('雨额 · Drip'), '/mine': t('我的红包 · Drip'), '/merchant': t('LDC 商户 · Drip'), '/connect': t('接入 · Drip'), '/check': t('试试人机验证 · Drip'), '/devices': t('登录过的设备 · Drip'), '/admin': t('管理后台 · Drip') };
-  $effect(() => { if (!code && !failed) { const name = payId ? t('付款 · Drip') : TITLES[route.path]; if (name) document.title = name; } });
+  $effect(() => { if (!code && !failed) { const name = payId ? t('付款 · Drip') : inviteCode ? t('邀请 · Drip') : TITLES[route.path]; if (name) document.title = name; } });
   const TABS = [['/square', t('广场')], ['/send', t('发红包')], ['/mine', t('我的红包')], ['/connect', t('接入')]] as const;
   const back = $derived.by(() => { const d = degraded.until ? new Date(degraded.until) : null; return d && +d > Date.now() ? d.toLocaleTimeString(locale(), { hour: '2-digit', minute: '2-digit' }) : null; });
   $effect(() => { document.documentElement.toggleAttribute('data-spare', degraded.on && !failed); });
@@ -79,6 +81,8 @@
   <Connect />
 {:else if payId}
   {#key payId}<Pay id={payId} />{/key}
+{:else if inviteCode}
+  {#key inviteCode}<Invited code={inviteCode} />{/key}
 {:else if route.path === '/check'}
   <Checks />
 {:else if route.path === '/devices'}

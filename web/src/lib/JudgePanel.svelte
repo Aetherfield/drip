@@ -58,7 +58,7 @@
   .pair { font-size: 22px; letter-spacing: 0.06em; }
   @media (max-width: 560px) { .fresh { flex-wrap: wrap; } .fresh .grow { flex-basis: calc(100% - 60px); } .fresh .pair { margin: 0 auto 0 44px; } }
   .small { flex: none; min-height: 34px; padding: 0 13px; border-radius: 17px; background: var(--fill); font-size: 14px; font-weight: 600; }
-  .go { color: #fff; background: var(--blue); }
+  .go { color: #fff; background: var(--blue-fill); }
   .red { color: var(--red); }
   .spin { flex: none; width: 20px; height: 20px; margin-right: 8px; border-radius: 50%; border: 2.5px solid var(--fill); border-top-color: var(--blue); animation: turn 0.9s linear infinite; }
   @keyframes turn { to { rotate: 1turn; } }

@@ -39,7 +39,8 @@ export async function api<T>(path: string, init?: Init): Promise<T> {
 export type Notice = { payer: string; held: string | null; via: string[]; packets: { code: string; title: string }[]; orders: { id: string; pid: string; no: string; name: string; app: string; buyer: string; amount: string }[] };
 /** A buyer disputes something I sold for 💧. */
 export type Claim = { id: string; pid: string; no: string; name: string; app: string; buyer: string; amount: string; reason: string; due: string };
-export type Me = { letters?: 'on' | 'off' | 'relogin' | null; held?: string | null; notices?: Notice[]; claims?: Claim[]; disputes?: number; user: { id: number; username: string; name: string | null; avatar: string | null } | null; balance?: string; canMint?: boolean; isAdmin?: boolean; owed?: string | null; /** By the 站长: may not grab or send. */ banned?: { reason: string } | null };
+export type MyCard = { number: string; tier: import('./card').Tier; /** The most they were invited to. */ given: import('./card').Tier; /** It was handed over already. */ greeted: boolean; /** Has a CVV, so it can pay. */ cvv: boolean; /** Too many wrong CVVs: no 用卡付 until then. */ locked: string | null; inviter: string | null; since: string };
+export type Me = { letters?: 'on' | 'off' | 'relogin' | null; held?: string | null; notices?: Notice[]; claims?: Claim[]; disputes?: number; card?: MyCard; /** The 站长 himself. */ isOwner?: boolean; user: { id: number; username: string; name: string | null; avatar: string | null } | null; balance?: string; canMint?: boolean; isAdmin?: boolean; owed?: string | null; /** By the 站长: may not grab or send. */ banned?: { reason: string } | null };
 /** 手速王 / 手气王. ms: how long after opening they took it. */
 export type King = { username: string; avatar: string | null; amount: string; ms: number };
 export type Packet = {

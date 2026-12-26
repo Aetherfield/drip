@@ -87,7 +87,7 @@ function look() {
   const css = getComputedStyle(document.documentElement), hex = (v: string) => {
     const c = document.createElement('canvas').getContext('2d')!; c.fillStyle = css.getPropertyValue(v).trim() || '#000'; return c.fillStyle;
   };
-  const d = dark(), card = d ? '#2c2c2e' : '#ffffff', soft = d ? '#3a3a3c' : '#f2f2f7', ink = d ? '#ffffff' : '#000000', red = hex('--red');
+  const d = dark(), card = d ? '#293d58' : '#ffffff', soft = d ? '#374d6a' : '#f1f5fa', ink = d ? '#ffffff' : '#000000', red = hex('--red');
   const big = { main: { fill: red, border: red, text: '#ffffff' }, hover: { fill: red, border: red, text: '#ffffff' } };
   const mild = { main: { fill: soft, border: soft, text: ink }, hover: { fill: soft, border: soft, text: ink } };
   return {

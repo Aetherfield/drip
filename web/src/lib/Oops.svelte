@@ -34,7 +34,7 @@
     inactive: { code: '403', title: t('这个号登录不了'), text: t('LINUX DO 说它还没激活，或者被停用了。') },
     connect: { code: '502', title: t('LINUX DO 没有回应'), text: t('登录要经过它。过一会再试。'), act: 'login' },
     pay: { code: '400', title: t('这笔付款打不开'), text: t('那个站传来的信息不对，要它的站长去改。把下面这句发给他。') },
-    admin: { code: '403', title: t('这里只有站长能进'), text: t('你要是站长，先用站长的号登录。') },
+    admin: { code: '403', title: t('这里只有管理员能进'), text: t('你要是站长，先用站长的号登录。') },
     server: { code: '500', title: t('服务器出错了'), text: t('过一会再试。刚才要是在发红包或者转出，先看一眼记录，别急着再点一次。'), act: 'retry' },
     down: { code: '503', title: t('站点目前炸了'), text: t('不是你的问题。钱和红包都在，只是暂时打不开。'), act: 'retry' },
     offline: { code: '0', title: t('没连上'), text: t('看看网络，或者过一会再试。'), act: 'retry' },

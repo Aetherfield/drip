@@ -10,6 +10,8 @@
   import JudgePanel from '../lib/JudgePanel.svelte';
   import PromoPanel from '../lib/PromoPanel.svelte';
   import HumanPanel from '../lib/HumanPanel.svelte';
+  import Staff from '../lib/Staff.svelte';
+  import SpareKey from '../lib/SpareKey.svelte';
   import Merchant from '../lib/Merchant.svelte';
   import Amount from '../lib/Amount.svelte';
   import { api, ApiError, avatar } from '../lib/api';
@@ -19,7 +21,7 @@
   type U = { id: number; username: string; name: string | null; avatar: string | null; trust: number; seenAt: string; balance: string; owed: string | null; banned: { reason: string } | null };
   type L = { id: number; user: string; delta: string; after: string; kind: string; ref: string | null; at: string };
 
-  let tab = $state<'overview' | 'users' | 'ledger' | 'disputes' | 'merchant' | 'human' | 'promo' | 'judge'>('overview');
+  let tab = $state<'overview' | 'users' | 'ledger' | 'disputes' | 'merchant' | 'human' | 'promo' | 'judge' | 'staff'>('overview');
   let ov = $state<Overview | null>(null);
   let users = $state<U[]>([]);
   let ledger = $state<L[]>([]);
@@ -78,8 +80,9 @@
 {:else}
 <main class="page broad">
   <h1 class="large-title">{t('管理后台')}</h1>
-    <div class="tabs"><Seg label={t('栏目')} bind:value={tab} options={[['overview', t('总览')], ['users', t('用户')], ['ledger', t('流水')], ['disputes', live ? t('争议 {0}', live) : t('争议##tab')], ['merchant', t('商户')], ['human', t('验证##tab')], ['promo', t('立减')], ['judge', t('判题')]]} /></div>
-    {#if tab === 'merchant'}<Merchant />{/if}
+    <div class="tabs"><Seg label={t('栏目')} bind:value={tab} options={[['overview', t('总览')], ['users', t('用户')], ['ledger', t('流水')], ['disputes', live ? t('争议 {0}', live) : t('争议##tab')], ['merchant', t('商户')], ['human', t('验证##tab')], ['promo', t('立减')], ['judge', t('判题')], ['staff', t('管理员')]]} /></div>
+    {#if tab === 'merchant'}<Merchant />{#if session.me?.isOwner}<SpareKey />{/if}{/if}
+    {#if tab === 'staff'}<Staff />{/if}
     {#if tab === 'human'}<HumanPanel />{/if}
     {#if tab === 'promo'}<PromoPanel />{/if}
     {#if tab === 'judge'}<JudgePanel />{/if}

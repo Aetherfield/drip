@@ -210,7 +210,7 @@
   .four { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; padding: 4px 12px 14px; }
   .four button { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; min-height: 58px; border-radius: 16px; background: var(--fill); font-size: 13px; font-weight: 600; transition: background 0.3s ease, color 0.3s ease, transform 0.35s cubic-bezier(0.3, 1.6, 0.4, 1); }
   .four button:active { transform: scale(0.94); transition-duration: 0.08s; }
-  .four [aria-expanded='true'] { background: var(--blue); color: #fff; }
+  .four [aria-expanded='true'] { background: var(--blue-fill); color: #fff; }
   .small-text { font-size: 15px; }
   .change { flex-direction: row; align-items: center; gap: 10px; }
   .go { color: var(--blue); }

@@ -1,7 +1,7 @@
 import { t } from '../lib/i18n.svelte';
 import { oops } from '../lib/state.svelte';
 import type { Oops } from '../lib/oops';
-import { contest, done, CLAIM, CODE, NOTICE, PASSWORD, PAY_ID, PEOPLE, ago, later, packet, type World } from './world';
+import { contest, done, CLAIM, CODE, INVITES, NOTICE, PASSWORD, PAY_ID, PEOPLE, ago, later, packet, type World } from './world';
 
 export type Scene = { id: string; name: string; path: string; set?: (w: World) => void; /** Clicked in turn once the page is there. */ click?: string[] };
 export type Group = { name: string; scenes: Scene[] };
@@ -11,6 +11,8 @@ const fail = (o: Oops) => (w: World) => { if (o.kind !== 'offline' && o.kind !==
 const boss = (w: World) => { w.user.isAdmin = true; w.user.disputes = 1; };
 const mineSender = { isSender: true, sender: PEOPLE.me };
 const R = `/r/${CODE}`, P = `/pay/${PAY_ID}`;
+const I = '/i/demo2345demo2345';
+const card = (tier: 'pro' | 'max') => (w: World) => { Object.assign(w.user.card!, { tier, given: tier, inviter: 'lan_tian' }); };
 const tab = (n: number) => `.seg [role=radio]:nth-of-type(${n})`;
 
 /** Built when asked, so the names come in the language of the moment. */
@@ -54,7 +56,13 @@ export const groups = (): Group[] => [
   ] },
   { name: t('雨额'), scenes: [
     { id: 'wallet', name: t('余额和流水'), path: '/wallet', set: (w) => { w.more = true; } },
-    { id: 'wallet-in', name: t('转入'), path: '/wallet', click: ['.acts button'] },
+    { id: 'card-first', name: t('第一次拿卡'), path: '/wallet', set: (w) => { w.user.card!.greeted = false; } },
+    { id: 'card-pro', name: t('Pro 的卡和邀请'), path: '/wallet', set: card('pro') },
+    { id: 'card-max', name: t('Max 的卡，背面'), path: '/wallet', set: card('max'), click: ['.box .turn'] },
+    { id: 'card-down', name: t('退回普通版了'), path: '/wallet', set: (w) => { card('max')(w); w.user.card!.tier = 'drip'; } },
+    { id: 'card-locked', name: t('CVV 被人试错了'), path: '/wallet', set: (w) => { w.user.card!.locked = later(48); } },
+    { id: 'wallet-to', name: t('转给别人'), path: '/wallet', click: ['.acts button'] },
+    { id: 'wallet-in', name: t('转入'), path: '/wallet', click: ['.acts button:nth-of-type(2)'] },
     { id: 'wallet-paid', name: t('转入刚到账'), path: '/wallet', set: () => { try { sessionStorage.setItem('drip.deposit', 'demo'); } catch {} } },
     { id: 'wallet-out', name: t('转出'), path: '/wallet', click: ['.acts button:last-child'] },
     { id: 'wallet-held', name: t('被冻结，还有争议要处理'), path: '/wallet', set: (w) => { w.user.held = w.credit.held = '6.05'; w.user.notices = [NOTICE]; w.user.claims = [CLAIM]; } },
@@ -62,8 +70,17 @@ export const groups = (): Group[] => [
     { id: 'wallet-banned', name: t('被站长封了'), path: '/wallet', set: (w) => { w.user.banned = { reason: '小号刷红包' }; } },
     { id: 'wallet-new', name: t('新用户'), path: '/wallet', set: (w) => { w.user.balance = '0.00'; w.user.letters = 'relogin'; w.ledger = []; } },
   ] },
+  { name: t('邀请'), scenes: [
+    { id: 'invite-pro', name: t('拆 Pro 邀请'), path: I },
+    { id: 'invite-max', name: t('拆 Max 邀请'), path: I, set: (w) => { w.invited.look = 'max'; } },
+    { id: 'invite-staff', name: t('拆管理员邀请'), path: I, set: (w) => { w.invited.look = 'staff'; } },
+    { id: 'invite-out', name: t('没登录'), path: I, set: (w) => { out(w); w.invited.stand = null; } },
+    { id: 'invite-other', name: t('不是给我的'), path: I, set: (w) => { w.invited.stand = 'other'; } },
+    { id: 'invite-staff-page', name: t('管理员和记录'), path: '/admin', set: (w) => { boss(w); w.user.isOwner = true; w.invites = structuredClone(INVITES); }, click: [tab(9)] },
+  ] },
   { name: t('付款'), scenes: [
     { id: 'pay', name: t('确认付款'), path: P },
+    { id: 'pay-card', name: t('没登录，用卡付'), path: P, set: out },
     { id: 'pay-promo', name: t('今天有立减'), path: P, set: (w) => { w.pay.promo = '2.00'; } },
     { id: 'pay-off', name: t('立减了'), path: P, set: (w) => { Object.assign(w.pay, { status: 'paid', mine: true, off: '0.88', back: `${location.origin}/ui/pay-off#` }); } },
     { id: 'pay-short', name: t('雨额不够'), path: P, set: (w) => { w.user.balance = '1.20'; } },

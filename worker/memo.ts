@@ -24,7 +24,7 @@ export function touched(method: string, path: string): string[] {
   const code = /^\/api\/(?:packets|contests)\/([^/]+)\/./.exec(path)?.[1];
   if (/^\/api\/auth\//.test(path)) return ['dev:'];
   if (method === 'GET' || method === 'HEAD') return [];
-  if (/^\/api\/(?:human\/|lookup|pay\/)/.test(path)) return [];
+  if (/^\/api\/(?:human\/|lookup|pay\/|card\/|invites|transfer)/.test(path)) return [];
   if (/^\/api\/devices/.test(path)) return ['dev:'];
   if (/^\/api\/judge\//.test(path)) return []; // these say themselves what they changed
   if (code && !/\/resume$/.test(path)) return [`pkt:${code}`, `con:${code}`, 'sq:'];

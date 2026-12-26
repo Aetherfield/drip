@@ -205,7 +205,7 @@ const RULES: Rule[] = [
   ['POST', /^\/credit\/deposit$/, () => no('off')],
   ['POST', /^\/letters$/, () => ({})],
   ['POST', /^\/card\/greeted$/, (w) => { w.user.card!.greeted = true; return {}; }],
-  ['POST', /^\/card\/sign$/, (w, _, b) => { w.user.card!.sign = b.sign; return {}; }],
+  ['POST', /^\/card\/sign$/, (w, _, b) => { const sign = b.png ? `data:image/png;base64,${b.png}` : null; w.user.card!.sign = sign; return { sign }; }],
   ['POST', /^\/card\/cvv$/, (w, _, b) => { if (b.fresh) { w.cvv = String(Math.random()).slice(2, 8); w.user.card!.locked = null; } return { cvv: w.cvv }; }],
   ['POST', /^\/card\/tier$/, (w, _, b) => { w.user.card!.tier = b.tier; return {}; }],
   ['GET', /^\/card\/\d+$/, () => mori],

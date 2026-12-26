@@ -21,9 +21,9 @@ const letters = (n: number) => Array.from(crypto.getRandomValues(new Uint8Array(
 export async function cardOf(sql: Sql, uid: number) {
   for (let i = 0; i < 5; i++) {
     const [c] = await sql`
-      select c.number, c.tier, c.given, c.face, c.sign, c.greeted_at, c.cvv_enc is not null as cvv, case when c.locked_until > now() then c.locked_until end as locked, i.username as inviter, u.created_at as since
-      from cards c join users u on u.id = c.user_id left join users i on i.id = c.inviter_id where c.user_id = ${uid}`;
-    if (c) return { number: c.number as string, tier: c.tier as Tier, face: (c.face ?? null) as string | null, sign: (c.sign ?? null) as string | null, given: c.given as Tier, greeted: !!c.greeted_at, cvv: c.cvv as boolean, locked: (c.locked ?? null) as string | null, inviter: (c.inviter ?? null) as string | null, since: c.since as string };
+      select c.number, c.tier, c.given, c.face, c.sign, g.at as signed_at, c.greeted_at, c.cvv_enc is not null as cvv, case when c.locked_until > now() then c.locked_until end as locked, i.username as inviter, u.created_at as since
+      from cards c join users u on u.id = c.user_id left join users i on i.id = c.inviter_id left join signs g on g.user_id = c.user_id where c.user_id = ${uid}`;
+    if (c) return { number: c.number as string, tier: c.tier as Tier, face: (c.face ?? null) as string | null, /** Where the picture is; or the lines of one of the first. */ sign: (c.signed_at ? `/api/card/sign?v=${+new Date(c.signed_at)}` : c.sign ?? null) as string | null, given: c.given as Tier, greeted: !!c.greeted_at, cvv: c.cvv as boolean, locked: (c.locked ?? null) as string | null, inviter: (c.inviter ?? null) as string | null, since: c.since as string };
     // Taken by somebody else's: drawn again.
     await sql`insert into cards (user_id, number) values (${uid}, ${`0254${digits(8)}`}) on conflict do nothing`;
   }
@@ -40,9 +40,24 @@ export async function setTier(sql: Sql, uid: number, tier: Tier): Promise<boolea
 
 export const setFace = (sql: Sql, uid: number, face: string | null) => sql`update cards set face = ${face} where user_id = ${uid}`;
 
-/** Strokes of whole points and nothing else (web/src/lib/sign.ts). It is only for its owner to look at; nothing is paid by it. */
-export const isSign = (s: string) => s.length <= 6000 && /^\d{1,3},\d{1,3}(?:[ ;]\d{1,3},\d{1,3})*$/.test(s);
-export const setSign = (sql: Sql, uid: number, sign: string | null) => sql`update cards set sign = ${sign} where user_id = ${uid}`;
+// 签名: a picture of ink. It is only for its owner to look at; nothing is paid by it.
+export const MAX_SIGN = 262_144;
+/** A PNG of sane size, by its own header. Nobody but its owner is ever sent it. */
+export function readSign(s: string): Uint8Array | null {
+  if (s.length > (MAX_SIGN / 3) * 4 + 4 || !/^iVBORw0KGgo[A-Za-z0-9+/]*={0,2}$/.test(s)) return null;
+  const b = Buffer.from(s, 'base64');
+  if (b.length < 60 || b.length > MAX_SIGN || b.toString('latin1', 12, 16) !== 'IHDR' || b.toString('latin1', b.length - 8, b.length - 4) !== 'IEND') return null;
+  const w = b.readUInt32BE(16), h = b.readUInt32BE(20);
+  return w > 0 && h > 0 && w <= 2400 && h <= 1200 ? b : null;
+}
+export const signOf = async (sql: Sql, uid: number): Promise<Uint8Array | null> => (await sql`select png from signs where user_id = ${uid}`)[0]?.png ?? null;
+export async function setSign(sql: Sql, uid: number, png: Uint8Array | null): Promise<void> {
+  await sql.begin(async (t) => {
+    if (png) await t`insert into signs (user_id, png) values (${uid}, ${png}) on conflict (user_id) do update set png = excluded.png, at = clock_timestamp()`;
+    else await t`delete from signs where user_id = ${uid}`;
+    await t`update cards set sign = null where user_id = ${uid} and sign is not null`;
+  });
+}
 
 type Seal = (s: string) => Promise<string>;
 type Open = (s: string) => Promise<string>;

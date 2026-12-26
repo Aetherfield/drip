@@ -78,7 +78,7 @@
   const stamp = (x: string) => { const d = new Date(x), two = (n: number) => String(n).padStart(2, '0'); return `${d.getFullYear()}.${two(d.getMonth() + 1)}.${two(d.getDate())}`; };
   /** `wrote`: signed just now, so the card shows it being written. */
   let signing = $state(false), wrote = $state(false);
-  async function saveSign(sign: string | null) { await api('/card/sign', { body: { sign } }); wrote = !!sign; if (session.me?.card) session.me.card.sign = sign; }
+  async function saveSign(png: string | null) { const { sign } = await api<{ sign: string | null }>('/card/sign', { body: { png } }); wrote = !!sign; if (session.me?.card) session.me.card.sign = sign; }
   const twice = (what: string) => { if (sure === what) { sure = ''; return true; } sure = what; setTimeout(() => (sure = ''), 4000); return false; };
   async function setTier(tier: Tier) { if (tier === 'drip' && !twice('tier')) return; await api('/card/tier', { body: { tier } }).catch(() => {}); await refreshMe(); tiers++; }
   const plain = (tier: Tier): Face => (tier === 'max' ? 'rain' : 'steel');

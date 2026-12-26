@@ -1566,9 +1566,13 @@ test('邀请: seats, quotas, who may, and admins', { skip: !sql }, async () => {
   // Up, down, and up again; never above what was given.
   const m = await make(O, 'max', 'u881002'); assert.equal(await take(m.code, M), 'ok');
   assert.deepEqual((await C.rights(db, M, false)).map((r) => r.left), [10, 2]);
-  // 签名: lines of points, nothing else.
-  assert.equal((await C.cardOf(db, M)).sign, null); for (const x of ['1,2 3,4;5,6', '600,260']) assert.ok(C.isSign(x)); for (const x of ['', '1', '1,2;', '1,2 <b>', 'M1 2', '1,2 '.repeat(2000) + '1,2', '1000,1']) assert.ok(!C.isSign(x), x.slice(0, 20));
-  await C.setSign(db, M, '1,2 3,4;5,6'); assert.equal((await C.cardOf(db, M)).sign, '1,2 3,4;5,6'); assert.equal((await C.cardOf(db, P)).sign, null); await C.setSign(db, M, null); assert.equal((await C.cardOf(db, M)).sign, null);
+  // 签名: a PNG and nothing else, one for each, only its owner's.
+  const png = (w = 8, h = 4, more = 40) => { const b = Buffer.alloc(33 + more + 12); Buffer.from('89504e470d0a1a0a0000000d49484452', 'hex').copy(b); b.writeUInt32BE(w, 16); b.writeUInt32BE(h, 20); b.write('IEND', b.length - 8, 'latin1'); return b.toString('base64'); };
+  assert.ok(C.readSign(png())); for (const x of ['', 'x', '<svg>', png(0), png(5000), png(8, 4, 262_144), png().slice(0, 60), 'R0lGODlhAQABAAAAACw=' + png()]) assert.equal(C.readSign(x), null, x.slice(0, 20));
+  await db`update cards set sign = '1,2 3,4;5,6' where user_id = ${M}`; assert.equal((await C.cardOf(db, M)).sign, '1,2 3,4;5,6', 'one of the first still shows');
+  await C.setSign(db, M, C.readSign(png())); const s1 = (await C.cardOf(db, M)).sign; assert.match(s1!, /^\/api\/card\/sign\?v=\d+$/); assert.equal(Buffer.from((await C.signOf(db, M))!).toString('base64'), png()); assert.equal((await C.cardOf(db, P)).sign, null); assert.equal(await C.signOf(db, P), null);
+  await new Promise((ok) => setTimeout(ok, 5)); await C.setSign(db, M, C.readSign(png(9))); assert.notEqual((await C.cardOf(db, M)).sign, s1, 'a new address for a new one');
+  await C.setSign(db, M, null); assert.equal((await C.cardOf(db, M)).sign, null, 'the lines of before do not come back');
   assert.ok(await C.setTier(db, M, 'drip')); assert.equal((await C.cardOf(db, M)).tier, 'drip'); assert.ok(await C.setTier(db, M, 'max')); assert.ok(!(await C.setTier(db, P, 'max'))); assert.ok(!(await C.setTier(db, X, 'pro')));
   assert.equal(await take((await make(O, 'pro', 'u881002')).code, M), 'have');
   // Too late, and moved in time.

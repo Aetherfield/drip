@@ -6,7 +6,7 @@ import { getCookie, setCookie, deleteCookie } from 'hono/cookie';
 import postgres from 'postgres';
 import { LinkTaken, addPasswords, adjust, balanceOf, closePacket, grab, kings, takersOf, MAX_PASSWORDS, type King, mint, type NewPacket, pgArray, refundExpired, upsertUser } from './core.ts';
 import { describe, deviceOf, devicesOf, endDevice, endDevices, forgetDevices, openDevice, SESSION_DAYS, markDevice, netOf, touchDevice, type Seen, type Session } from './devices.ts';
-import { acceptInvite, adminsOf, cardOf, endAdmin, endInvite, greeted, Guesses, invite, invitesOf, isSign, moveInvite, numberOf, payByCard, readCvv, readInvite, rights, setFace, setSign, setTier, YEAR, type Look, type Tier } from './cards.ts';
+import { acceptInvite, adminsOf, cardOf, endAdmin, endInvite, greeted, Guesses, invite, invitesOf, moveInvite, numberOf, payByCard, readCvv, readInvite, readSign, rights, setFace, setSign, setTier, signOf, YEAR, type Look, type Tier } from './cards.ts';
 import { ban, banOf, block, blocksOf, unblock } from './blocks.ts';
 import { failWithdraw, finishWithdraw, createDeposit, epayVerify, feeOf, getMerchant, openSecret, payOut, queryOrder, reconcile, reserve, sealSecret, settleDeposit, startWithdraw, watchDeposits, collectOwed, giveBack, withdrawnToday, orderApp, rememberApp, today, type Merchant } from './credit.ts';
 import { createLdcPacket, forgetSecrets, grabLdc, payPoints, payShare, retryPayouts } from './ldc.ts';
@@ -1044,12 +1044,17 @@ app.post('/api/card/face', async (c) => {
   await setFace(sql, uid, face as string | null);
   return c.json({ ok: true });
 });
+app.get('/api/card/sign', async (c) => {
+  const png = await signOf(c.get('sql'), needUser(c));
+  if (!png) throw new HttpError(404, 'missing');
+  return c.body(new Uint8Array(png), 200, { 'Content-Type': 'image/png', 'Cache-Control': 'private, max-age=3600', 'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': "default-src 'none'" });
+});
 app.post('/api/card/sign', async (c) => {
-  const uid = needUser(c), sql = c.get('sql'), { sign } = (await body(c)) as { sign?: unknown };
-  if (sign !== null && (typeof sign !== 'string' || !isSign(sign))) throw new HttpError(400, 'bad_input');
+  const uid = needUser(c), sql = c.get('sql'), { png } = (await body(c)) as { png?: unknown }, b = typeof png === 'string' ? readSign(png) : null;
+  if (png !== null && !b) throw new HttpError(400, 'bad_input');
   await cardOf(sql, uid);
-  await setSign(sql, uid, sign);
-  return c.json({ ok: true });
+  await setSign(sql, uid, b);
+  return c.json({ sign: (await cardOf(sql, uid)).sign });
 });
 /** Whose number is this? Asked before sending. */
 app.get('/api/card/:number', async (c) => {

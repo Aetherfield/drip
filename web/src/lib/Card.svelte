@@ -6,7 +6,7 @@
   import { onMount } from 'svelte';
   import CardFace from './CardFace.svelte';
   import { reduced } from './motion';
-  import { frameOf, line, unpack } from './sign';
+  import { frameOf, isLines, line, unpack } from './sign';
   import { GRAIN, type Tier } from './card';
   import { skin, type Face } from './cover';
   let { tier, face = null, name, number, since, inviter = null, cvv, sign = null, wrote = false, onsign, onreplay, turned = $bindable(false), el = $bindable() }: {
@@ -14,7 +14,7 @@
     /** Asks the server. `fresh`: a new one, the old is void. */ cvv: (fresh: boolean) => Promise<string>; /** Their signature, and whether they wrote it just now. */ sign?: string | null; wrote?: boolean; onsign?: () => void; onreplay?: () => void; turned?: boolean; el?: HTMLElement;
   } = $props();
 
-  const ink = $derived(sign ? unpack(sign) : null);
+  const ink = $derived(sign && isLines(sign) ? unpack(sign) : null);
   const LEAN = 9, SHOWN = 10_000;
   let want = { x: 0.5, y: 0.5, on: 0 }, is = { ...want }, frame = 0, down: { x: number; y: number; far: boolean } | null = null;
   function draw() {
@@ -69,7 +69,7 @@
       <div class="in">
         <div class="strip">
           <button class="sign" onclick={onsign} aria-label={sign ? t('换个签名') : t('在卡背面签名')}>
-            {#if ink}<svg viewBox={frameOf(ink)} aria-hidden="true">{#each ink as k, i (sign + '' + i)}<path d={line(k)} pathLength="1" class={{ wrote }} style:animation-delay="{0.25 + i * 0.28}s" />{/each}</svg>{:else}<span>{t('点这里签名')}</span>{/if}
+            {#if ink}<svg viewBox={frameOf(ink)} aria-hidden="true">{#each ink as k, i (i)}<path d={line(k)} />{/each}</svg>{:else if sign}{#key sign}<img src={sign} alt="" class={{ wrote }} draggable="false" />{/key}{:else}<span>{t('点这里签名')}</span>{/if}
           </button>
           <span class="pay"><button class="cvv" onclick={() => show(false)} aria-label={code ? t('隐藏 CVV') : t('显示 CVV')}><span class="cap">CVV</span>{#key code}<span class={['secret', { open: !!code, busy }]}>{code || '••••••'}</span>{/key}{#if code}{#key round}<i class="left" style:animation-duration="{SHOWN}ms"></i>{/key}{/if}</button>
           <button class={['new', { busy }]} onclick={() => show(true)} aria-label={t('换一个 CVV')}><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11.500A8 8 0 1 0 18 17.300" /><path d="M20.500 5.500v6h-6" /></svg></button></span>
@@ -110,8 +110,10 @@
   .sign { position: relative; min-width: 0; padding: 0 2cqw; color: #16213a; }
   .sign svg { position: absolute; left: 1.500cqw; top: 0.6cqw; width: calc(100% - 3cqw); height: calc(100% - 1.200cqw); }
   .sign path { fill: none; stroke: currentColor; stroke-width: 1.700px; stroke-linecap: round; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
-  .sign path.wrote { stroke-dasharray: 1; animation: write 0.34s ease-in-out backwards; }
-  @keyframes write { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+  .sign img { position: absolute; left: 1.500cqw; top: 0.8cqw; width: calc(100% - 3cqw); height: calc(100% - 1.600cqw); object-fit: contain; }
+  /* Just written: it comes from the left, as a pen would. */
+  .sign img.wrote { animation: write 0.9s 0.25s ease-in-out backwards; }
+  @keyframes write { from { clip-path: inset(0 100% 0 0); } to { clip-path: inset(0); } }
   .sign span { font-size: 12px; opacity: 0.62; }
   .pay { display: flex; justify-content: flex-end; min-width: 0; }
   /* The raised number of the front, seen from behind. */
@@ -135,5 +137,5 @@
   .foot button { min-height: 28px; }
   .foot > * { opacity: 0.85; }
   .back .light { position: absolute; inset: 0; pointer-events: none; background: radial-gradient(circle at var(--mx, 50%) var(--my, 50%), rgba(255, 255, 255, 0.16), transparent 46%); opacity: var(--on, 0); }
-  @media (prefers-reduced-motion: reduce) { .left, .sign path.wrote { animation: none !important; } }
+  @media (prefers-reduced-motion: reduce) { .left, .sign img.wrote { animation: none !important; } }
 </style>

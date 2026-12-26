@@ -1499,3 +1499,22 @@ test('游戏: the machine says who gets what, and the money obeys the rules', { 
   const [sum] = await db`select (select coalesce(sum(total), 0) from packets where sender_id = ${S})::bigint - (select coalesce(sum(delta), 0) from ledger where user_id in (${A}, ${B}, ${C}))::bigint - (select coalesce(sum(delta), 0) from ledger where user_id = ${S} and kind = 'refund')::bigint as n`;
   assert.equal(Number(sum.n), 0, 'all that went in came out');
 });
+
+test('更新判题机: only when asked, and a failed try can be asked for again', { skip: !sql }, async () => {
+  const db = sql!, { heardVersion, standing } = await import('../worker/judges.ts');
+  const A = 'a'.repeat(16), B = 'b'.repeat(16), now = { v: B, counts: '2'.repeat(16), setup: 1, news: '' }, old = { v: A, counts: '1'.repeat(16), setup: 1, last: { v: A, at: 1, note: '' } };
+  const [j] = await db`insert into judges (hash, name, pair, ok_at) values ('u1', 'm', '1', now()) returning id`;
+  const row = async () => (await db`select version, counts, setup, want, note from judges where id = ${j.id}`)[0] as any;
+  assert.equal(await heardVersion(db, j.id, undefined, now), null); assert.equal(standing(await row(), now, false), 'run', 'from before there were versions');
+  assert.equal(await heardVersion(db, j.id, old, now), null); assert.equal(standing(await row(), now, false), 'new');
+  await db`update judges set want = ${B} where id = ${j.id}`;
+  await db`update contests set score = 'short'`; assert.equal(await heardVersion(db, j.id, old, now), B);
+  assert.equal(standing(await row(), now, true), 'later'); assert.equal(standing({ ...(await row()), counts: now.counts }, now, true), 'going');
+  // It failed. He presses again: the old news of the failure does not end the new wish.
+  const failed = { ...old, last: { v: B, at: 2, note: '自检没过' } };
+  assert.equal(await heardVersion(db, j.id, failed, now), null); assert.equal((await row()).note, '自检没过'); assert.equal((await row()).want, null);
+  await db`update judges set want = ${B}, note = null where id = ${j.id}`; assert.equal(await heardVersion(db, j.id, failed, now), B);
+  assert.equal(await heardVersion(db, j.id, { ...now, last: { v: B, at: 3, note: '' } }, now), null); assert.deepEqual([(await row()).want, standing(await row(), now, false)], [null, 'now']);
+  assert.equal(standing(await row(), { ...now, setup: 2 }, false), 'run');
+  assert.equal(await heardVersion(db, j.id, { v: "x'; drop" }, now), null);
+});

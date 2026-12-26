@@ -47,6 +47,7 @@
   - 钱只在 Postgres 里动（`worker/game.ts`）：付款有编号，报几次都只付一次，付不过奖池
   - 玩家和机器之间是 `worker/table.ts`；附带的网页关在 `worker/frame.ts` 的框里，上不了网，也碰不到登录
   - 开局就给代码的 SHA-256，结束后公开代码和随机数种子
+- **判题机更新**：`npm run build` 生成 `judge/version.json`（`tools/judge-version.ts`），后台「判题」里点「更新」，机器自己下载、核对、自检，不行就退回（`web/public/judge/update.py`）。改了给机器跑的东西，就在 `web/public/judge/news.txt` 第一行写一句；改了 `judge.sh` 里的系统部分，把 `SETUP` 加一，后台会提示重跑命令
   - 程序由站长自己的机器判（`web/public/judge/`），它只报「过了几个、多少条指令」，名次和钱都在 Worker 里算
   - 装一台：Ubuntu 24.04 上 `curl -fsSL https://drip.abnt.it/judge.sh | sudo sh`，再到后台「判题」对四位数点允许。再跑一遍是更新，`| sudo sh -s remove` 是卸载
   - 每份代码编译成 WebAssembly，在一次性的 systemd 沙箱里跑：没网、看不到密钥、只读系统、限内存和时间。指令数每次跑都一样

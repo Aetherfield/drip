@@ -1,9 +1,12 @@
 #!/bin/sh
 # Makes this computer a judge machine for Drip (比代码, 游戏):   curl -fsSL https://drip.abnt.it/judge.sh | sudo sh
-# Again: updates it. Off:                                 curl -fsSL https://drip.abnt.it/judge.sh | sudo sh -s remove
+# New versions of the program come when the 站长 presses 更新 in the admin page. This is run again only if that page says so.
+# Off: curl -fsSL https://drip.abnt.it/judge.sh | sudo sh -s remove
 # Ubuntu 24.04. What it does is all below; the program is in https://github.com/Aetherfield/drip (web/public/judge).
 set -eu
 URL=${DRIP_URL:-https://drip.abnt.it}
+# Goes up when something below changes that the machine cannot fetch by itself (update.py): then this has to be run again.
+SETUP=1
 DIR=/opt/drip-judge ETC=/etc/drip-judge UNITS=/etc/systemd/system
 
 say() { printf '\n\033[1;34m==>\033[0m %s\n' "$*"; }
@@ -14,8 +17,8 @@ main() {
   [ -d /run/systemd/system ] || die '这台机器没有 systemd'
 
   if [ "${1:-}" = remove ]; then
-    systemctl disable --now drip-judge.service drip-judge-box.socket drip-judge-game.socket 2>/dev/null || true
-    rm -rf "$DIR" "$ETC" /var/lib/drip-judge "$UNITS"/drip-judge-game.socket "$UNITS"/drip-judge-game@.service "$UNITS"/drip-judge.service "$UNITS"/drip-judge-box.socket "$UNITS"/drip-judge-box@.service
+    systemctl disable --now drip-judge-update.path drip-judge.service drip-judge-box.socket drip-judge-game.socket 2>/dev/null || true
+    rm -rf "$DIR" "$ETC" /var/lib/drip-judge "$UNITS"/drip-judge-update.path "$UNITS"/drip-judge-update.service "$UNITS"/drip-judge-game.socket "$UNITS"/drip-judge-game@.service "$UNITS"/drip-judge.service "$UNITS"/drip-judge-box.socket "$UNITS"/drip-judge-box@.service
     systemctl daemon-reload
     say '卸掉了。编译器还留着，Drip 后台里也把它移除一下'
     exit 0
@@ -35,12 +38,11 @@ main() {
     libc++-dev-wasm32 libc++abi-18-dev-wasm32 libclang-rt-dev-wasm32 rustc-1.97 libstd-rust-1.97-dev-wasm32 </dev/null >/tmp/drip-judge-apt.log 2>&1 || {
     tail -15 /tmp/drip-judge-apt.log >&2; die '编译器没装上，上面是原因'; }
 
-  say '下判题程序'
-  mkdir -p "$DIR/inc/bits" "$ETC"
-  for f in box.py judge.py games.py game.py game.js js.wasm game.wasm inc/stub.cpp inc/bits/stdc++.h; do
-    curl -fsSL --retry 5 --retry-delay 2 "$URL/judge/$f" -o "$DIR/$f.new" </dev/null || die "下不动 $f，网络不稳的话再跑一遍"
-    mv "$DIR/$f.new" "$DIR/$f"
-  done
+  say '装 Python 库和更新器'
+  mkdir -p "$DIR/v" "$ETC"
+  curl -fsSL --retry 5 --retry-delay 2 "$URL/judge/update.py" -o "$DIR/update.new" </dev/null || die '下不动更新器，网络不稳的话再跑一遍'
+  mv "$DIR/update.new" "$DIR/update.py"
+  echo $SETUP >"$DIR/setup"
   [ -x "$DIR/env/bin/python" ] || python3 -m venv "$DIR/env" </dev/null
   ok=
   for from in ${PIP_INDEX_URL:-} http://mirrors.tencentyun.com/pypi/simple https://mirrors.cloud.tencent.com/pypi/simple https://pypi.tuna.tsinghua.edu.cn/simple https://pypi.org/simple; do
@@ -52,13 +54,6 @@ REQ
     then ok=1; break; fi
   done
   [ -n "$ok" ] || { tail -5 /tmp/drip-judge-pip.log >&2; die 'Python 库没装上，上面是原因'; }
-  "$DIR/env/bin/python" -I -c "
-import sys; sys.path.insert(0, '$DIR')
-import box
-W, e = box.engine()
-open('$DIR/js.cwasm', 'wb').write(W.Module.from_file(e, '$DIR/js.wasm').serialize())
-import game
-open('$DIR/game.cwasm', 'wb').write(W.Module.from_file(game.engine(W), '$DIR/game.wasm').serialize())" </dev/null || die 'JS 引擎没编好'
   chown -R root:root "$DIR"; chmod -R a+rX,go-w "$DIR"
 
   id drip-judge >/dev/null 2>&1 || useradd --system --no-create-home --shell /usr/sbin/nologin drip-judge
@@ -90,7 +85,7 @@ Description=Drip judge: one entry in its box
 CollectMode=inactive-or-failed
 
 [Service]
-ExecStart=$DIR/env/bin/python -I $DIR/box.py
+ExecStart=$DIR/env/bin/python -I $DIR/current/box.py
 StandardInput=socket
 StandardOutput=socket
 StandardError=journal
@@ -163,7 +158,7 @@ Description=Drip judge: one game in its box
 CollectMode=inactive-or-failed
 
 [Service]
-ExecStart=$DIR/env/bin/python -I $DIR/game.py
+ExecStart=$DIR/env/bin/python -I $DIR/current/game.py
 StandardInput=socket
 StandardOutput=socket
 StandardError=journal
@@ -221,7 +216,7 @@ Wants=network-online.target
 Requires=drip-judge-box.socket drip-judge-game.socket
 
 [Service]
-ExecStart=$DIR/env/bin/python -I $DIR/judge.py
+ExecStart=$DIR/env/bin/python -I $DIR/current/judge.py
 Environment=DRIP_URL=$URL
 User=drip-judge
 StateDirectory=drip-judge
@@ -243,47 +238,48 @@ RestrictSUIDSGID=yes
 [Install]
 WantedBy=multi-user.target
 UNIT
+  # 更新: the program leaves the version that the 站长 asked for in "want", and this one, which it cannot touch, fetches it.
+  cat >"$UNITS/drip-judge-update.path" <<UNIT
+[Unit]
+Description=Drip judge: a new version is wanted
+
+[Path]
+PathExists=/var/lib/drip-judge/want
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+  cat >"$UNITS/drip-judge-update.service" <<UNIT
+[Unit]
+Description=Drip judge: fetch a new version, try it, or go back
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+ExecStart=$DIR/env/bin/python -I $DIR/update.py
+Environment=DRIP_URL=$URL PATH=/usr/bin:/bin
+TimeoutStartSec=900
+ProtectSystem=strict
+ReadWritePaths=$DIR /var/lib/drip-judge
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=CAP_SETUID CAP_SETGID CAP_CHOWN CAP_DAC_OVERRIDE CAP_FOWNER
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+UNIT
   systemctl daemon-reload
-  systemctl enable -q drip-judge-box.socket drip-judge-game.socket drip-judge.service
+  systemctl enable -q drip-judge-box.socket drip-judge-game.socket drip-judge.service drip-judge-update.path
   systemctl stop drip-judge.service 2>/dev/null || true
   systemctl restart drip-judge-box.socket drip-judge-game.socket
 
-  say '试一遍：C、C++、Rust、JS 各跑一份，开一局游戏，再确认箱子里上不了网、看不到钥匙'
-  "$DIR/env/bin/python" -I - <<'PY' || { journalctl -n 30 --no-pager -u 'drip-judge-box@*' -u 'drip-judge-game@*' >&2; die '箱子不对劲，把上面这些贴给我'; }
-import json, socket, sys, time
-T = [{'in': '2 3\n', 'out': '5', 'show': True}]
-def box(lang, source):
-    s = socket.socket(socket.AF_UNIX); s.settimeout(200); s.connect('/run/drip-judge/box.sock')
-    s.sendall(json.dumps({'lang': lang, 'source': source, 'tests': T}).encode() + b'\n')
-    raw = b''
-    while not raw.endswith(b'\n'):
-        x = s.recv(65536)
-        if not x: break
-        raw += x
-    s.close(); time.sleep(0.3)
-    return json.loads(raw) if raw else {'why': 'no answer'}
-ok = True
-for name, lang, source, want in [
-    ('C', 'c', '#include <stdio.h>\nint main(){int a,b;scanf("%d%d",&a,&b);printf("%d",a+b);}', None),
-    ('C++', 'cpp', '#include <bits/stdc++.h>\nint main(){int a,b;std::cin>>a>>b;std::cout<<a+b;}', None),
-    ('Rust', 'rust', 'fn main(){let mut s=String::new();std::io::stdin().read_line(&mut s).unwrap();println!("{}",s.split_whitespace().map(|x|x.parse::<i32>().unwrap()).sum::<i32>());}', None),
-    ('JS', 'js', 'print(input.split(" ").reduce((a,b)=>+a+ +b))', None),
-    ('死循环会停', 'js', 'for(;;);', 'fuel'),
-    ('看不到钥匙', 'c', '#include "/etc/drip-judge/key"\nint main(){}', 'compile')]:
-    t = time.time(); r = box(lang, source); good = r.get('why') == want and (want != 'compile' or 'No such file' in r['detail'] or 'ermission' in r['detail'] or 'not found' in r['detail'])
-    ok &= good
-    print(f"  {'✓' if good else '✗'} {name}  {time.time() - t:.1f} 秒" + ('' if good else '  ' + json.dumps(r, ensure_ascii=False)[:600]), flush=True)
-t = time.time(); s = socket.socket(socket.AF_UNIX); s.settimeout(60); s.connect('/run/drip-judge/game.sock'); f = s.makefile('rw')
-def tell(m): f.write(json.dumps(m) + '\n'); f.flush(); return json.loads(f.readline() or '{}')
-try:
-    tell({'code': 'let n=0;function onAct(p,d){n+=d;if(d<0)for(;;);tell(p,n)}', 'seed': [1, 2, 3, 4], 'pot': 100, 't': 1})
-    a = [tell({'e': e, 't': 2}) for e in (['open', 1, 'a'], ['act', 1, 2], ['act', 1, -1], ['act', 1, 3])]
-    good = a[1].get('o') == [[1, '2']] and a[2] == {'undone': 'time'} and a[3].get('o') == [[1, '5']]
-except (OSError, ValueError) as e: a, good = repr(e), False
-ok &= good
-print(f"  {'✓' if good else '✗'} 游戏  {time.time() - t:.1f} 秒" + ('' if good else f'  {a}'), flush=True)
-sys.exit(not ok)
-PY
+  say '下判题程序，试一遍：C、C++、Rust、JS 各跑一份，开一局游戏，再确认箱子里上不了网、看不到钥匙'
+  DRIP_URL=$URL "$DIR/env/bin/python" -I "$DIR/update.py" first </dev/null || { journalctl -n 30 --no-pager -u 'drip-judge-box@*' -u 'drip-judge-game@*' >&2; die '没装成，把上面这些贴给我'; }
+  # Where the program lived before it could be updated.
+  rm -rf "$DIR"/inc "$DIR"/box.py "$DIR"/judge.py "$DIR"/games.py "$DIR"/game.py "$DIR"/game.js "$DIR"/js.*wasm "$DIR"/game.*wasm
 
   say '跟 Drip 打招呼'
   hello() { printf '{"key":"%s","name":"%s"}' "$(cat "$ETC/key")" "$(hostname | tr -cd 'A-Za-z0-9._-' | cut -c1-40)" | curl -fsS --retry 3 -m 30 -A drip-judge/1 -H 'Content-Type: application/json' --data-binary @- "$URL/api/judge/hello"; }
@@ -304,6 +300,7 @@ PY
     sleep 5
   done
   systemctl restart drip-judge.service
+  systemctl start drip-judge-update.path
   sleep 3
   systemctl is-active -q drip-judge.service || { journalctl -n 20 --no-pager -u drip-judge >&2; die '没跑起来，把上面这些贴给我'; }
   say '好了，这台已经在判题了。看日志：journalctl -fu drip-judge'

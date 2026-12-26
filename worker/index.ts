@@ -10,6 +10,7 @@ import { ban, banOf, block, blocksOf, unblock } from './blocks.ts';
 import { failWithdraw, finishWithdraw, createDeposit, epayVerify, feeOf, getMerchant, openSecret, payOut, queryOrder, reconcile, reserve, sealSecret, settleDeposit, startWithdraw, watchDeposits, collectOwed, giveBack, withdrawnToday, orderApp, rememberApp, today, type Merchant } from './credit.ts';
 import { createLdcPacket, forgetSecrets, grabLdc, payShare, retryPayouts } from './ldc.ts';
 import { appOf, createKey, newPid, newSecret, MAX_APPS, openDispute, withdrawDispute, refuseDispute, refundSilent, DISPUTE_DAYS, payOrder, pointsBalance, pointsQuery, pointsTransfer, readUrl, refundOrder, sendNotifies, submitOrder, wayBack } from './open.ts';
+import { countingNow, heardVersion, standing, type Newest } from './judges.ts';
 import { claimGames, createGame, endGame, endLost, Full, GAME_HOURS, gamesUp, join, MAX_PLAYERS, payGame, readGame } from './game.ts';
 import { frame } from './frame.ts';
 import { askLegs, grossFor, legOf, payWaiting, refundLdc, settleLeg, startLdc, startTopUp } from './cashier.ts';
@@ -219,14 +220,15 @@ type Ticket = { id: string; seat: number; name: string; exp: number };
 const ticketKey = (env: Env) => `${env.SESSION_SECRET}:table`;
 const ticket = (env: Env, id: string, seat: number, name: string, seconds: number) => sign(ticketKey(env), { id, seat, name, exp: Math.floor(Date.now() / 1000) + seconds } satisfies Ticket);
 const UUID = /^[0-9a-f-]{36}$/;
-/** Nothing waits and nothing ended: until then the machine's question needs no database. */
+/** What judge machines should run now: it is built with the site, tools/judge-version.ts. */
+const newest = (c: C) => memo(c).get('newest', 600_000, async () => (await (await c.env.ASSETS.fetch('https://assets/judge/version.json')).json()) as Newest);
 app.post('/api/judge/games', async (c) => {
   const id = await needJudge(c), sql = c.get('sql'), b = (await body(c)) as { running?: unknown; room?: unknown; wrong?: unknown };
   const running = Array.isArray(b.running) ? b.running.filter((x): x is string => typeof x === 'string' && UUID.test(x)).slice(0, 20) : [], room = Math.min(20, Math.max(0, Math.floor(Number(b.room)) || 0));
-  const r = await claimGames(sql, id, running, room);
+  const r = await claimGames(sql, id, running, room), want = await heardVersion(sql, id, (b as { about?: unknown }).about, await newest(c));
   for (const [g, text] of Object.entries((b.wrong ?? {}) as object).slice(0, 20)) if (running.includes(g) && typeof text === 'string') await sql`update games set wrong = ${text.replaceAll('\0', '').slice(0, 1000)} where packet_id = ${g} and judge_id = ${id}`;
   for (const g of r.games) memo(c).drop(`game:${g.code}`);
-  return c.json({ stop: r.stop, games: await Promise.all(r.games.map(async (g) => ({ ...g, ticket: await ticket(c.env, g.id, 0, '', Math.max(0, (g.until - Date.now()) / 1000) + 3600) }))) });
+  return c.json({ want, stop: r.stop, games: await Promise.all(r.games.map(async (g) => ({ ...g, ticket: await ticket(c.env, g.id, 0, '', Math.max(0, (g.until - Date.now()) / 1000) + 3600) }))) });
 });
 app.post('/api/judge/pay', async (c) => {
   const judge = await needJudge(c), b = (await body(c)) as { id?: unknown; pays?: unknown };
@@ -1432,15 +1434,23 @@ app.post('/api/games/:code/join', async (c) => {
 app.get('/api/admin/judges', async (c) => {
   needAdmin(c);
   const sql = c.get('sql');
-  const rows = await sql`select id, name, pair, ok_at, seen_at, coalesce(seen_at > now() - interval '150 seconds', false) as online, (select count(*)::int from entries where judge_id = j.id and state = 'done') as done
+  const now = await newest(c), held = await countingNow(sql);
+  const rows = await sql`select version, counts, setup, want, note, id, name, pair, ok_at, seen_at, coalesce(seen_at > now() - interval '150 seconds', false) as online, (select count(*)::int from entries where judge_id = j.id and state = 'done') as done
     from judges j where gone_at is null and (ok_at is not null or created_at > now() - interval '1 hour') order by ok_at is not null, created_at desc`;
   const [q] = await sql`select count(*)::int as n from entries where state <> 'done'`;
-  return c.json({ waiting: q.n, items: rows.map((j) => ({ id: j.id, name: j.name, pair: j.ok_at ? null : j.pair, online: j.online, seenAt: j.seen_at, done: j.done })) });
+  return c.json({ waiting: q.n, items: rows.map((j) => ({ id: j.id, name: j.name, pair: j.ok_at ? null : j.pair, online: j.online, seenAt: j.seen_at, done: j.done, update: j.ok_at ? standing(j as any, now, held) : null, note: j.note })), news: now.news });
 });
 app.post('/api/admin/judges/:id', async (c) => {
   needAdmin(c);
-  const id = c.req.param('id'), on = ((await body(c)) as { on?: unknown }).on === true;
+  const id = c.req.param('id'), b = (await body(c)) as { on?: unknown; update?: unknown }, on = b.on === true;
   if (!/^[0-9a-f-]{36}$/.test(id)) throw new HttpError(404, 'missing');
+  if (b.update === true) {
+    const now = await newest(c);
+    const [j] = await c.get('sql')`update judges set want = ${now.v}, want_at = now(), note = null where id = ${id} and ok_at is not null and gone_at is null and setup = ${now.setup} and version <> ${now.v} returning id`;
+    if (!j) throw new HttpError(409, 'cannot');
+    c.executionCtx.waitUntil(callJudges(c.env));
+    return c.json({ ok: true });
+  }
   await c.get('sql')`update judges set ${on ? c.get('sql')`ok_at = coalesce(ok_at, now())` : c.get('sql')`gone_at = now()`} where id = ${id} and gone_at is null`;
   return c.json({ ok: true });
 });

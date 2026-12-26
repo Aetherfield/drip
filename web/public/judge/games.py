@@ -9,6 +9,7 @@ import websockets
 
 SOCK = '/run/drip-judge/game.sock'
 DIR = os.environ.get('STATE_DIRECTORY', '/var/lib/drip-judge')
+VERSION = os.path.basename(os.path.dirname(os.path.realpath(__file__)))
 ROOM = max(2, min(6, 2 * (os.cpu_count() or 1)))
 SAVE_EVERY = 60
 FORGET = 7 * 86400
@@ -37,7 +38,10 @@ class Game:
         d.execute('pragma synchronous=normal')
         d.executescript('''create table if not exists events (n integer primary key, t integer not null, e text not null);
             create table if not exists save (one integer primary key check (one = 1), n integer not null, ticks integer not null, mem text not null);
-            create table if not exists pays (n integer primary key, seat integer not null, amount integer not null, told integer not null default 0);''')
+            create table if not exists pays (n integer primary key, seat integer not null, amount integer not null, told integer not null default 0);
+            create table if not exists engine (one integer primary key check (one = 1), v text not null);''')
+        d.execute('insert or ignore into engine values (1, ?)', (VERSION,))
+        self.engine = d.execute('select v from engine').fetchone()[0]
         os.chmod(f'{DIR}/{self.id}.db', 0o600)
 
     def firmly(self, sql, rows):
@@ -65,6 +69,7 @@ class Game:
         if self.writer:
             self.writer.close()
         self.reader, self.writer = await asyncio.open_unix_connection(SOCK, limit=120 << 20)
+        self.writer.write(json.dumps({'v': self.engine}).encode() + b'\n')
         s = self.db.execute('select n, ticks, mem from save').fetchone()
         rows = self.db.execute('select n, t, e from events where n > ? order by n', (s[0] if s else -1,)).fetchall()
         if s:
@@ -284,7 +289,7 @@ class Game:
             self.db.close()
 
 
-async def main(call, log, url, head, bell):
+async def main(call, log, url, head, bell, about, change):
     """Ask what there is to run, run it, and say that we are here."""
     games = {}
     for f in os.listdir(DIR) if os.path.isdir(DIR) else []:
@@ -299,7 +304,8 @@ async def main(call, log, url, head, bell):
                 games.pop(id)
         try:
             wrong = {id: g.wrong for id, (g, _) in games.items() if g.wrong}
-            r = await asyncio.to_thread(call, 'games', {'running': list(games), 'room': ROOM - len(games), 'wrong': wrong})
+            r = await asyncio.to_thread(call, 'games', {'running': list(games), 'room': ROOM - len(games), 'wrong': wrong, 'about': about})
+            await change(r.get('want'))
             for id in wrong:
                 games[id][0].wrong = None
             for id in r['stop']:

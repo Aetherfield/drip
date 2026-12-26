@@ -9,6 +9,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import games
 
+STATE = os.environ.get('STATE_DIRECTORY', '/var/lib/drip-judge')
+VERSION = games.VERSION
 URL = os.environ.get('DRIP_URL', 'https://drip.abnt.it')
 KEY = open(os.environ.get('DRIP_KEY', '/etc/drip-judge/key')).read().strip()
 BOX = '/run/drip-judge/box.sock'
@@ -18,6 +20,51 @@ HEAD = {'Authorization': 'Bearer ' + KEY, 'User-Agent': 'drip-judge/3', 'Content
 
 def log(*a):
     print(*a, flush=True)
+
+
+def about():
+    """What runs here, and what came of the last 更新 (update.py)."""
+    def read(p, f):
+        try:
+            with open(p, encoding='utf-8') as x:
+                return f(x.read())
+        except (OSError, ValueError):
+            return None
+    up = os.path.dirname(os.path.dirname(os.path.realpath(HERE)))
+    return {'v': VERSION, 'counts': read(HERE + '/counts', str), 'setup': read(up + '/setup', int), 'last': read(up + '/last.json', json.loads)}
+
+
+def leave(name, text):
+    with open(f'{STATE}/{name}.new', 'w') as f:
+        f.write(text)
+    os.replace(f'{STATE}/{name}.new', f'{STATE}/{name}')
+
+
+BUSY, going = 0, False
+
+
+async def change(want):
+    """After the first word from Drip: we are up. And if another version is wanted: finish what is being judged, then ask for
+    it. update.py stops this program and starts the new one; games go on there."""
+    global going
+    if not going:
+        leave('alive', VERSION)
+    if not want or want == VERSION or going:
+        return
+    going = True
+    log('换到', want)
+    for _ in range(400):
+        if not BUSY:
+            break
+        await asyncio.sleep(0.5)
+    leave('want', want)
+    # Should nothing come of it, go on as before.
+    asyncio.get_running_loop().call_later(900, stay)
+
+
+def stay():
+    global going
+    going = False
 
 
 def call(path, body):
@@ -89,11 +136,17 @@ def one():
 
 
 async def worker(bell):
+    global BUSY
     while True:
         bell.clear()
         try:
-            while await asyncio.to_thread(one):
-                pass
+            more = True
+            while more and not going:
+                BUSY += 1
+                try:
+                    more = await asyncio.to_thread(one)
+                finally:
+                    BUSY -= 1
         except urllib.error.HTTPError as e:
             log('next', e.code)
             if e.code == 401:
@@ -127,7 +180,7 @@ async def listen(bells):
 
 async def main():
     bells, play = [asyncio.Event() for _ in range(AT_ONCE)], asyncio.Event()
-    await asyncio.gather(listen([*bells, play]), games.main(call, log, URL, HEAD, play), *(worker(b) for b in bells))
+    await asyncio.gather(listen([*bells, play]), games.main(call, log, URL, HEAD, play, about(), change), *(worker(b) for b in bells))
 
 
 if __name__ == '__main__':

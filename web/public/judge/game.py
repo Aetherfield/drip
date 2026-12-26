@@ -7,7 +7,7 @@ the same events make the same game again, to the byte.
 """
 import base64, json, os, signal, sys, zlib
 
-HERE = os.path.dirname(os.path.abspath(__file__))
+HERE = os.path.dirname(os.path.realpath(__file__))
 FUEL = 1_000_000_000       # instructions for one event: a tenth of a second to a second
 START = 4_000_000_000      # for the code itself and onStart
 MEMORY = 48 << 20
@@ -111,6 +111,19 @@ def engine(W):
 
 def main():
     signal.signal(signal.SIGPIPE, signal.SIG_DFL)
+    # Which version the game began with. Its memory fits no other engine, so that one goes on with it. Read byte by byte:
+    # what comes after is for whoever runs then.
+    first = b'{"v":""}\n' if sys.argv[1:] == ['went'] else b''
+    while not first.endswith(b'\n'):
+        x = os.read(0, 1)
+        if not x:
+            return
+        first += x
+    v = json.loads(first)['v']
+    if v and v != os.path.basename(HERE):
+        if not v.isalnum() or not os.path.exists(f'{HERE}/../{v}/game.py'):
+            return
+        os.execv(sys.executable, [sys.executable, '-I', os.path.realpath(f'{HERE}/../{v}/game.py'), 'went'])
     g = Game()
     for line in sys.stdin.buffer:
         m = json.loads(line)

@@ -77,7 +77,7 @@ export const CLAIM: Claim = { id: 'c1', pid: 'p1', no: '20261223007', name: '一
 export type World = ReturnType<typeof fresh>;
 export const fresh = () => ({
   user: { user: me, balance: '67.94', canMint: false, isAdmin: false, owed: null, held: null, notices: [], claims: [], disputes: 0, letters: 'on' } as Me,
-  contest: race(), game: play(), judges: { waiting: 2, items: [{ id: 'j2', name: 'VM-0-7-ubuntu', pair: '4172' as string | null, online: false, seenAt: null as string | null, done: 0 }, { id: 'j1', name: 'shanghai', pair: null, online: true, seenAt: ago(0.5), done: 318 }] },
+  contest: race(), game: play(), judges: { waiting: 2, news: '游戏一局能坐更多人', items: [{ id: 'j2', name: 'VM-0-7-ubuntu', pair: '4172' as string | null, online: false, seenAt: null as string | null, done: 0, update: null as string | null, note: null as string | null }, { id: 'j1', name: 'shanghai', pair: null, online: true, seenAt: ago(0.5), done: 318, update: 'new', note: null }] },
   packet: packet() as Packet | null, share: '2.68', live: false, square: SQUARE, ledger: LEDGER, more: false, credit,
   sent: [{ ...item(CODE, '谢谢大家', 'yuki', '20.00', 8, 5), over: false, amount: null as string | null, at: ago(45) }, { ...item('nanf0001', '手慢无', 'yuki', '5.00', 5, 2), over: true, amount: null, at: ago(1500) }, { ...item('lant0001', '晚安', 'yuki', '8.88', 8, 0), over: true, amount: null, at: ago(4300) }],
   got: [{ ...item('kite0001', '周末愉快', 'kite', '6.66', 6, 2), over: false, amount: '2.35' as string | null, at: ago(6) }, { ...item('lant0002', '新站开张，来踩踩', 'lan_tian', '100.00', 50, 31, { currency: 'ldc' }), over: false, amount: '1.72', at: ago(900) }],
@@ -127,7 +127,7 @@ const RULES: Rule[] = [
   ['GET', /^\/(?:square|topic\/\d+)$/, (w, m) => ({ items: m.input.includes('by=') ? [1, 2, 3].map((n) => ({ ...w.square[2], code: `lant000${n + 1}`, title: `${w.square[2].title} ${n + 1}`, left: 50 - n * 9, more: 0 })) : w.square })],
   ['GET', /^\/admin\/human$/, (w) => w.admin.human],
   ['GET', /^\/admin\/judges$/, (w) => w.judges],
-  ['POST', /^\/admin\/judges\/(.+)$/, (w, [, id], b) => { if (b.on) Object.assign(w.judges.items.find((j) => j.id === id)!, { pair: null, online: true }); else w.judges.items = w.judges.items.filter((j) => j.id !== id); return {}; }],
+  ['POST', /^\/admin\/judges\/(.+)$/, (w, [, id], b) => { const u = w.judges.items.find((j) => j.id === id)!; if (b.update) { u.update = 'going'; setTimeout(() => (u.update = 'now'), 5000); } else if (b.on) Object.assign(w.judges.items.find((j) => j.id === id)!, { pair: null, online: true }); else w.judges.items = w.judges.items.filter((j) => j.id !== id); return {}; }],
   ['GET', /^\/(?:contests|games)\/open$/, () => ({ open: true })],
   ['GET', /^\/games\/\w+$/, (w) => w.game],
   ['POST', /^\/games\/\w+\/join$/, (w) => ({ seat: 1, name: w.user.user?.username ?? 'yuki', ticket: 'demo' })],

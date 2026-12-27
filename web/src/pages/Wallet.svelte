@@ -9,6 +9,7 @@
   import Tile from '../lib/Tile.svelte';
   import type { IconName } from '../lib/icons';
   import Splash from '../lib/Splash.svelte';
+  import Bell from '../lib/Bell.svelte';
   import Amount from '../lib/Amount.svelte';
   import Notices from '../lib/Notices.svelte';
   import Card from '../lib/Card.svelte';
@@ -158,6 +159,7 @@
         {:else}
           <label class="row"><span class="grow"><span>{t('有事时私信我')}</span><span class="footnote">{t('争议、冻结、LDC 红包付不出去时，在 LINUX DO 私信你')}</span></span>
             <input type="checkbox" class="switch" checked={session.me.letters === 'on'} onchange={(e) => letters(e.currentTarget.checked)} /></label>
+          <Bell />
         {/if}
       </div>
     {/if}

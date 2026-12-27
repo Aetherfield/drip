@@ -1940,3 +1940,47 @@ test('附带网页: which addresses, what a site says to being framed, and what 
   assert.deepEqual(await send(null), { page_url: 'https://game.a.com/x', page_auto: true, site: 'https://game.a.com/x' }); assert.deepEqual(await send({ url: undefined, auto: false }), { page_url: 'https://game.a.com/x', page_auto: false, site: 'https://game.a.com/x' });
   assert.deepEqual(await send({ url: 'https://b.com/', auto: true }), { page_url: 'https://b.com/', page_auto: true, site: 'https://b.com/' }); assert.deepEqual(await send({ url: null, auto: false }), { page_url: null, page_auto: false, site: null });
 });
+
+test('有新红包私信我: the longest waiting first, once, not for small or closed ones, and the day has an end', { skip: !sql }, async () => {
+  const db = sql!, { writeTell, sendLetters, TELL_DAILY } = await import('../worker/letters.ts');
+  await db`delete from letters`; await db`update users set tell_since = null`;
+  await db`update packets set public = false`;
+  for (const i of [9300, 9301, 9302, 9303]) { await upsertUser(db, user(i)); await db`update users set letters = true, mail_enc = 'a+' || id || '@privaterelay.linux.do', tell_since = now() - (9400 - id) * interval '1 minute' where id = ${i}`; }
+  await mint(db, 9300, 100_00);
+  const made = async (over: object = {}) => {
+    const r = await createPacket(db, { senderId: 9300, title: '别带上这句', total: 2_00, count: 12, kind: 'equal', passwords: [], public: true, openAt: null, ttlHours: 24, ...over });
+    assert.ok(r); return r;
+  };
+  const drop = () => db`update packets set public = false where sender_id = 9300`;
+  // Not for: a secret one, a 口令, a level, a handful of shares, next to nothing in each, one that is not open yet
+  await made({ public: false }); await made({ minLevel: 4 }); await made({ count: 9 }); await made({ total: 50 }); await made({ openAt: new Date(Date.now() + 3600_000) });
+  assert.equal(await writeTell(db, 'https://x'), false);
+  await drop();
+
+  const { code } = await made();
+  assert.equal(await writeTell(db, 'https://x'), true);
+  const [l] = await db`select user_id, title, body from letters order by id desc limit 1`;
+  assert.equal(Number(l.user_id), 9301, 'not the sender; then who waited longest');
+  assert.match(l.body, new RegExp(`/r/${code}`)); assert.ok(!l.body.includes('别带上'));
+  // Sent: off again. (No mail server: a letter marked as the sender would.)
+  const sent = async () => { await db`update letters set status = 'sent', sent_at = now() where status = 'waiting'`; await db`update users u set tell_since = null where exists (select 1 from letters l where l.user_id = u.id and l.status = 'sent')`; };
+  await sent();
+  assert.equal(await writeTell(db, 'https://x'), true);
+  // All taken before it goes: given up without a call to the server, and the place in the line stays.
+  await drop();
+  assert.equal(await sendLetters(db, async (s) => s, () => { throw new Error('no call'); }, 'me@linux.do', 't', 0), 0);
+  const [w] = await db`select l.status, u.tell_since is not null as waits, u.id from letters l join users u on u.id = l.user_id order by l.id desc limit 1`;
+  assert.deepEqual([w.status, w.waits, Number(w.id)], ['failed', true, 9302]);
+  // The next one reaches the same person first.
+  await made(); assert.equal(await writeTell(db, 'https://x'), true);
+  assert.equal(Number((await db`select user_id from letters order by id desc limit 1`)[0].user_id), 9302); await sent();
+  // What matters goes before it.
+  assert.equal(await writeTell(db, 'https://x'), true);
+  await db`insert into letters (user_id, key, title, body) values (9301, 'held:z', 't', 'b')`;
+  assert.equal((await db`select key from letters where status = 'waiting' order by key like 'new:%', next_at, id limit 1`)[0].key, 'held:z');
+  // The day is full.
+  await db`delete from letters`; await db`update users set tell_since = now() - interval '1 day' where id = 9303`;
+  await db`insert into letters (user_id, key, title, body, status, sent_at) select 9301, 'new:0:' || i, 't', 'b', 'sent', now() from generate_series(1, ${TELL_DAILY}) i`;
+  assert.equal(await writeTell(db, 'https://x'), false);
+  await db`delete from letters where key = 'new:0:1'`; assert.equal(await writeTell(db, 'https://x'), true);
+});

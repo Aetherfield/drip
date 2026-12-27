@@ -16,6 +16,7 @@
   import Check from '../lib/Check.svelte';
   import Tile from '../lib/Tile.svelte';
   import Embed from '../lib/Embed.svelte';
+  import Next from '../lib/Next.svelte';
   import Raise from '../lib/Raise.svelte';
   import PageRow from '../lib/PageRow.svelte';
   import { attach, factsOf } from '../lib/page.svelte';
@@ -217,6 +218,9 @@
     setTimeout(load, 300 + Math.random() * 1500);
   });
   const final = $derived(!!p && (p.over || p.left === 0));
+  /** It could still be had when this page saw it first. */
+  let seenOpen = $state(false);
+  $effect(() => { if (p && !final) seenOpen = true; });
   const took = (ms: number) => ms < 60_000 ? t('{0} 秒', (ms / 1000).toFixed(2)) : ms < 3600_000 ? t('{0} 分 {1} 秒', Math.floor(ms / 60_000), Math.floor((ms % 60_000) / 1000)) : t('{0} 小时 {1} 分', Math.floor(ms / 3600_000), Math.floor((ms % 3600_000) / 60_000));
 
   // The sender ends it early.
@@ -312,6 +316,7 @@
       {#if ready && p.human?.some((h) => h.kind === 'hcaptcha')}<p class="footnote why broad">{t('这个页面用 hCaptcha 确认你是真人：')}<a href="https://www.hcaptcha.com/privacy" target="_blank" rel="noopener">{t('隐私政策')}</a> · <a href="https://www.hcaptcha.com/terms" target="_blank" rel="noopener">{t('条款')}</a></p>{/if}
       {#if note}{#key note}<p class="note" role="status" in:fly={{ y: 8, duration: dur(260) }}>{note}</p>{/key}{/if}
     </section>
+    {#if final && !p.isSender && !embedded}<Next {code} soon={seenOpen} />{/if}
 
     <div class="group facts">
       <section class="meter" aria-label={t('已抢 {0} 份，共 {1} 份', p.count - p.left, p.count)}>

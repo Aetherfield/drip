@@ -25,7 +25,7 @@ import { LEAST, proofOf, raise, raisesOf } from './raise.ts';
 import { rankOf } from './rank.ts';
 import { lookAt, mayAsk, readPage, type Page } from './page.ts';
 import { heldFor, namesOf, noticesFor, traceDisputes } from './trace.ts';
-import { DAILY, RELAY, sendLetters, writeLetters } from './letters.ts';
+import { DAILY, RELAY, sendLetters, writeLetters, writeTell } from './letters.ts';
 import { MAX_TOTAL, type Rule, formatAmount, hashPassword, parseAmount } from './money.ts';
 import { allowed, createToken, readToken, sendPacket, sentToday, type Token } from './tokens.ts';
 import { allPassed, altchaChallenge, altchaSolved, askService, capChallenge, capSolved, checksOn, dropChallenge, dropped, goodPass, isOutside, KINDS, makePass, OUTSIDE, readChecks, type Kind, type Outside } from './human.ts';
@@ -523,7 +523,7 @@ app.get('/api/me', async (c) => {
   if (!uid) return c.json({ user: null });
   const sql = c.get('sql');
   const [u] = await sql`
-    select u.id, u.username, u.name, u.avatar, u.banned_at is not null as banned, u.ban_reason, w.balance, w.owed, u.letters, u.mail_enc is not null as reachable
+    select u.id, u.username, u.name, u.avatar, u.banned_at is not null as banned, u.ban_reason, w.balance, w.owed, u.letters, u.tell_since is not null as tell, u.mail_enc is not null as reachable
     from users u join wallets w on w.user_id = u.id where u.id = ${uid}`;
   if (!u) return c.json({ user: null });
   const banned = u.banned ? { reason: u.ban_reason ?? '' } : null;
@@ -553,7 +553,7 @@ app.get('/api/me', async (c) => {
     balance: formatAmount(u.balance),
     owed: Number(u.owed) ? formatAmount(u.owed) : null, banned,
     // null: not set up on this site, or this is the 站长, who cannot be written to from their own account.
-    letters: !c.env.MAIL_FROM || !c.env.MAIL_TOKEN || owner ? null : !u.reachable ? 'relogin' : u.letters ? 'on' : 'off',
+    letters: !c.env.MAIL_FROM || !c.env.MAIL_TOKEN || owner ? null : !u.reachable ? 'relogin' : u.letters ? 'on' : 'off', tell: u.tell,
     canMint: c.env.ALLOW_MINT === '1',
     isAdmin: admin, isOwner: owner, ...(await (async () => { const card = await cardOf(sql, uid), on = await levels(c); return { card, features: (Object.keys(FLAGS) as Flag[]).filter((f) => has(on, f, card.tier)) }; })()),
   });
@@ -1268,6 +1268,16 @@ app.post('/api/admin/ban', async (c) => {
   return c.json({ ok: true });
 });
 
+/** 有新红包私信我: once. Who asks for it wants letters, so those are switched on as well. */
+app.post('/api/tell', async (c) => {
+  const uid = needUser(c), on = ((await body(c)) as { on?: unknown }).on;
+  if (typeof on !== 'boolean') throw new HttpError(400, 'bad_input');
+  const [u] = await c.get('sql')`update users set tell_since = case when ${on} then coalesce(tell_since, now()) end, letters = letters or ${on}
+    where id = ${uid} and (mail_enc is not null or not ${on}) returning id`;
+  if (!u) throw new HttpError(409, 'relogin');
+  return c.json({ ok: true });
+});
+
 app.get('/api/admin/letters', async (c) => {
   needAdmin(c);
   const sql = c.get('sql');
@@ -1553,6 +1563,7 @@ app.post('/api/packets', async (c) => {
     const [w] = await c.get('sql')`select owed > 0 as owes, balance >= ${total} as enough from wallets where user_id = ${uid}`;
     throw new HttpError(409, w?.owes ? 'frozen' : w?.enough ? 'held' : 'balance');
   }
+  if (!made.again && packet.public) c.executionCtx.waitUntil(tellWaiting(c.env));
   return c.json({ code: made.code, again: made.again });
 });
 
@@ -2246,6 +2257,20 @@ app.get('/api/square', async (c) => {
   return c.json({ items: rows.map((r) => ({ ...listItem(r), more: r.more })) });
 });
 
+/** What else is there, for a 红包 that is gone: three that this person could still have, one a sender, the ordinary ones first. */
+app.get('/api/next', async (c) => {
+  const sql = c.get('sql'), uid = c.get('uid') ?? 0, not = (c.req.query('not') ?? '').slice(0, 16);
+  const read = () => sql`
+    with one as (select distinct on (p.sender_id) p.id, p.kind in ('lucky', 'equal') and p.passwords is null as plain, p.created_at from packets p
+      where p.public and p.refunded_at is null and p.paused is null and p.open_at <= now() and p.expires_at > now() and p.code <> ${not} and p.sender_id <> ${uid}
+        and exists (select 1 from shares where packet_id = p.id and taker_id is null) and not exists (select 1 from shares where packet_id = p.id and taker_id = ${uid})
+        and p.min_level <= coalesce((select trust_level from users where id = ${uid}), 4) and not exists (select 1 from blocks b where b.owner_id = p.sender_id and b.user_id = ${uid})
+      order by p.sender_id, plain desc, p.created_at desc)
+    select ${listCols(sql)} from one join packets p on p.id = one.id join users u on u.id = p.sender_id order by one.plain desc, one.created_at desc limit 3`;
+  const rows = uid ? await read() : await memo(c).get(`next:${not}`, 4000, read);
+  return c.json({ items: rows.map(listItem) });
+});
+
 app.all('/api/*', (c) => c.notFound());
 
 // ---------- /r/:code: the SPA page, with link-preview tags for the forum's Onebox ----------
@@ -2291,6 +2316,28 @@ app.get('/r/:code', async (c) => {
   return new Response(out.body, { status, headers: out.headers });
 });
 
+/** One at a time to the mail server, whoever starts it. */
+let mail: Promise<unknown> = Promise.resolve();
+const post = (env: Env) => {
+  const run = mail.then(() => sendLetters(db(env), opener(env), () => connect({ hostname: 'mail.linux.do', port: 465 }, { secureTransport: 'on', allowHalfOpen: false }), env.MAIL_FROM!, env.MAIL_TOKEN!));
+  mail = run.catch(() => {});
+  return run;
+};
+/** A new 红包: whoever waits for one hears of it now, one letter every 21 seconds. If this stops half way, the next tick goes on. */
+let telling = false;
+async function tellWaiting(env: Env) {
+  if (telling || !env.MAIL_FROM || !env.MAIL_TOKEN) return;
+  telling = true;
+  try {
+    while (await writeTell(db(env), env.APP_ORIGIN)) {
+      await post(env);
+      // Still there: the server takes no more now. One that was given up (no address, 红包 gone) does not hold up the others.
+      if ((await db(env)`select 1 from letters where key like 'new:%' and status = 'waiting' limit 1`).length) break;
+    }
+  }
+  catch (e) { console.error('tell', e); } finally { telling = false; }
+}
+
 /** What has to be done without anybody asking. */
 export async function tick(env: Env) {
   const sql = db(env);
@@ -2311,7 +2358,8 @@ export async function tick(env: Env) {
   await step('sendNotifies', () => sendNotifies(sql, open, { limit: 8 }));
   if (env.MAIL_FROM && env.MAIL_TOKEN) {
     await step('writeLetters', () => writeLetters(sql, env.APP_ORIGIN));
-    await step('sendLetters', () => sendLetters(sql, open, () => connect({ hostname: 'mail.linux.do', port: 465 }, { secureTransport: 'on', allowHalfOpen: false }), env.MAIL_FROM!, env.MAIL_TOKEN!));
+    await step('sendLetters', () => post(env));
+    await step('tell', () => tellWaiting(env)); // those whose opening time came, and what was left over
   }
 }
 
@@ -2323,7 +2371,7 @@ function sameForAll(req: Request, url: URL): boolean | 'nobody' {
   if (/^\/r\/[a-z0-9]{4,16}\/?$/.test(url.pathname)) return !url.search;
   if (req.headers.has('Authorization') || (req.headers.get('Cookie') ?? '').includes(`${SESSION_COOKIE}=`)) return false;
   if (url.pathname === '/api/me') return 'nobody';
-  return /^\/api\/(?:square|checks|topic\/\d+|(?:packets|contests)\/[a-z0-9]{4,16})$/.test(url.pathname);
+  return /^\/api\/(?:square|next|checks|topic\/\d+|(?:packets|contests)\/[a-z0-9]{4,16})$/.test(url.pathname);
 }
 
 /** Everything that needs the database happens in the Site. Out here is only what must not go through it. */

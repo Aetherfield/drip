@@ -12,6 +12,7 @@
   import { rainOf } from '../lib/cover';
   import { oopsOf, type Oops } from '../lib/oops';
 
+  import Bell from '../lib/Bell.svelte';
   import Seg from '../lib/Seg.svelte';
   import { go } from '../lib/state.svelte';
 
@@ -63,6 +64,7 @@
   {:else}
     <p class="subhead empty">{t('广场上暂时没有红包。')}</p>
     <a class="btn btn-dark" href="/send">{t('发一个')}</a>
+    <div class="group bell"><Bell /></div>
   {/if}
 </main>
 {/if}
@@ -104,5 +106,6 @@
   .done { filter: saturate(0.35) brightness(0.92); }
   @media (hover: hover) { .env:hover { transform: translateY(-3px); box-shadow: 0 16px 36px light-dark(color-mix(in srgb, var(--e6) 30%, transparent), rgba(0, 0, 0, 0.6)); } .env:hover .coin { transform: rotate(-14deg) scale(1.08); } }
   .env:active { transform: scale(0.975); }
+  .bell { max-width: 420px; margin-top: 24px; }
   .empty { margin-top: 32px; color: var(--label2); }
 </style>

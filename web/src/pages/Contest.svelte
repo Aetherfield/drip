@@ -9,13 +9,15 @@
   import Tile from '../lib/Tile.svelte';
   import Embed from '../lib/Embed.svelte';
   import Raise from '../lib/Raise.svelte';
+  import PageRow from '../lib/PageRow.svelte';
+  import { attach, factsOf } from '../lib/page.svelte';
   import Amount from '../lib/Amount.svelte';
   import Menu from '../lib/Menu.svelte';
   import Md from '../lib/Md.svelte';
   import Code from '../lib/Code.svelte';
   import { dur, shake, unfold } from '../lib/motion';
   import { api, ApiError, avatar, loginUrl, type Packet } from '../lib/api';
-  import { session, refreshMe } from '../lib/state.svelte';
+  import { session, refreshMe, theme } from '../lib/state.svelte';
   import { bytesOf, langName, LANGS, points, why, type Contest, type Lang, type Place } from '../lib/contest';
 
   let { p, pushed, reload }: { p: Packet; /** The ranking, whenever it has changed. */ pushed: object | null; reload: () => void } = $props();
@@ -81,9 +83,9 @@
   const back = async (id: string, l: Lang) => { try { source = (await api<{ source: string }>(`/contests/${p.code}/entries/${id}`)).source; lang = l; } catch { msg = t('这份代码没留下来'); } };
 
   let copied = $state(false);
-  async function share() {
+  async function share(text = '') {
     const url = `${location.origin}/r/${p.code}`;
-    try { if (navigator.share) await navigator.share({ title: p.title, url }); else { await navigator.clipboard.writeText(url); copied = true; setTimeout(() => (copied = false), 1600); } } catch {}
+    try { if (navigator.share) await navigator.share({ title: p.title, ...(text ? { text } : {}), url }); else { await navigator.clipboard.writeText(text ? `${text}\n${url}` : url); copied = true; setTimeout(() => (copied = false), 1600); } } catch {}
   }
   let sure = $state(false), ending = $state('');
   async function end() {
@@ -91,6 +93,11 @@
     sure = false;
     try { await api(`/packets/${p.code}/close`, { body: {} }); refreshMe(); reload(); load(); } catch (e) { ending = e instanceof ApiError && e.code === 'entered' ? t('有人交过了，得等到截止') : t('没成功，再试一次'); }
   }
+  attach({
+    packet: () => p, share, dark: () => (theme.value === 'system' ? matchMedia('(prefers-color-scheme: dark)').matches : theme.value === 'dark'),
+    facts: () => factsOf(p, { shares: null, status: ended ? 'ended' : early ? 'draft' : 'active', judged: null }), me: () => ({ open: !ended && !early && !p.tooLow && !p.blocked, ...(ended ? { why: 'ended' } : early ? { why: 'not_open' } : p.tooLow || p.blocked ? { why: 'not_in_scope' } : {}), claim: p.mine ? { amount: p.mine, unit: t('雨额'), payment: 'paid' } : null }),
+    fill(a) { if (ended) return { filled: false, reason: 'ended' }; if (bytesOf(a) > 65536) return { filled: false, reason: 'invalid_input', message: t('代码最多 64 KB') }; source = a; return { filled: true }; },
+  });
   const time = (s: string) => new Date(s).toLocaleTimeString(locale(), { hour: '2-digit', minute: '2-digit' });
   const canSee = (r: Place) => !!c?.settled || r.username === me;
 </script>
@@ -115,11 +122,12 @@
           {#if s.cut}<p class="whole footnote"><span class="grow">{t('太长了，这里只有开头')}</span>{#each ['in', 'out'] as x}<a class="small" href={`/api/contests/${p.code}/samples/${s.n}/${x}`} download={`${s.n}.${x}`}>{t('下载 {0}', `${s.n}.${x}`)}</a>{/each}</p>{/if}</div>
       {/each}
       <p class="footnote under">{t('一共 {0} 个用例，{1} 个不公开。程序从标准输入读，往标准输出写。', c.tests, c.tests - c.samples.length)}{c.native ? ` ${t('每个限 {0} 秒，JavaScript 是 2 倍，Python 是 5 倍；内存 256 MB。', (c.limitMs ?? 2000) / 1000)}` : ''}</p>
-      <div class="group"><button class="row" onclick={share}><Tile icon={copied ? 'check' : 'share'} tint={copied ? '#34c759' : '#007aff'} /><span class="grow">{copied ? t('链接已复制') : t('分享链接')}</span></button><Embed code={p.code} title={p.title} />
+      <div class="group"><button class="row" onclick={() => share()}><Tile icon={copied ? 'check' : 'share'} tint={copied ? '#34c759' : '#007aff'} /><span class="grow">{copied ? t('链接已复制') : t('分享链接')}</span></button><Embed code={p.code} title={p.title} />
         {#if p.isSender && !p.over && !ended}<button class="row" onclick={end}><Tile icon="back" tint="#ff3b30" /><span class={['grow', { red: sure }]}>{sure ? t('再点一次，结束比赛') : t('提前结束')}</span></button>{/if}</div>
       {#if ending}<p class="footnote under" role="status">{ending}</p>{/if}
     {:else if bad}<p class="footnote under" role="status">{t('没连上，刷新再试')}</p>
     {:else}<div class="bone" style="height: 220px; margin-top: 20px" aria-busy="true"></div>{/if}
+    <div class="group paged"><PageRow {p} {reload} /></div>
   </div><div class="col">
     {#if c}
       {#if !ended && !p.over}
@@ -173,6 +181,7 @@
 </main>
 
 <style>
+  .paged { margin-top: 16px; } .paged:not(:has(.row)) { display: none; }
   .card { padding: 20px 22px 18px; border-radius: 28px; color: #fff; background: radial-gradient(120% 90% at 10% -10%, #ff8a72, transparent 55%), linear-gradient(170deg, #ee5145, #c22a1f); box-shadow: 0 16px 40px light-dark(rgba(170, 30, 20, 0.24), rgba(0, 0, 0, 0.45)); }
   .who { display: flex; align-items: center; gap: 8px; font-size: 15px; opacity: 0.92; }
   .who img { border-radius: 50%; }

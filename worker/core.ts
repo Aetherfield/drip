@@ -4,6 +4,7 @@ import type { Sql } from 'postgres';
 import { isBanned } from './blocks.ts';
 import { split, newCode, type Rule } from './money.ts';
 import { draw } from './draw.ts';
+import type { Page } from './page.ts';
 
 /** Array literal as text, so it works with fetch_types: false (Workers). */
 export const pgArray = (xs: (number | string)[]) => `{${xs.join(',')}}`;
@@ -63,6 +64,8 @@ export type NewPacket = {
   id?: string;
   /** false = only the sender may add to it (raise.ts). 判定器 keep their own word for it. */
   openRaise?: boolean;
+  /** 附带网页 (page.ts). */
+  page?: Page;
 };
 
 /** The shares of a new 红包. `kept`: what `draws` keeps of a 拼手气. `step`: the smallest amount. */
@@ -85,13 +88,13 @@ export async function createPacket(sql: Sql, p: NewPacket, held = 0, prizes?: nu
       where user_id = ${p.senderId} and balance >= ${p.total + held} and owed = 0 and not ${isBanned(sql, p.senderId)}
       returning balance
     ), pk as (
-      insert into packets (id, code, sender_id, kind, title, total, count, passwords, hint, public, open_at, expires_at, topic_id, rule, spread, request_id, request_hash, token_id, min_level, tokens_ok, checks, cover, open_raise)
+      insert into packets (id, code, sender_id, kind, title, total, count, passwords, hint, public, open_at, expires_at, topic_id, rule, spread, request_id, request_hash, token_id, min_level, tokens_ok, checks, cover, open_raise, page_url, page_auto)
       select ${id}::uuid, ${code}, ${p.senderId}, ${p.kind}, ${p.title}, ${p.total}, ${p.count},
              ${p.passwords.length ? pgArray(p.passwords) : null}::text[], ${p.hint ?? null}, ${p.public},
              coalesce(${p.openAt}::timestamptz, now()),
              coalesce(${p.openAt}::timestamptz, now()) + make_interval(hours => ${p.ttlHours}),
              ${p.topicId ?? null}::bigint, ${p.rule?.name ?? null}, ${p.rule?.name === 'band' ? p.rule.spread : null}::int,
-             ${p.requestId ?? null}, ${p.requestHash ?? null}, ${p.tokenId ?? null}::uuid, ${p.minLevel ?? 0}::int, ${p.tokensOk ?? true}::boolean, ${pgArray([...(p.checks ?? [])])}::text[], ${p.cover ?? 'red'}, ${p.openRaise ?? true}::boolean
+             ${p.requestId ?? null}, ${p.requestHash ?? null}, ${p.tokenId ?? null}::uuid, ${p.minLevel ?? 0}::int, ${p.tokensOk ?? true}::boolean, ${pgArray([...(p.checks ?? [])])}::text[], ${p.cover ?? 'red'}, ${p.openRaise ?? true}::boolean, ${p.page?.url ?? null}, ${p.page?.auto ?? null}::boolean
       from debit
       returning id
     ), sh as (

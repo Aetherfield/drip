@@ -11,12 +11,14 @@
   import { api, ApiError, avatar, demo, embedded, loginUrl, unitOf, type King, type Packet } from '../lib/api';
   import Oops_ from '../lib/Oops.svelte';
   import { oopsOf, type Oops } from '../lib/oops';
-  import { session } from '../lib/state.svelte';
+  import { session, theme } from '../lib/state.svelte';
   import { guard, Line, nameOf, type Human, type State } from '../lib/human';
   import Check from '../lib/Check.svelte';
   import Tile from '../lib/Tile.svelte';
   import Embed from '../lib/Embed.svelte';
   import Raise from '../lib/Raise.svelte';
+  import PageRow from '../lib/PageRow.svelte';
+  import { attach, factsOf } from '../lib/page.svelte';
   import Proof from '../lib/Proof.svelte';
   import Contest from './Contest.svelte';
   import Riddle from './Riddle.svelte';
@@ -178,13 +180,26 @@
     } finally { busy = false; }
   }
 
-  async function share() {
+  async function share(text = '') {
     const url = `${location.origin}/r/${code}`;
     try {
-      if (navigator.share) await navigator.share({ title: p?.title, url });
-      else { await navigator.clipboard.writeText(url); copied = true; setTimeout(() => (copied = false), 1600); }
+      if (navigator.share) await navigator.share({ title: p?.title, ...(text ? { text } : {}), url });
+      else { await navigator.clipboard.writeText(text ? `${text}\n${url}` : url); copied = true; setTimeout(() => (copied = false), 1600); }
     } catch {}
   }
+
+  // 附带网页. A 判定器 and a 比代码 answer it themselves.
+  const why = () => (mine ? 'already_claimed' : p!.over || p!.left === 0 ? 'ended' : openIn > 0 ? 'not_open' : p!.paused ? 'paused' : 'not_in_scope');
+  attach({
+    packet: () => (p && p.kind !== 'code' && p.kind !== 'riddle' ? p : null), dark: () => (theme.value === 'system' ? matchMedia('(prefers-color-scheme: dark)').matches : theme.value === 'dark'), share,
+    facts: () => factsOf(p!, {}), me: () => ({ open: canGrab, ...(canGrab ? {} : { why: why() }), claim: mine ? { amount: mine, unit: factsOf(p!, {}).unit, payment: p!.currency === 'drip' || p!.pay === 'done' ? 'paid' : p!.pay === 'failed' ? 'failed' : 'paying' } : null }),
+    fill(a) {
+      if (!canGrab) return { filled: false, reason: why() };
+      if (!p!.hasPassword) return { filled: false, reason: 'no_input' };
+      if ([...a].length > 64 || /[\r\n]/.test(a)) return { filled: false, reason: 'invalid_input', message: t('口令最多 64 个字，一行') };
+      pw = a; pwBox?.scrollIntoView({ block: 'center' }); return { filled: true };
+    },
+  });
 
   const fmtLeft = (ms: number) => {
     const s = Math.ceil(ms / 1000), h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), x = s % 60;
@@ -306,7 +321,8 @@
       {#if !final}<div class="row"><Tile icon="clock" tint="#ff9500" /><span class="grow">{t('什么时候结束')}</span><span class="val2">{new Date(p.expiresAt).toLocaleString(locale(), { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</span></div>{/if}
       {#if ready && p.human}{#each p.human as h (h.kind)}<Check kind={h.kind} state={how[h.kind]} again={() => pass()?.again(h.kind)} />{/each}
       {:else if !final && p.checks.length}<div class="row"><Tile icon="gauge" tint="#30b0c7" /><span class="grow whole">{t('人机验证')}</span><span class="val2 names">{p.checks.map((k) => nameOf(k)).join(t('、'))}</span></div>{/if}
-      <button class="row" onclick={share}><Tile icon={copied ? 'check' : 'share'} tint={copied ? '#34c759' : '#007aff'} /><span class="grow">{copied ? t('链接已复制') : t('分享链接')}</span></button>
+      <PageRow {p} reload={load} />
+      <button class="row" onclick={() => share()}><Tile icon={copied ? 'check' : 'share'} tint={copied ? '#34c759' : '#007aff'} /><span class="grow">{copied ? t('链接已复制') : t('分享链接')}</span></button>
       <Embed {code} title={p.title} />
     </div>
     </div><div class="col">

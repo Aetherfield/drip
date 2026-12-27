@@ -141,11 +141,14 @@ export async function prepare(sql: Sql, uid: number, v: Version, y: Filled, seal
 export async function openRiddle(t: Sql, p: NewPacket, trial: string, note: string, held: number, coin: Coin = null, openRaise = false) {
   const [x] = await t`select about, result, vault from trials where id = ${trial} and user_id = ${p.senderId} and kind = 'open' and state = 'done' for update`, a = parsed(x?.about) as Opening | null;
   if (!a || parsed(x.result)?.ok !== true || a.title !== p.title || a.total !== p.total || a.coin !== (coin?.id ?? null)) throw new Late();
-  const made = coin ? await createLdcPacket(t, { ...p, id: a.packet }, coin, p.total) : await createPacket(t, { ...p, id: a.packet }, held, [p.total]);
+  // One kept here asks nobody anything: it may as well be open.
+  // The page its code brings, unless the sender wants another or none. (Its address may have values of the form in it.)
+  const site: string | null = p.page?.url !== undefined && p.page.url !== a.decl.page ? p.page.url : pageOf({ page: a.decl.page ?? undefined } as any, a.params), q = { ...p, id: a.packet, page: { url: site, auto: p.page?.auto ?? a.decl.rules?.pageAutoOpen ?? site === null } };
+  const made = coin ? await createLdcPacket(t, q, coin, p.total) : await createPacket(t, q, held, [p.total]);
   if (!made) return null;
   const { later } = sortParams(a.decl, a.params), salt = randomBytes(16).toString('hex'), view = json(a.view);
   await t`insert into riddles (packet_id, referee_id, n, note, params, seal, salt, seed, seed_seal, state, vault, site, open_raise, view, view_at)
-    values (${a.packet}, ${a.referee}, ${a.n}, ${note}, ${json(a.params)}, ${Object.keys(later).length ? paramsCommitment(later, salt) : null}, ${salt}, ${a.seed}, ${seedCommitment(a.packet, a.seed)}, ${json(a.state)}, ${x.vault}, ${pageOf({ page: a.decl.page ?? undefined } as any, a.params)}, ${openRaise && a.decl.raise && !coin}, ${view}, case when ${view !== null}::boolean then now() end)`;
+    values (${a.packet}, ${a.referee}, ${a.n}, ${note}, ${json(a.params)}, ${Object.keys(later).length ? paramsCommitment(later, salt) : null}, ${salt}, ${a.seed}, ${seedCommitment(a.packet, a.seed)}, ${json(a.state)}, ${x.vault}, ${site}, ${openRaise && a.decl.raise && !coin}, ${view}, case when ${view !== null}::boolean then now() end)`;
   await t`delete from trials where id = ${trial}`;
   return made;
 }

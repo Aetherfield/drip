@@ -13,12 +13,12 @@ export async function createLdcPacket(sql: Sql, p: NewPacket, points: Points | n
   const code = p.link ?? newCode();
   const rows = await sql`
     with pk as (
-      insert into packets (id, code, sender_id, kind, title, total, count, passwords, hint, public, open_at, expires_at, topic_id, rule, spread, request_id, request_hash, min_level, tokens_ok, checks, cover, currency, points_id, pid, secret_enc)
+      insert into packets (id, code, sender_id, kind, title, total, count, passwords, hint, public, open_at, expires_at, topic_id, rule, spread, request_id, request_hash, min_level, tokens_ok, checks, cover, page_url, page_auto, currency, points_id, pid, secret_enc)
       select ${id}::uuid, ${code}, m.user_id, ${p.kind}, ${p.title}, ${p.total}, ${p.count},
              ${p.passwords.length ? pgArray(p.passwords) : null}::text[], ${p.hint ?? null}, ${p.public},
              coalesce(${p.openAt}::timestamptz, now()),
              coalesce(${p.openAt}::timestamptz, now()) + make_interval(hours => ${p.ttlHours}),
-             ${p.topicId ?? null}::bigint, ${p.rule?.name ?? null}, ${p.rule?.name === 'band' ? p.rule.spread : null}::int, ${p.requestId ?? null}, ${p.requestHash ?? null}, ${p.minLevel ?? 0}::int, ${p.tokensOk ?? true}::boolean, ${pgArray([...(p.checks ?? [])])}::text[], ${p.cover ?? 'red'}, ${points ? 'points' : 'ldc'}, ${points?.id ?? null}::uuid, m.pid, m.secret_enc
+             ${p.topicId ?? null}::bigint, ${p.rule?.name ?? null}, ${p.rule?.name === 'band' ? p.rule.spread : null}::int, ${p.requestId ?? null}, ${p.requestHash ?? null}, ${p.minLevel ?? 0}::int, ${p.tokensOk ?? true}::boolean, ${pgArray([...(p.checks ?? [])])}::text[], ${p.cover ?? 'red'}, ${p.page?.url ?? null}, ${p.page?.auto ?? null}::boolean, ${points ? 'points' : 'ldc'}, ${points?.id ?? null}::uuid, m.pid, m.secret_enc
       from (${points ? sql`select user_id, null::text as pid, key_enc as secret_enc from points_keys where points_id = ${points.id}` : sql`select user_id, pid, secret_enc from user_merchants`}) m where m.user_id = ${p.senderId} and not ${isBanned(sql, p.senderId)}
       returning id
     ), sh as (

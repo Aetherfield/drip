@@ -48,7 +48,7 @@
         <a class={['env', { done: it.left === 0 }]} href="/r/{it.code}">
           <span class="flap"></span>
           <span class="who">{#if avatar(it.avatar ?? null, 64)}<img src={avatar(it.avatar!, 64)} alt="" width="26" height="26" />{/if}<span class="one">{it.sender}</span>
-            <span class="kind">{it.kind === 'code' ? t('比代码') : it.kind === 'riddle' ? t('判定器') : it.kind === 'lucky' ? t('拼手气') : t('均分')}{it.minLevel ? t(' · {0} 级以上', it.minLevel) : ''}</span></span>
+            <span class="kind">{#if it.page}<span class="paged" title={t('有附带网页')}><Icon icon="globe" size={12} /></span>{/if}{it.kind === 'code' ? t('比代码') : it.kind === 'riddle' ? t('判定器') : it.kind === 'lucky' ? t('拼手气') : t('均分')}{it.minLevel ? t(' · {0} 级以上', it.minLevel) : ''}</span></span>
           <span class="wish">{it.title}</span>
           <span class="coin" aria-hidden="true">{#if it.left === 0}<Icon icon="check" size={20} />{:else if waits(it)}<Icon icon="clock" size={22} />{:else if it.hasPassword}<Icon icon="lock" size={20} />{:else if it.kind === 'code' || it.kind === 'riddle'}<Icon icon="terminal" size={24} />{:else}{t('拆')}{/if}</span>
           <span class="foot"><Amount value={it.pool ?? it.total} unit={unitOf(it)} size={22} />
@@ -85,6 +85,7 @@
   .who { display: flex; align-items: center; gap: 8px; font-size: 13px; }
   .who img { border-radius: 50%; }
   .one { font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .paged { display: inline-flex; margin-right: 5px; vertical-align: -1px; }
   .kind { margin-left: auto; flex: none; opacity: 0.85; }
   .wish { margin: 10px 64px 0 0; font-size: 22px; line-height: 27px; font-weight: 700; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
   .coin { position: absolute !important; right: 20px; top: 66%; width: 58px; height: 58px; margin-top: -36px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 22px; font-weight: 700; color: #7a4310; background: radial-gradient(circle at 35% 28%, #ffeec4, #f3cf86 55%, #e2b25c); box-shadow: 0 6px 16px rgba(90, 10, 5, 0.4), inset 0 0 0 3px rgba(255, 255, 255, 0.35); transition: transform 0.5s cubic-bezier(0.3, 1.8, 0.4, 1); }

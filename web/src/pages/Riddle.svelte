@@ -19,14 +19,14 @@
   import { session, refreshMe, theme } from '../lib/state.svelte';
   import { LANGS, type Lang } from '../lib/contest';
   import { said, told, whenName, type Note, type Riddle, type Try } from '../lib/riddle';
-  import { framed, said as agreed, yes, type Call } from '../lib/frame';
-  import { inPoints } from '../lib/points';
+  import { attach, factsOf, wire } from '../lib/page.svelte';
+  import PageRow from '../lib/PageRow.svelte';
   import { rainOf } from '../lib/cover';
 
   type News = { view?: Riddle['view']; unclaimed?: string; judged?: number; note?: Note; /** Somebody added to the pool. */ raised?: boolean };
   let { p, news, reload }: { p: Packet; news: News | null; reload: () => void } = $props();
   let r = $state<Riddle | null>(null), bad = $state(false), now = $state(Date.now());
-  let answer = $state(''), lang = $state<Lang>('py'), busy = $state(false), msg = $state(''), button = $state<HTMLButtonElement>(), box = $state<HTMLElement>(), frame = $state<HTMLIFrameElement>(), tall = $state(320), plain = $state(false);
+  let answer = $state(''), lang = $state<Lang>('py'), busy = $state(false), msg = $state(''), button = $state<HTMLButtonElement>(), box = $state<HTMLElement>();
   let last = 0;
   const unit = $derived(unitOf(p)), word = $derived(p.points?.unit ?? t('雨额'));
   // ?p= of the link they came by. It is still there after logging in.
@@ -40,52 +40,21 @@
   let night = $state(DARK.matches);
   const dark = $derived(theme.value === 'system' ? night : theme.value === 'dark');
 
-  // ---------- The page in the frame ----------
+  // ---------- 附带网页: what it asks (page.svelte.ts) ----------
   const waiting = new Map<string, (v: unknown) => void>();
-  /** Its page on a site of its own, if it is not our own. */
-  const site = $derived(r?.site && new URL(r.site).origin !== location.origin ? new URL(r.site) : null), may = $derived(site ? `${p.code}.${site.origin}` : '');
-  let opened = $state<string[]>([]), allowed = $state(0), ask = $state<((ok: boolean) => void) | null>(null);
-  const seen = $derived(!!site && (opened.includes(site.origin) || agreed(`open.${site.origin}`)));
-  const okay = $derived(!site || (allowed >= 0 && agreed(may)));
-  const openSite = () => { yes(`open.${site!.origin}`); opened = [...opened, site!.origin]; };
-  /** May that page know who this is, and hand in for them? Asked once for each 红包. */
-  const consent = async () => {
-    if (okay) return true;
-    if (ask) return false;
-    const ok = await new Promise<boolean>((done) => (ask = done)); ask = null;
-    if (ok) { yes(may); allowed++; }
-    return ok;
-  };
-  const tell = (m: object) => frame?.contentWindow?.postMessage(m, site ? site.origin : '*');
   const view = (v: Riddle['view'] | undefined) => (v ? $state.snapshot(v) : null);
-  const facts = () => ({ id: p.code, title: p.title, url: `${location.origin}/r/${p.code}`, code: true, status: after && !(settled && !ended) ? 'ended' : 'active', endedByCode: false, unit: word, step: p.points ? inPoints(p.points.step, p.points.step) : '0.01', points: p.points ? { name: p.points.name, unit: p.points.unit, host: p.points.host } : null, shares: null, pool: p.total, raised: r!.raised, unclaimed: r!.unclaimed, deadlineAt: p.expiresAt, judged: r!.judged, sender: { name: p.sender.name || p.sender.username, avatar: avatar(p.sender.avatar) },
+  const facts = () => factsOf(p, { code: true, status: after && !(settled && !ended) ? 'ended' : 'active', unit: word, shares: null, raised: r!.raised, unclaimed: r!.unclaimed, judged: r!.judged,
     // Never what only the sender may see, not even to the sender's own page.
     params: Object.fromEntries(r!.params.filter((x) => x.when === 'now' || (x.when === 'end' && r!.opened)).map((x) => [x.key, $state.snapshot(r!.values[x.key])])) });
-  const mineNow = () => { const u = session.me?.user; return !u ? { signedIn: false } : { signedIn: true, name: u.name || u.username, avatar: avatar(u.avatar), allowed: okay, open: !after && !p.tooLow && !p.blocked, ...(after ? { why: settled ? 'already_claimed' : 'ended' } : {}), cooldownUntil: null, claim: r!.me?.paid ? { amount: r!.me.paid, unit: word, payment: r!.me.unpaid ? 'failed' : 'paid' } : null, registered: false, pending: r!.me?.pending ?? null, settled }; };
+  const mineNow = () => ({ open: !after && !p.tooLow && !p.blocked, ...(after ? { why: settled ? 'already_claimed' : 'ended' } : {}), claim: r!.me?.paid ? { amount: r!.me.paid, unit: word, payment: r!.me.unpaid ? 'failed' : 'paid' } : null, pending: r!.me?.pending ?? null, settled });
   const REASON: Record<string, string> = { waiting: 'busy', level: 'not_in_scope', blocked: 'not_in_scope', banned: 'not_in_scope', author: 'not_in_scope', paused: 'paused', already: 'already_claimed', expired: 'ended', broken: 'paused', bad_input: 'invalid_input', login: 'login', too_many: 'not_in_scope' };
   const result = (e: Try) => e.why ? { judged: false, reason: e.why === 'judge' ? 'judge_failed' : e.why === 'broke' ? 'try_later' : 'error', message: said(e) } : { judged: true, claimed: !!e.amount, ...(e.amount ? { amount: e.amount, unit: word } : {}), ...(e.say ? { reply: e.say } : {}), added: e.added ?? '0.00', pending: e.settled ? '0.00' : e.pending ?? '0.00', settled: e.settled };
-  async function answerTo(c: Call) {
-    const a = String(c.args[0] ?? '');
-    if (c.call === 'start') { const u = session.me?.user; tell({ on: 'start', value: { hongbao: facts(), viewer: u ? { signedIn: true, name: u.name || u.username, avatar: avatar(u.avatar) } : { signedIn: false }, theme: dark ? 'dark' : 'light', view: view(r!.view), me: mineNow(), myView: view(r!.me?.view), param } }); return; }
-    let value: unknown = null;
-    if (c.call === 'submit' && !(await consent())) value = { judged: false, reason: 'denied' };
-    else if (c.call === 'submit') { const no = await hand(a); value = typeof no === 'string' ? { judged: false, reason: REASON[no] ?? 'error', message: msg } : await new Promise((ok) => waiting.set(no.id, ok)); }
-    else if (c.call === 'fill') { answer = a; plain = true; value = { filled: true }; }
-    else if (c.call === 'mine') value = session.me?.user ? { total: r!.mine.length, items: r!.mine.map((e) => ({ id: e.id, input: e.answer, at: e.at, reply: e.say, added: e.added, amount: e.amount })), next: null } : null;
-    else if (c.call === 'login') { value = session.me?.user ? { signedIn: true } : { signedIn: false, opened: true }; if (!session.me?.user) msg = ERR.login; }
-    else if (c.call === 'share') { await share(typeof c.args[0] === 'string' ? c.args[0] : ''); value = { shared: true }; }
-    else if (c.call === 'identity') {
-      if (!site) value = { identified: false, reason: 'unavailable', message: '只有放在自己网站上的页面能认人' };
-      else if (!session.me?.user) { msg = ERR.login; value = { identified: false, reason: 'login' }; }
-      else if (!(await consent())) value = { identified: false, reason: 'denied' };
-      else try { value = { identified: true, ...(await api<object>(`/riddles/${p.code}/identity`, { body: c.args[0] ? { nonce: c.args[0] } : {} })) }; } catch { value = { identified: false, reason: 'error' }; }
-    }
-    tell({ hb: c.hb, value });
-  }
-  $effect(() => { if (r) { const f = facts(); untrack(() => tell({ on: 'hongbao', value: f })); } });
-  $effect(() => { if (r) { const f = mineNow(); untrack(() => tell({ on: 'me', value: f })); } });
-  $effect(() => { const v = view(r?.view); untrack(() => { if (r) tell({ on: 'view', value: v }); }); });
-  $effect(() => { const v = view(r?.me?.view); untrack(() => { if (r) tell({ on: 'myView', value: v }); }); });
+  attach({
+    packet: () => (r ? p : null), html: () => r?.page ?? null, by: () => (p.page || !r?.page ? p.sender.username : r.referee.author), dark: () => dark, param, facts, me: mineNow, view: () => view(r?.view), myView: () => view(r?.me?.view),
+    async submit(a) { const no = await hand(a); return typeof no === 'string' ? { judged: false, reason: REASON[no] ?? 'error', message: msg } : new Promise((ok) => waiting.set(no.id, ok)); },
+    fill(a) { if (after) return { filled: false, reason: settled ? 'already_claimed' : 'ended' }; if (r!.takes === 'text' && ([...a].length > 200 || /[\r\n]/.test(a))) return { filled: false, reason: 'invalid_input', message: t('最多 200 个字，不能是空的') }; answer = a; box?.scrollIntoView({ block: 'center' }); return { filled: true }; },
+    mine: () => ({ total: r!.mine.length, items: r!.mine.map((e) => ({ id: e.id, input: e.answer, at: e.at, reply: e.say, added: e.added, amount: e.amount })), next: null }), share: (x) => share(x),
+  });
 
   /** What was judged meanwhile, somebody's or one's own. */
   $effect(() => {
@@ -96,7 +65,7 @@
       if (n.view !== undefined) r.view = n.view;
       if (n.unclaimed !== undefined) r.unclaimed = n.unclaimed;
       if (n.judged !== undefined) r.judged = Math.max(r.judged, n.judged);
-      if (n.note && !r.notes.some((x) => x.n === n.note!.n)) { r.notes = [n.note, ...r.notes].slice(0, 20); tell({ on: 'announce', value: { n: n.note.n, at: n.note.at, user: { name: n.note.username, avatar: avatar(n.note.avatar) }, text: n.note.text } }); }
+      if (n.note && !r.notes.some((x) => x.n === n.note!.n)) { r.notes = [n.note, ...r.notes].slice(0, 20); wire.tell({ on: 'announce', value: { n: n.note.n, at: n.note.at, user: { name: n.note.username, avatar: avatar(n.note.avatar) }, text: n.note.text } }); }
     });
   });
   /** One of mine has been looked at. */
@@ -119,13 +88,8 @@
   });
   onMount(() => {
     const h = setInterval(() => (now = Date.now()), 1000), turn = () => (night = DARK.matches);
-    const hear = (e: MessageEvent) => {
-      if (!frame || !r || e.source !== frame.contentWindow || (site && e.origin !== site.origin) || !e.data || typeof e.data !== 'object') return;
-      if (Number.isFinite(e.data.height)) tall = Math.min(2400, Math.max(120, e.data.height));
-      if (typeof e.data.call === 'string' && Array.isArray(e.data.args)) answerTo(e.data);
-    };
-    addEventListener('message', hear); DARK.addEventListener('change', turn);
-    return () => { clearInterval(h); removeEventListener('message', hear); DARK.removeEventListener('change', turn); };
+    DARK.addEventListener('change', turn);
+    return () => { clearInterval(h); DARK.removeEventListener('change', turn); };
   });
   const left = $derived.by(() => {
     const s = Math.max(0, Math.ceil((+new Date(p.expiresAt) - now) / 1000)), d = Math.floor(s / 86400), h = Math.floor((s % 86400) / 3600), m = Math.floor((s % 3600) / 60);
@@ -175,24 +139,14 @@
         {#if r.me.paid && p.points}{#if r.me.unpaid === '收款人不存在'}<span class="footnote">{t('你在 {0} 还没有账户。去那边登录一次，再点下面', p.points.host)}</span><button class="small" disabled={collecting} onclick={collect}>{collecting ? t('在发…') : t('再发一次')}</button>{:else}<span class="footnote">{r.me.unpaid ? t('还没付出去，会自动再试') : t('直接进你在 {0} 的账户', p.points.host)}</span>{/if}{#if collected}<span class="footnote" role="status">{collected}</span>{/if}{/if}
       {:else if Number(r.me.pending) > 0}<span class="footnote">{t('攒着的，结算才到账')}</span><Amount value={r.me.pending!} size={40} {unit} tween />{/if}
       {#if r.me.view?.summary}<span class="subhead copy">{r.me.view.summary}</span>{/if}</div>{/if}
+    <div class="group paged"><PageRow {p} {reload} /></div>
     {#if r}
       {#if r.note}<h2 class="section-head">{t('怎么玩')}</h2><div class="group text"><Md text={r.note} /></div>{/if}
     {:else if bad}<p class="footnote under" role="status">{t('没连上，刷新再试')}</p>
     {:else}<div class="bone" style="height: 220px; margin-top: 20px" aria-busy="true"></div>{/if}
   </div><div class="col">
     {#if r}
-      {#if site && !plain}
-        {#if !seen}<div class="group ask"><b>{t('这个判定器有自己的页面')}</b><span class="footnote">{t('页面在 {0}，是 {1} 的，不是 Drip 的。打开后那边能看到你的 IP。', site.host, r.referee.author)}</span>
-          <div class="two"><button class="btn soft" onclick={() => (plain = true)}>{t('用普通输入框')}</button><button class="btn btn-send" onclick={openSite}>{t('打开')}</button></div></div>
-        {:else}
-          {#if ask}<div class="group ask" transition:slide={unfold()}><b>{t('让 {0} 替你交答案，并知道你是谁？', site.host)}</b><span class="footnote">{t('它会拿到你的用户名、昵称、头像和信任等级。拿不到你的雨额，也动不了钱。')}</span>
-            <div class="two"><button class="btn soft" onclick={() => ask?.(false)}>{t('不允许')}</button><button class="btn btn-send" onclick={() => ask?.(true)}>{t('允许')}</button></div></div>{/if}
-          <div class="group sheet"><iframe bind:this={frame} title={t('{0} 写的页面', r.referee.author)} sandbox="allow-scripts allow-same-origin allow-forms allow-popups" referrerpolicy="origin" src={site.href} style="height: {tall}px; color-scheme: {dark ? 'dark' : 'light'}"></iframe></div>
-          <p class="footnote under">{t('框里是 {0} 的页面，不是 Drip 的，别在里面输密码。', site.host)} <a class="link" href={site.href} target="_blank" rel="noopener noreferrer">{t('单独打开')}</a>{#if !after} · <button class="link" onclick={() => (plain = true)}>{t('用普通输入框')}</button>{/if}</p>{/if}
-      {:else if r.page && !plain}
-        <div class="group sheet"><iframe bind:this={frame} title={t('{0} 写的页面', r.referee.author)} sandbox="allow-scripts" srcdoc={framed(r.page, dark)} style="height: {tall}px; color-scheme: {dark ? 'dark' : 'light'}"></iframe></div>
-        <p class="footnote under">{t('框里是 {0} 写的页面，别在里面输密码。', r.referee.author)}{#if !after} <button class="link" onclick={() => (plain = true)}>{t('用普通输入框')}</button>{/if}</p>
-      {:else if !after}
+      {#if !after}
         <div class="group edit" bind:this={box}>
           {#if r.takes === 'code'}
             <div class="row bar"><span class="grow">{r.prompt ?? t('写代码')}</span><Menu label={t('语言')} bind:value={lang} options={LANGS} /></div>
@@ -258,9 +212,9 @@
   .text { padding: 16px; }
   .edit, .sheet { margin-top: 0; } @media (max-width: 879px) { .edit, .sheet { margin-top: 20px; } }
   textarea { display: block; width: 100%; padding: 16px; border: 0; outline: none; background: transparent; color: var(--label); font: inherit; font-size: 20px; line-height: 1.4; resize: none; }
-  iframe { display: block; width: 100%; border: 0; background: transparent; transition: height 0.35s ease; }
+  .paged { margin-top: 16px; } .paged:empty, .paged:not(:has(.row)) { display: none; }
   .link { color: var(--blue); min-height: 32px; }
-  .ask { display: flex; flex-direction: column; gap: 8px; padding: 16px; margin: 20px 0 12px; } .two { display: flex; gap: 10px; margin-top: 6px; } .two .btn { flex: 1; margin: 0; } .soft { background: var(--fill); }
+  .ask { display: flex; flex-direction: column; gap: 8px; padding: 16px; margin: 20px 0 12px; } .two { display: flex; gap: 10px; margin-top: 6px; } .soft { background: var(--fill); }
   .box { flex: 1; min-width: 0; height: 40px; border: 0; outline: none; background: transparent; font-size: 17px; } .small { min-height: 36px; padding: 0 16px; border-radius: 18px; background: var(--fill); font-size: 15px; font-weight: 600; } .small.sure { color: #fff; background: var(--red); }
   .bar { min-height: 56px; } .edit .btn { width: auto; margin: 0; min-height: 38px; height: 38px; padding: 0 20px; font-size: 15px; }
   .btn-send { color: #fff; background: #e0453a; } .btn-send[disabled] { opacity: 1; color: var(--label3); background: var(--fill); }

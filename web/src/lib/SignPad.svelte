@@ -6,7 +6,7 @@
   import { onMount } from 'svelte';
   import Slider from './Slider.svelte';
   import { MediaQuery } from 'svelte/reactivity';
-  import { allFonts, base64, canAsk, fontsHere, isPiece, move, paint, PEN, place, resize, SHEET, SIZES, toPng, type Dot, type Font, type Piece, type Placed, type Spot, type Step } from './sign';
+  import { allFonts, base64, canAsk, fontsHere, fontsMay, fromFile, isHere, isPiece, move, paint, PEN, place, resize, SHEET, SIZES, toPng, type Dot, type Font, type Piece, type Placed, type Spot, type Step } from './sign';
   let { signed, onsave, onclose }: { /** There is one already. */ signed: boolean; onsave: (png: string | null) => Promise<void>; onclose: () => void } = $props();
   let box = $state<HTMLDialogElement>(), can = $state<HTMLCanvasElement>();
   let mode = $state<'pen' | 'type'>('pen'), busy = $state(false), msg = $state('');
@@ -20,7 +20,10 @@
   const spots = $derived.by(() => { void fonts; return place(steps); });
   const held = $derived(sel >= 0 && isPiece(steps[sel]) ? (steps[sel] as Piece) : null), frameOn = $derived(mode === 'type' && held?.text.trim() ? spots[sel] : null);
   const text = $derived(held?.text ?? '');
-  const shown = $derived(find.trim() ? fonts.filter((f) => `${f.name} ${f.font}`.toLowerCase().includes(find.trim().toLowerCase())) : fonts);
+  const shown = $derived.by(() => {
+    const s = find.trim(), low = s.toLowerCase(), some = s ? fonts.filter((f) => `${f.name} ${f.font}`.toLowerCase().includes(low)) : fonts;
+    return s && !some.some((f) => f.name.toLowerCase() === low) && isHere(s) ? [{ font: s, name: s }, ...some] : some;
+  });
 
   const lastOf = <T,>(a: T[], f: (x: T) => boolean) => { let i = a.length - 1; while (i >= 0 && !f(a[i])) i--; return i; };
 
@@ -158,8 +161,21 @@
   }
   function clear() { if (all.length) note(); steps = []; sel = -1; now = null; msg = ''; }
   function go(m: 'pen' | 'type') { if (m === mode) return; join(); mode = m; msg = ''; if (m === 'type') { sel = lastOf(steps, isPiece); if (sel >= 0) font = (steps[sel] as Piece).font; } }
+  let asking = $state(false);
   async function more() {
-    try { const f = await allFonts(); if (f.length) { fonts = f; every = true; } else msg = t('浏览器没给字体列表'); } catch { msg = t('浏览器没给字体列表'); }
+    if (asking) return;
+    asking = true; msg = '';
+    // The browser asks up at the address, away from where one is looking.
+    const slow = setTimeout(() => (msg = t('浏览器在地址栏旁边问你，点允许')), 1500);
+    let f: Font[] = [];
+    try { f = await allFonts(); } catch {} finally { clearTimeout(slow); asking = false; }
+    if (f.length) { msg = ''; fonts = [...fonts.filter((x) => x.font.startsWith('drip-file-')), ...f]; every = true; return; }
+    msg = (await fontsMay()) === 'granted' ? t('浏览器允许了，但给的是空的。直接填字体名字，或者选字体文件') : t('浏览器没放行。点地址栏左边的图标，把字体权限改成允许，刷新再试。也可以直接填名字，或者选字体文件');
+  }
+  async function file(e: Event & { currentTarget: HTMLInputElement }) {
+    const f = e.currentTarget.files?.[0]; e.currentTarget.value = '';
+    if (!f) return;
+    try { const x = await fromFile(f); fonts = [x, ...fonts.filter((y) => y.font !== x.font)]; find = ''; msg = ''; pick(x.font); } catch { msg = t('这个文件不是能用的字体'); }
   }
   async function save() {
     if (busy) return;
@@ -203,11 +219,11 @@
         <div class="type"><input value={text} oninput={(e) => write(e.currentTarget.value)} maxlength="24" placeholder={t('输入文字')} aria-label={t('输入文字')} autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="done" /><button disabled={!text.trim()} onclick={join}>{t('再接一段')}</button></div>
         {#if frameOn}<div class="size"><span class="footnote">{t('大小')}</span><Slider label={t('大小')} min={SIZES.min} max={SIZES.max} bind:value={() => Math.round(frameOn!.spot.size), bigger} /></div>
         <p class="footnote tip">{t('在上面拖字能挪位置，拖角上的圆点或两指捏合改大小。')}</p>{/if}
-        {#if every}<input class="find" bind:value={find} placeholder={t('找字体，一共 {0} 种', fonts.length)} aria-label={t('找字体')} autocomplete="off" spellcheck="false" />{/if}
+        <input class="find" bind:value={find} placeholder={every ? t('找字体，一共 {0} 种', fonts.length) : t('填字体名字，装了就能用')} aria-label={t('找字体')} autocomplete="off" spellcheck="false" />
         <div class="fonts" role="radiogroup" aria-label={t('字体')}>
           {#each shown.slice(0, 80) as f (f.font)}<button role="radio" aria-checked={font === f.font} title={f.font} onclick={() => pick(f.font)}><span style:font-family={f.font === 'cursive' ? 'cursive' : `"${f.font.replace(/["\\]/g, '')}", cursive`}>{text.trim() || f.name}</span><small>{f.name}</small></button>{/each}
         </div>
-        {#if canAsk && !every}<button class="link" onclick={more}>{t('用这台电脑上的所有字体')}</button>{/if}
+        <div class="ways">{#if canAsk && !every}<button class="link" disabled={asking} onclick={more}>{asking ? t('在等浏览器…') : t('用这台电脑上的所有字体')}</button>{/if}<label class="link">{t('选字体文件')}<input type="file" accept=".ttf,.otf,.woff,.woff2" onchange={file} /></label></div>
       </div>
     {/if}
     <div class="bar end">
@@ -241,7 +257,7 @@
   .fonts button { display: flex; flex-direction: column; justify-content: center; min-width: 0; height: 64px; padding: 4px 12px; border-radius: 14px; background: var(--fill); text-align: left; overflow: hidden; }
   .fonts [aria-checked='true'] { box-shadow: inset 0 0 0 2px var(--blue); }
   .fonts span { height: 34px; line-height: 34px; font-size: 21px; white-space: nowrap; overflow: hidden; } .fonts small { font-size: 11px; line-height: 14px; color: var(--label2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .link { align-self: flex-start; min-height: 40px; color: var(--blue); font-size: 15px; }
+  .ways { display: flex; flex-wrap: wrap; gap: 0 20px; } .link { display: inline-flex; align-items: center; min-height: 40px; color: var(--blue); font-size: 15px; cursor: pointer; } .link input { position: absolute; width: 1px; height: 1px; opacity: 0; }
   .end p { flex: 1; min-width: 0; margin: 0; } .end .btn { flex: none; width: auto; min-height: 46px; margin: 0; padding: 0 20px; } .soft { background: var(--fill); } .red, .bad { color: var(--red); }
 
   /* The site draws its own pointer, and this window lies over it. The real one is more exact to write with anyway. */

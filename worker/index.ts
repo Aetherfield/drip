@@ -23,6 +23,7 @@ import { picture } from './picture.ts';
 import { aboutPoints, balanceAt, pointsCols, pointsOf, promised, readUrl as readSite, shownAmount, stepText, testPoints, upTo, type Points } from './points.ts';
 import { LEAST, proofOf, raise, raisesOf } from './raise.ts';
 import { rankOf } from './rank.ts';
+import { lookAt, mayAsk, readPage, type Page } from './page.ts';
 import { heldFor, namesOf, noticesFor, traceDisputes } from './trace.ts';
 import { DAILY, RELAY, sendLetters, writeLetters } from './letters.ts';
 import { MAX_TOTAL, type Rule, formatAmount, hashPassword, parseAmount } from './money.ts';
@@ -113,7 +114,7 @@ app.get('/api/hongbao/:code', withDb, async (c) => {
   const x = await memo(c).get(`rid:info:${code}`, 4000, async () => {
     const [r] = await sql`
       select p.id, p.title, p.total, p.sender_id, p.open_at, p.expires_at, p.refunded_at is not null as closed, p.expires_at <= now() as late, p.paused is not null as paused, p.currency, ${pointsCols(sql)}, r.referee_id, r.n, r.params, r.site, r.fails, v.decl, encode(sha256(convert_to(v.source, 'UTF8')), 'hex') as fp,
-        (select coalesce(sum(amount), 0)::bigint from shares where packet_id = p.id and taker_id is null) - (select coalesce(sum(pending), 0)::bigint from players where packet_id = p.id and settled_at is null) as unclaimed
+        (select coalesce(sum(amount), 0)::bigint from shares where packet_id = p.id and taker_id is null) - (select coalesce(sum(pending), 0)::bigint from players where packet_id = p.id and settled_at is null) as unclaimed, p.page_stopped_at is not null as page_stopped
       from packets p join riddles r on r.packet_id = p.id join referee_versions v on v.referee_id = r.referee_id and v.n = r.n left join points pt on pt.id = p.points_id where p.code = ${code}`;
     return r ? { r, raises: await raisesOf(sql, r.id) } : null;
   });
@@ -124,7 +125,7 @@ app.get('/api/hongbao/:code', withDb, async (c) => {
     id: code, title: r.title, status: r.closed || r.late ? 'ended' : 'active', paused: r.paused || r.fails >= MAX_FAILS, sender: String(r.sender_id), judge: { id: r.referee_id, version: r.n }, fingerprint: r.fp,
     params: { ...all.shown, ...(r.closed ? all.later : {}) }, unit: about?.unit ?? '雨额', step: stepText(k), points: about && { name: about.name, unit: about.unit, host: about.host },
     pool: show(r.total), raised: show(raises.raised), raises: decl.raise ? raises.list.map((y) => ({ n: y.n, username: y.username, amount: show(y.amount), units: y.amount / k, at: y.at })).reverse() : null,
-    unclaimed: show(Math.max(0, Number(r.unclaimed))), units: { pool: Number(r.total) / k, raised: raises.raised / k, unclaimed: Math.max(0, Number(r.unclaimed)) / k }, openedAt: r.open_at, deadlineAt: r.expires_at, page: r.site, scope: null,
+    unclaimed: show(Math.max(0, Number(r.unclaimed))), units: { pool: Number(r.total) / k, raised: raises.raised / k, unclaimed: Math.max(0, Number(r.unclaimed)) / k }, openedAt: r.open_at, deadlineAt: r.expires_at, page: r.page_stopped ? null : r.site, scope: null,
   }, 200, head);
 });
 app.use('/api/hb/*', withDb);
@@ -397,7 +398,7 @@ function parseBody(raw: string): object {
   try { const b = JSON.parse(raw); return b && typeof b === 'object' && !Array.isArray(b) ? b : {}; } catch { return {}; }
 }
 class HttpError extends Error {
-  constructor(public status: 400 | 401 | 403 | 404 | 409 | 502, public code: string) { super(code); }
+  constructor(public status: 400 | 401 | 403 | 404 | 409 | 429 | 502, public code: string) { super(code); }
 }
 app.onError((e, c) => {
   if (e instanceof HttpError) return isPage(c) ? oops(c, e.status, e.status === 502 ? 'connect' : 'page') : c.json({ error: e.code }, e.status);
@@ -1093,13 +1094,16 @@ const inviteView = (c: C, x: { code: string }) => { const { code, ...v } = x; re
 const levels = (c: C) => memo(c).get('flags', 60_000, () => flagsOf(c.get('sql')));
 const needFlag = async (c: C, f: Flag) => { if (!has(await levels(c), f, (await cardOf(c.get('sql'), needUser(c))).tier)) throw new HttpError(403, 'not_yet'); };
 /** 封面 and the end of the link, which any kind of 红包 may have. Nothing is there that was not asked for, so the same request from before is still the same. */
-async function dressOf(c: C, b: Record<string, unknown>): Promise<{ cover?: string; link?: string }> {
+async function dressOf(c: C, b: Record<string, unknown>): Promise<{ cover?: string; link?: string; page?: Page }> {
   const cover = b.cover == null || b.cover === 'red' ? null : b.cover, link = b.link == null || b.link === '' ? null : b.link;
-  if (cover === null && link === null) return {};
+  // null is one's word too: not even the page that the 判定器 brings. true: that one.
+  const page: Page | null = b.page === undefined ? null : { url: b.page === true && b.trial ? undefined : b.page === null || b.page === '' ? null : readPage(b.page, c.env.APP_ORIGIN), auto: b.pageAuto === true };
+  if (cover === null && link === null && !page) return {};
+  if (page && b.page && page.url === null) throw new HttpError(400, 'bad_page');
   if ((cover !== null && typeof cover !== 'string') || (link !== null && (typeof link !== 'string' || !/^[a-z0-9]{4,16}$/.test(link) || ['open', 'ready', 'fill', 'try'].includes(link)))) throw new HttpError(400, 'bad_input');
   const { tier } = await cardOf(c.get('sql'), needUser(c)), on = await levels(c);
-  if ((cover !== null && !(has(on, 'cover', tier) && mayWear(COVERS, cover, tier))) || (link !== null && !has(on, 'link', tier))) throw new HttpError(403, 'not_yours');
-  return { ...(cover !== null ? { cover } : {}), ...(link !== null ? { link } : {}) };
+  if ((cover !== null && !(has(on, 'cover', tier) && mayWear(COVERS, cover, tier))) || (link !== null && !has(on, 'link', tier)) || (page?.url && !has(on, 'page', tier) && !(b.trial && (await c.get('sql')`select 1 from trials where id::text = ${String(b.trial)} and about::json -> 'decl' ->> 'page' = ${page.url}`).length))) throw new HttpError(403, 'not_yours');
+  return { ...(cover !== null ? { cover } : {}), ...(link !== null ? { link } : {}), ...(page ? { page } : {}) };
 }
 const taken = (e: unknown): never => { if (e instanceof LinkTaken) throw new HttpError(409, 'link'); throw e; };
 const minutesOf = (v: unknown) => (Number.isInteger(v) && (v as number) >= 1 && (v as number) <= YEAR ? (v as number) : null);
@@ -1819,16 +1823,34 @@ app.on('POST', ['/api/riddles/:code/raise', '/api/packets/:code/raise'], async (
   }
   return c.json({ total: formatAmount(r.total) });
 });
-/** 认人: the page that comes with a 判定器 asks who is looking, and they have said yes. For the site of that page only. */
-app.post('/api/riddles/:code/identity', async (c) => {
-  const uid = needPage(c), sql = c.get('sql'), code = c.req.param('code'), b = (await body(c)) as { nonce?: unknown };
+/** 认人: the page beside a 红包 asks who is looking, and they have said yes. For the site of that page only. */
+app.on('POST', ['/api/riddles/:code/identity', '/api/packets/:code/identity'], async (c: C) => {
+  const uid = needPage(c), sql = c.get('sql'), code = c.req.param('code') ?? '', b = (await body(c)) as { nonce?: unknown };
   if (b.nonce != null && (typeof b.nonce !== 'string' || !/^[A-Za-z0-9\-_.~]{8,128}$/.test(b.nonce))) throw new HttpError(400, 'bad_input');
-  const [r] = await sql`select r.site, r.referee_id, r.n, p.sender_id, u.username, u.name, u.avatar, u.trust_level from riddles r join packets p on p.id = r.packet_id, users u where p.code = ${code} and u.id = ${uid}`;
+  const [r] = await sql`select case when p.page_stopped_at is null then coalesce(p.page_url, r.site) end as site, r.referee_id, r.n, p.sender_id, u.username, u.name, u.avatar, u.trust_level from packets p left join riddles r on r.packet_id = p.id cross join users u where p.code = ${code} and u.id = ${uid}`;
   if (!r) throw new HttpError(404, 'missing');
   if (!r.site) throw new HttpError(409, 'unavailable');
   const pic = r.avatar ? String(r.avatar).replace('{size}', '96') : null, user = { id: String(uid), username: r.username, name: r.name || r.username, level: r.trust_level, avatar: pic && pic.startsWith('/') ? `https://linux.do${pic}` : pic };
-  const { id, ...who } = user, t = await signFor(c.env.SESSION_SECRET, { iss: c.env.APP_ORIGIN, aud: new URL(r.site).origin, sub: id, ...who, hongbao: code, sender: String(r.sender_id), judge: r.referee_id, judgeVersion: r.n, ...(b.nonce ? { nonce: b.nonce } : {}) }, 600);
+  const { id, ...who } = user, t = await signFor(c.env.SESSION_SECRET, { iss: c.env.APP_ORIGIN, aud: new URL(r.site).origin, sub: id, ...who, hongbao: code, sender: String(r.sender_id), ...(r.referee_id ? { judge: r.referee_id, judgeVersion: r.n } : {}), ...(b.nonce ? { nonce: b.nonce } : {}) }, 600);
   return c.json({ token: t.token, expiresAt: new Date(t.expires).toISOString(), user });
+});
+
+/** Would that site let itself be shown here? For the form. */
+app.get('/api/page/check', async (c) => {
+  const uid = needPage(c), url = readPage(c.req.query('url'), c.env.APP_ORIGIN);
+  if (!url) throw new HttpError(400, 'bad_page');
+  if (!mayAsk(uid)) throw new HttpError(429, 'slow');
+  return c.json({ url, shows: await lookAt(url, c.env.APP_ORIGIN) });
+});
+/** The 站长 takes somebody's page away from their 红包, or gives it back. */
+app.post('/api/admin/pages/:code', async (c) => {
+  needAdmin(c);
+  const code = c.req.param('code'), b = (await body(c)) as { stop?: unknown };
+  if (typeof b.stop !== 'boolean') throw new HttpError(400, 'bad_input');
+  const r = await c.get('sql')`update packets p set page_stopped_at = case when ${b.stop} then now() end where code = ${code} and (page_url is not null or exists (select 1 from riddles where packet_id = p.id)) returning id`;
+  if (!r.length) throw new HttpError(404, 'missing');
+  c.executionCtx.waitUntil(c.env.ROOM.get(c.env.ROOM.idFromName(code)).publish({ raised: true }).catch(() => {}));
+  return c.json({ stopped: b.stop });
 });
 
 // ---------- 三方积分 ----------
@@ -1950,7 +1972,7 @@ app.post('/api/packets/:code/passwords', async (c) => {
 const packetOf = (c: C, code: string) => memo(c).get(`pkt:${code}`, 4000, async () => {
   const sql = c.get('sql');
   const [p] = await sql`
-    select p.id, p.code, p.kind, p.title, p.total, p.count, p.public, p.open_at, p.expires_at, p.refunded_at, p.currency, ${pointsCols(sql)}, p.paused, p.rule, p.spread, p.min_level, p.tokens_ok, p.cover, to_json(p.checks) as checks, p.open_raise, (select min(amount) from shares where packet_id = p.id) as least,
+    select p.id, p.code, p.kind, p.title, p.total, p.count, p.public, p.open_at, p.expires_at, p.refunded_at, p.currency, ${pointsCols(sql)}, p.paused, p.rule, p.spread, p.min_level, p.tokens_ok, p.cover, to_json(p.checks) as checks, p.open_raise, coalesce(p.page_url, (select site from riddles where packet_id = p.id)) as page_url, p.page_auto, p.page_stopped_at is not null as page_stopped, (select min(amount) from shares where packet_id = p.id) as least,
       (select count(*)::int from payouts where packet_id = p.id and status in ('pending', 'failed')) as unpaid,
       p.passwords is not null as has_password, coalesce(cardinality(p.passwords), 0) as pw_count, p.hint, p.sender_id,
       u.username as sender, u.name as sender_name, u.avatar as sender_avatar,
@@ -1995,6 +2017,8 @@ app.get('/api/packets/:code', async (c) => {
     takers: takers.map((t) => ({ username: t.username, avatar: t.avatar, amount: show(t.amount), at: t.taken_at, token: t.token })),
     // 加注 (raise.ts); a 判定器 tells of its own. `each`: what one more share of a 均分 costs.
     raise: p.kind === 'riddle' ? null : { on: !over && (own || (p.open_raise && p.currency === 'drip' && !p.blocked)), everyone: p.open_raise && p.currency === 'drip', each: p.kind === 'equal' && p.least !== null ? show(p.least) : null },
+    /** 附带网页. `auto` null: as its 判定器 says. Stopped by the 站长 it is shown to nobody. */
+    page: p.page_stopped || !p.page_url ? null : { url: p.page_url, auto: p.page_auto }, pageStopped: p.page_stopped,
     raised: show(raises.raised), raises: raises.list.map((x) => ({ ...x, amount: show(x.amount) })),
     /** 拼手气: the seals of its seeds (draw.ts). */
     seals: seals.map((x) => ({ n: x.n, seal: x.seal })),
@@ -2180,9 +2204,9 @@ app.post('/api/human/:code', async (c) => {
 
 // Lists for the home search box: the 红包 of a forum topic, or the live 红包 behind a 口令.
 const listCols = (sql: postgres.Sql) => sql`
-  p.code, p.currency, p.kind, p.cover, p.title, p.total, p.count, p.open_at, p.min_level, p.tokens_ok, p.passwords is not null as has_password, u.username as sender, u.avatar, (select unit from points where id = p.points_id) as unit, (select step from points where id = p.points_id) as step,
+  p.code, p.currency, p.kind, p.cover, p.title, p.total, p.count, p.open_at, p.min_level, p.tokens_ok, p.passwords is not null as has_password, p.page_stopped_at is null and (p.page_url is not null or exists (select 1 from riddles r join referee_versions v on v.referee_id = r.referee_id and v.n = r.n where r.packet_id = p.id and (r.site is not null or v.page <> ''))) as has_page, u.username as sender, u.avatar, (select unit from points where id = p.points_id) as unit, (select step from points where id = p.points_id) as step,
   (select count(*)::int from shares where packet_id = p.id and taker_id is null) as left, case when p.kind = 'riddle' then (select sum(amount)::bigint from shares where packet_id = p.id and taker_id is null) end as pool`;
-const listItem = (r: any) => ({ code: r.code, currency: r.currency, ...(r.currency === 'points' ? { unit: r.unit } : {}), kind: r.kind, cover: r.cover, title: r.title, total: shownAmount(r.total, r), count: r.count, left: r.left, ...(r.kind === 'riddle' ? { pool: shownAmount(r.pool ?? 0, r) } : {}), openAt: r.open_at, sender: r.sender, avatar: r.avatar, hasPassword: r.has_password, minLevel: r.min_level, tokensOk: r.tokens_ok });
+const listItem = (r: any) => ({ code: r.code, currency: r.currency, ...(r.currency === 'points' ? { unit: r.unit } : {}), kind: r.kind, cover: r.cover, title: r.title, total: shownAmount(r.total, r), count: r.count, left: r.left, ...(r.kind === 'riddle' ? { pool: shownAmount(r.pool ?? 0, r) } : {}), openAt: r.open_at, sender: r.sender, avatar: r.avatar, hasPassword: r.has_password, minLevel: r.min_level, tokensOk: r.tokens_ok, ...(r.has_page ? { page: true } : {}) });
 
 app.get('/api/topic/:id', async (c) => {
   const id = Number(c.req.param('id'));

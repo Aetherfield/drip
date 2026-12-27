@@ -6,7 +6,7 @@
   import { api } from './api';
   import { refreshMe } from './state.svelte';
   type Level = 'off' | 'max' | 'pro' | 'all';
-  const NAME: Record<string, [string, string]> = { write: [t('写判定器'), t('关掉以后，写好的照常能用')], riddle: [t('用判定器发红包'), t('关掉以后，已经发出去的照常能玩')], contest: [t('发比代码'), t('关掉以后，已经发出去的照常能玩')], cover: [t('选红包封面'), t('石墨要 Pro，彩雨要 Max')], link: [t('自己起红包链接'), ''], face: [t('换卡面'), t('至少要 Pro')] };
+  const NAME: Record<string, [string, string]> = { page: [t('附带网页'), t('关掉以后，已经发出去的照常有')], write: [t('写判定器'), t('关掉以后，写好的照常能用')], riddle: [t('用判定器发红包'), t('关掉以后，已经发出去的照常能玩')], contest: [t('发比代码'), t('关掉以后，已经发出去的照常能玩')], cover: [t('选红包封面'), t('石墨要 Pro，彩雨要 Max')], link: [t('自己起红包链接'), ''], face: [t('换卡面'), t('至少要 Pro')] };
   let on = $state<Record<string, Level> | null>(null), msg = $state('');
   onMount(async () => { try { on = (await api<{ items: Record<string, Level> }>('/admin/flags')).items; } catch { msg = t('没连上，刷新再试'); } });
   async function set(name: string, level: Level) { try { on = (await api<{ items: Record<string, Level> }>('/admin/flags', { body: { name, level } })).items; msg = ''; refreshMe(); } catch { msg = t('没成功，再试一次'); } }

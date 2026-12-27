@@ -120,8 +120,8 @@ export const bomb = (): Riddle => riddle({ page: bombPage, note: '1 到最大里
 const guess = (a: string) => { const x = Number(a); return !Number.isInteger(x) ? { ok: false, say: '请输入 1 到 1000 之间的整数' } : x === 527 ? { ok: true, say: '猜中了！' } : { ok: false, say: `${x > 527 ? '大了' : '小了'}，还能猜 7 次` }; };
 export type World = ReturnType<typeof fresh>;
 export const fresh = () => ({
-  user: { user: me, balance: '67.94', canMint: false, isAdmin: false, owed: null, held: null, notices: [], claims: [], disputes: 0, letters: 'on', card: { number: '025438176042', tier: 'drip', given: 'drip', greeted: true, cvv: true, locked: null, inviter: null, since: '2026-12-22T04:00:00Z' }, features: ['cover'] } as Me,
-  riddle: riddle(), flags: { write: 'max', riddle: 'pro', contest: 'max', cover: 'all', link: 'pro', face: 'pro' } as Record<string, string>, trial: null as unknown, referees: REFEREES(),
+  user: { user: me, balance: '67.94', canMint: false, isAdmin: false, owed: null, held: null, notices: [], claims: [], disputes: 0, letters: 'on', card: { number: '025438176042', tier: 'drip', given: 'drip', greeted: true, cvv: true, locked: null, inviter: null, since: '2026-12-22T04:00:00Z' }, features: ['cover', 'page'] } as Me,
+  riddle: riddle(), flags: { write: 'max', riddle: 'pro', contest: 'max', cover: 'all', link: 'pro', face: 'pro', page: 'all' } as Record<string, string>, trial: null as unknown, referees: REFEREES(),
   points: { items: [{ id: 'star', name: '星星', unit: '星星', step: '1', url: 'https://stars.example.com/hb', on: true, used: 4, tested: ['错的密钥要被认出来', '查余额', '没发过的单查不到', '发一个最小单位', '同一单再发，不会转两次'].map((name) => ({ name, ok: true, said: '' })), testedAt: ago(900) }] },
   cvv: '306184', invites: [] as Invite[], invited: { look: 'pro' as Look, by: 'lan_tian', stand: 'ok' as string | null },
   staff: { items: [{ id: 1, username: me.username, avatar: me.avatar, owner: true, me: true, since: null as string | null, by: null as string | null }, { id: 5, username: dou.username, avatar: dou.avatar, owner: false, me: false, since: ago(2900), by: me.username }],
@@ -210,6 +210,7 @@ const RULES: Rule[] = [
   ['POST', /^\/packets\/\w+\/close$/, (w) => { w.packet!.over = true; w.user.balance = add(w.user.balance, 9.4); return { balance: w.user.balance }; }],
   ['POST', /^\/packets\/\w+\/passwords$/, (w, _, b) => ({ count: (w.packet!.passwordCount = (w.packet!.passwordCount ?? 0) + b.passwords.length) })],
   ['GET', /^\/packets\/\w+\/proof$/, async (w) => { const over = w.packet!.over || !w.packet!.left, all = [await batch(0, 1200, 4), await batch(1, 800, 2)]; return { id: PROOF, rule: 'double', spread: null, batches: all.map((b) => (over ? b : { ...b, seed: null, shares: null })) }; }],
+  ['GET', /^\/page\/check/, (_, m) => ({ url: '', shows: m.input.includes('no.example') ? 'no' : 'yes' })], ['POST', /^\/admin\/pages\/\w+$/, (w, _, b) => { w.packet!.pageStopped = b.stop; return { stopped: b.stop }; }],
   ['GET', /^\/rank/, (w) => w.rank], ['POST', /^\/rank$/, (w, _, b) => { w.rank = { ...w.rank, hidden: b.hidden }; return { hidden: b.hidden }; }],
   ['POST', /^\/packets\/\w+\/resume$/, (w) => { Object.assign(w.packet!, { paused: false, pausedWhy: null, unpaid: 0 }); return { paused: null, unpaid: 0, tried: 1 }; }],
   ['POST', /^\/packets$/, (w, _, b) => {

@@ -101,15 +101,27 @@ const KNOWN: [string, string][] = [
   ['Dancing Script', ''], ['Caveat', ''], ['Pacifico', ''], ['Great Vibes', ''], ['Coming Soon', ''], ['LXGW WenKai', '霞鹜文楷'], ['Ma Shan Zheng', '马善政'],
 ];
 export type Font = { font: string; name: string };
-export function fontsHere(): Font[] {
-  const c = sheet(1, 1).getContext('2d')!, S = 'mmmWWWlli@&gjQ', w = (f: string) => { c.font = f; return c.measureText(S).width; };
+/** Which of these are installed. */
+function there(names: string[]): boolean[] {
+  const c = sheet(1, 1).getContext('2d')!, S = 'mmmWWWlli@&gjQ永', w = (f: string) => { c.font = f; return c.measureText(S).width; };
   const base = ['monospace', 'serif', 'sans-serif'], plain = base.map((b) => w(`72px ${b}`));
-  return KNOWN.filter(([f]) => base.some((b, i) => w(`72px "${f}", ${b}`) !== plain[i])).map(([font, zh]) => ({ font, name: zh || font }));
+  return names.map((f) => base.some((b, i) => w(`72px "${f.replace(/["\\]/g, '')}", ${b}`) !== plain[i]));
+}
+export function fontsHere(): Font[] { const on = there(KNOWN.map(([f]) => f)); return KNOWN.filter((_, i) => on[i]).map(([font, zh]) => ({ font, name: zh || font })); }
+/** One whose name somebody knows: no permission is needed for that. */
+export const isHere = (name: string) => there([name])[0];
+/** One in a file, for as long as this page is open. What is signed with it is kept as a picture. */
+export async function fromFile(f: File): Promise<Font> {
+  const font = `drip-file-${f.name.replace(/\.[^.]*$/, '').replace(/["\\]/g, '')}`;
+  document.fonts.add(await new FontFace(font, await f.arrayBuffer()).load());
+  return { font, name: font.slice(10) };
 }
 type Local = { family: string };
 const ask = (globalThis as { queryLocalFonts?: () => Promise<Local[]> }).queryLocalFonts;
 /** Chrome and Edge on a computer tell all of them, once allowed. */
 export const canAsk = !!ask;
+/** What stands in the way. The browser throws nothing when it is not allowed: it answers with an empty list. */
+export async function fontsMay(): Promise<'granted' | 'denied' | 'prompt' | 'unknown'> { try { return (await navigator.permissions.query({ name: 'local-fonts' as PermissionName })).state; } catch { return 'unknown'; } }
 export async function allFonts(): Promise<Font[]> { return [...new Set((await ask!.call(globalThis)).map((f) => f.family))].sort((a, b) => a.localeCompare(b)).map((font) => ({ font, name: font })); }
 
 // ---------- the first signatures, kept as lines ----------

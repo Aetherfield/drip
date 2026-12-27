@@ -1,6 +1,8 @@
 <script lang="ts">
   import { t } from './i18n.svelte';
   import type * as Md from './md';
+  import Icon from './Icon.svelte';
+  import { flip, page } from './page.svelte';
   type T = Md.T;
   let { text }: { text: string } = $props();
   // Only the pages that show Markdown load the parser. Until it is there the words stand as they were typed.
@@ -25,6 +27,7 @@
   {:else if x.type === 'blockquote'}<blockquote>{@render kids(x, d)}</blockquote>
   {:else if x.type === 'list'}<svelte:element this={x.ordered ? 'ol' : 'ul'} start={x.ordered && x.start !== 1 ? x.start : undefined}>{#each x.items as i}<li class={{ task: i.task }}>{#if i.task}<span class="box" aria-hidden="true">{i.checked ? '☑' : '☐'}</span>{/if}{@render kids(i, d)}</li>{/each}</svelte:element>
   {:else if x.type === 'table'}<div class="wide"><table><thead><tr>{#each x.header as h, i}<th style:text-align={x.align[i]}>{@render kids(h, d)}</th>{/each}</tr></thead><tbody>{#each x.rows as r}<tr>{#each r as h, i}<td style:text-align={x.align[i]}>{@render kids(h, d)}</td>{/each}</tr>{/each}</tbody></table></div>
+  {:else if x.type === 'link' && m!.toPage(x.href)}{#if page.here}<button type="button" class="to" onclick={() => flip.to(true)}><Icon icon="globe" size={14} />{@render kids(x, d)}</button>{:else}{@render kids(x, d)}{/if}
   {:else if x.type === 'link'}{const u = $derived(m!.link(x.href))}{#if u}<a href={u} target="_blank" rel="noopener noreferrer nofollow">{@render kids(x, d)}</a>{:else}{@render kids(x, d)}{/if}
   {:else if x.type === 'image'}{const u = $derived(m!.picture(x.href))}{#if u && !broken[u]}<img src={u} alt={x.text} title={x.title} loading="lazy" decoding="async" referrerpolicy="no-referrer" onerror={() => (broken[u] = true)} />{:else}<span class="lost">{t('图片没加载出来')}{x.text ? ` · ${x.text}` : ''}</span>{/if}
   {:else if x.type === 'text'}{@render kids(x, d)}
@@ -52,6 +55,7 @@
   blockquote { padding-left: 12px; border-left: 3px solid var(--label3); color: var(--label2); }
   hr { margin: 18px 0; border: 0; border-top: 0.5px solid var(--sep); }
   a { color: var(--blue); }
+  .to { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; padding: 0 12px; border-radius: 16px; font-size: 15px; font-weight: 600; vertical-align: middle; background: var(--fill); }
   img { display: inline-block; vertical-align: middle; max-width: 100%; max-height: 70vh; border-radius: 10px; }
   .lost { display: inline-block; padding: 6px 12px; border-radius: 10px; font-size: 14px; color: var(--label2); background: var(--fill); }
   .wide { overflow-x: auto; }

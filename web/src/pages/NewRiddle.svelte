@@ -23,7 +23,9 @@
 
   let r = $state<RefereePage | null>(null), form = $state<Form>({}), choices = $state<{ name: string; items: Referee[] }[] | null>(null), up = $state<boolean | null>(null), lost = $state('');
   let title = $state(''), note = $state(''), total = $state('10'), ttl = $state<'1' | '6' | '24' | '72' | '168'>('24'), level = $state<'0' | '1' | '2' | '3'>('0'), pub = $state(true), topic = $state(''), cover = $state<Cover>('red'), link = $state(''), linkBad = $state('');
-  let currency = $state('drip'), coin = $state<Points | null>(null), everyone = $state(false);
+  let currency = $state('drip'), coin = $state<Points | null>(null), everyone = $state(false), page = $state(''), pageAuto = $state(false);
+  /** Its page has no address that can be shown: the HTML is with us, or it follows from the form. */
+  const brings = $derived(!!r && typeof r.decl.page !== 'string' && (!!r.decl.page || r.page));
   const k = $derived(coin?.step ?? 1), word = $derived(coin?.unit ?? '');
   const show = (n: number) => (coin ? `${inPoints(n, coin.step)} ${coin.unit}` : money(n));
   let noted = false;
@@ -32,7 +34,8 @@
     lost = ''; currency = 'drip';
     try {
       const x = await api<RefereePage>(`/referees/${id}`), k = x.decl.rules, d = k?.deadline, h = d ? d.value * ({ minutes: 1 / 60, hours: 1, days: 24 })[d.unit] : 24;
-      r = x; form = formOf(x.decl.params); title = k?.title ?? x.name; if (!noted) note = (k?.note ?? '').replace(/^\[[^\]]*\]\(#附带网页\)\s*/, '');
+      r = x; form = formOf(x.decl.params); title = k?.title ?? x.name; if (!noted) note = k?.note ?? '';
+      page = typeof x.decl.page === 'string' ? x.decl.page : ''; pageAuto = k?.pageAutoOpen ?? (!x.decl.page && x.page);
       if (k?.total?.default) total = money(k.total.default); else if (k?.total?.min && toCents(total) < k.total.min) total = money(k.total.min);
       ttl = String(HOURS.find((y) => y >= h) ?? 168) as typeof ttl;
       got = null; tried = null;
@@ -74,7 +77,7 @@
   async function submit() {
     if (problem || busy || !body) return;
     busy = sending = true; err = ''; turn++;
-    const rest = { title: body.title, note, total: body.total, ttlHours: Number(ttl), minLevel: Number(level), public: pub, topicId, cover, link, raise: everyone && !!r?.decl.raise && !coin, ...(coin ? { currency: 'points', points: coin.id } : {}) }, now = JSON.stringify([body, rest]);
+    const rest = { title: body.title, note, total: body.total, ttlHours: Number(ttl), minLevel: Number(level), public: pub, topicId, cover, link, page: page.trim() || (brings ? true : null), pageAuto, raise: everyone && !!r?.decl.raise && !coin, ...(coin ? { currency: 'points', points: coin.id } : {}) }, now = JSON.stringify([body, rest]);
     try {
       // The same again after a lost answer is the same 红包.
       if (now !== last.form) {
@@ -124,7 +127,7 @@
       <textarea rows="4" bind:value={note} oninput={() => (noted = true)} maxlength="2000" aria-label={t('说明')} placeholder={t('告诉大家怎么玩，可以不写。能用 Markdown')}></textarea>
     </div>
     <div class="group">
-      <Dress bind:cover bind:link bind:problem={linkBad} />
+      <Dress bind:cover bind:link bind:problem={linkBad} bind:page bind:pageAuto {brings} />
       <label class="row"><Tile icon="grid" tint="#5e5ce6" /><span class="grow">{t('出现在广场')}</span><input type="checkbox" class="switch" bind:checked={pub} /></label>
       <div class="row"><Tile icon="lock" tint="#30b0c7" /><span class="k">{t('谁能参加')}</span><Menu label={t('谁能参加')} bind:value={level} options={[['0', t('所有人')], ['1', t('{0} 级以上', 1)], ['2', t('{0} 级以上', 2)], ['3', t('{0} 级以上', 3)]]} /></div>
       <div class="row"><Tile icon="back" tint="#af52de" /><span class="k">{t('多久后结束')}</span><Menu label={t('多久后结束')} bind:value={ttl} options={[['1', t('1 小时')], ['6', t('6 小时')], ['24', t('1 天')], ['72', t('3 天')], ['168', t('7 天')]]} /></div>

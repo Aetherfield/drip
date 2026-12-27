@@ -12,6 +12,8 @@ export const plain = (s: string) => s.replace(/&(?:#(\d{1,7})|#x([\da-f]{1,6})|(
 export function link(href: string): string | null {
   try { const u = new URL(plain(href)); return u.protocol === 'https:' || u.protocol === 'http:' ? u.href : null; } catch { return null; }
 }
+/** [words](#附带网页): a button that opens the page beside the 红包. */
+export function toPage(href: string): boolean { try { return decodeURIComponent(href) === '#附带网页'; } catch { return false; } }
 /** Pictures come from elsewhere. One from this site would be a request in the reader's name. */
 export function picture(href: string): string | null {
   try { const u = new URL(plain(href)); return u.protocol === 'https:' && u.hostname !== location.hostname && !u.username ? u.href : null; } catch { return null; }

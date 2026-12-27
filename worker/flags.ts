@@ -4,7 +4,7 @@ import type { Tier } from './cards.ts';
 
 export type Level = 'off' | 'max' | 'pro' | 'all';
 /** And who has them if nobody has said otherwise. */
-export const FLAGS = { write: 'max', riddle: 'pro', contest: 'max', cover: 'all', link: 'pro', face: 'pro' } as const satisfies Record<string, Level>;
+export const FLAGS = { write: 'max', riddle: 'pro', contest: 'max', cover: 'all', link: 'pro', face: 'pro', page: 'all' } as const satisfies Record<string, Level>;
 export type Flag = keyof typeof FLAGS;
 const NEEDS: Record<Level, number> = { all: 0, pro: 1, max: 2, off: 9 }, HAS: Record<Tier, number> = { drip: 0, pro: 1, max: 2 };
 export const isFlag = (x: unknown): x is Flag => typeof x === 'string' && Object.hasOwn(FLAGS, x);

@@ -25,6 +25,7 @@
   import Invited from './pages/Invited.svelte';
   import Oops from './lib/Oops.svelte';
   import Water from './lib/Water.svelte';
+  import Attached from './lib/Attached.svelte';
   import UserMenu from './lib/UserMenu.svelte';
 
   onMount(refreshMe);
@@ -112,6 +113,8 @@
 {:else}
   <Oops oops={{ kind: 'page' }} />
 {/if}
+
+<Attached />
 
 {#if pointer.on && pointer.possible && !pointer.away}<Pointer />{/if}
 

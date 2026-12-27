@@ -1,4 +1,4 @@
-// Drip 红包页给「判定器自己的页面」用的 hb，写法跟 lafish 红包站的 SDK 一样（kit/page/hb.d.ts）。
+// Drip 红包页给「附带网页」用的 hb，写法跟 lafish 红包站的 SDK 一样（kit/page/hb.d.ts）。
 // 页面放在自己的网站上时：<script src="https://drip.abnt.it/sdk/v1.js"></script>
 // Calls go out as { hb: n, call, args } and come back as { hb: n, value }; what changes comes as { on, value }.
 (() => {
@@ -23,8 +23,5 @@
     identity: async (o) => { const s = o?.nonce; if (s !== undefined && (typeof s !== 'string' || !/^[A-Za-z0-9\-_.~]{8,128}$/.test(s))) throw new TypeError('nonce 要是 8 到 128 个字母、数字或 -_.~'); return call('identity', s ?? null); },
   });
   if (alone) return;
-  const tall = () => parent.postMessage({ height: Math.ceil(document.documentElement.getBoundingClientRect().height) }, '*');
-  const watch = () => { new ResizeObserver(tall).observe(document.documentElement); tall(); };
-  document.readyState === 'loading' ? addEventListener('DOMContentLoaded', watch) : watch();
   parent.postMessage({ hb: 0, call: 'start', args: [] }, '*');
 })();

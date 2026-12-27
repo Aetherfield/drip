@@ -27,7 +27,7 @@
   type What = 'packet' | 'riddle' | 'contest';
   const kinds = $derived([['packet', t('红包')], ...(session.me?.features?.includes('riddle') ? [['riddle', t('判定器')]] : []), ...(session.me?.features?.includes('contest') ? [['contest', t('比代码')]] : [])] as [What, string][]);
   let what = $state<What>(untrack(() => referee) ? 'riddle' : 'packet');
-  let cover = $state<Cover>('red'), link = $state(''), linkBad = $state('');
+  let cover = $state<Cover>('red'), link = $state(''), linkBad = $state(''), page = $state(''), pageAuto = $state(false);
 
   let currency = $state('drip'), coin = $state<Points | null>(null);
   /** Paid by an account elsewhere: nothing is taken here. */
@@ -102,7 +102,7 @@
       const body = {
           currency: coin ? 'points' : currency, ...(coin ? { points: coin.id } : {}), kind, rule, spread, total: f(cents), count, title: title.trim() || WISH, public: pub,
           passwords: pwOn ? pws : [], hint: pwOn ? hint.trim() : '', ttlHours: Number(ttl), topicId, openAt: timeOn && openAt ? new Date(openAt).toISOString() : null,
-          minLevel: Number(level), tokensOk, ...(everyone ? {} : { raise: false }), checks, cover, link,
+          minLevel: Number(level), tokensOk, ...(everyone ? {} : { raise: false }), ...(page.trim() ? { page: page.trim(), pageAuto } : {}), checks, cover, link,
       };
       const form = JSON.stringify(body);
       if (form !== last.form) last = { form, id: crypto.randomUUID() };
@@ -156,7 +156,7 @@
       </div>
 
       <div class="group">
-        <Dress bind:cover bind:link bind:problem={linkBad} />
+        <Dress bind:cover bind:link bind:problem={linkBad} bind:page bind:pageAuto />
         <label class="row"><Tile icon="grid" tint="#5e5ce6" /><span class="k grow">{t('出现在广场')}</span><input type="checkbox" class="switch" bind:checked={pub} /></label>
         <label class="row"><Tile icon="key" tint="#ff375f" /><span class="k grow">{t('口令')}{#if pwOn}<span class="footnote sub">{t('几个口令开同一个红包，每人只能抢一次。粘贴多行会拆开')}</span>{/if}</span><input type="checkbox" class="switch" bind:checked={pwOn} /></label>
         {#if pwOn}<div transition:slide={unfold()}>

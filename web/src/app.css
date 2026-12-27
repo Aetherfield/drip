@@ -176,6 +176,16 @@ a.row::after { content: ''; flex: none; width: 8px; height: 14px; margin-left: -
   .col:not(.tail) > .section-head:first-child { margin-top: 4px; }
 }
 @media (min-width: 880px) and (min-height: 780px) { .cols > .stay { position: sticky; top: 88px; } }
+/* 附带网页 (Attached.svelte): its window stands to the right, so everything here goes under one another in what is left. */
+[data-side] .page.split:has(.cols) { width: var(--side-m); max-width: none; margin: 0 0 0 var(--side-x); padding-inline: 0; }
+[data-side] .page.split .cols:has(> .col ~ .col > *) { display: block; }
+[data-side] .page.split .cols > .col { display: block; position: static; }
+[data-side] .page.split .col + .col { margin-top: 20px; }
+@media (max-width: 1290px) { [data-dock] .page { padding-right: 88px; } }
+@media (max-width: 899px), (max-height: 559px) { [data-peek] .page { padding-bottom: calc(96px + env(safe-area-inset-bottom)); } }
+::view-transition-group(beside) { animation-duration: 0.46s; animation-timing-function: cubic-bezier(0.2, 0.9, 0.25, 1); }
+::view-transition-new(beside):only-child { animation: 0.46s cubic-bezier(0.2, 0.9, 0.25, 1) both beside-in; } ::view-transition-old(beside):only-child { animation: 0.32s cubic-bezier(0.5, 0, 0.8, 0.4) both beside-out; }
+@keyframes beside-in { from { opacity: 0; transform: translateX(60px); } } @keyframes beside-out { to { opacity: 0; transform: translateX(60px); } }
 @media (max-height: 480px) { .page { padding-top: 76px; } }
 /* Room for the line that says the site is on its spare connection (App.svelte). */
 [data-spare] .page { padding-top: 124px; }

@@ -1917,3 +1917,26 @@ test('排行榜: what changed hands, by whoever put it in', { skip: !sql }, asyn
   assert.equal((await of()).got[y], undefined); await db`update payouts set status = 'done' where id = ${g.payout}`; assert.deepEqual((await of()).got[y], [4_00, 1]); assert.deepEqual((await of()).sent[S], [19_00, 2]);
   await ban(db, S, 't'); assert.equal((await of()).sent[S], undefined);
 });
+
+test('附带网页: which addresses, what a site says to being framed, and what each 红包 ends up with', { skip: !sql }, async () => {
+  const { readPage, framable, lookAt, mayAsk } = await import('../worker/page.ts'), O = 'https://drip.test', h = (x: Record<string, string>) => new Headers(x);
+  assert.equal(readPage(' https://Game.example.com/a?b=1#c ', O), 'https://game.example.com/a?b=1#c');
+  for (const bad of ['http://a.com', 'https://a.com:8443/', 'https://u:p@a.com/', 'https://127.0.0.1/', 'https://2130706433/', 'https://[::1]/', 'https://localhost/', 'https://x.local/', 'https://linux.do/t/1', 'https://connect.linux.do/', 'https://drip.test/', 'https://a.drip.test/', 'javascript:alert(1)', 'data:text/html,x', `https://a.com/${'x'.repeat(500)}`, '', null, 5]) assert.equal(readPage(bad, O), null, String(bad));
+  assert.ok(readPage('https://notlinux.do/', O));
+  assert.ok(framable(h({}), O)); assert.ok(!framable(h({ 'X-Frame-Options': 'SAMEORIGIN' }), O)); assert.ok(!framable(h({ 'X-Frame-Options': 'deny' }), O));
+  for (const [rule, ok] of [['*', 1], ["'self'", 0], ["'none'", 0], ["'self' https://drip.test", 1], ['drip.test', 1], ['*.test', 1], ['https://hb.lafi.sh', 0], ['https:', 1], ['https://drip.test:443', 1], ['https://drip.test:8443', 0], ['*.drip.test', 0]] as const) assert.equal(framable(h({ 'Content-Security-Policy': `default-src 'self'; frame-ancestors ${rule}`, 'X-Frame-Options': 'DENY' }), O), !!ok, rule);
+  assert.ok(!framable(h({ 'Content-Security-Policy': "frame-ancestors *, frame-ancestors 'self'" }), O), 'both have to allow it');
+  const f = (async (u: string) => (u === 'https://a.com/' ? new Response(null, { status: 302, headers: { Location: 'https://b.com/x' } }) : u === 'https://in.com/' ? new Response(null, { status: 302, headers: { Location: 'http://127.0.0.1/' } }) : u === 'https://b.com/x' ? new Response('', { headers: { 'X-Frame-Options': 'DENY' } }) : new Response('ok'))) as unknown as typeof fetch;
+  assert.deepEqual(await Promise.all(['https://a.com/', 'https://in.com/', 'https://c.com/'].map((u) => lookAt(u, O, f))), ['no', 'unknown', 'yes']);
+  const t0 = Date.now(); assert.equal(Array.from({ length: 25 }, () => mayAsk(77, t0)).filter(Boolean).length, 20); assert.ok(mayAsk(77, t0 + 61_000));
+
+  const db = sql!, S = 884000, R = await import('../worker/riddle.ts'), { sendPacket } = await import('../worker/tokens.ts'), J = crypto.randomUUID(), seal = async (x: string) => x; await upsertUser(db, user(S)); await adjust(db, S, 100_00, 't');
+  const p = (await createPacket(db, { senderId: S, kind: 'lucky', title: 't', total: 1_00, count: 1, passwords: [], public: false, openAt: null, ttlHours: 1, page: { url: 'https://a.com/', auto: true } }))!, one = async (code: string) => (await db`select p.page_url, p.page_auto, r.site from packets p left join riddles r on r.packet_id = p.id where code = ${code}`)[0];
+  assert.deepEqual({ ...(await one(p.code)) }, { page_url: 'https://a.com/', page_auto: true, site: null });
+  // A 判定器 brings one: kept, replaced, or left out. Whoever signs for the page (认人) reads the same address.
+  const trial = async (r: any, reply: any) => { const j = (await R.nextRiddle(db, J))!; await R.riddleDone(db, J, { id: j.id, ...reply }); return (await R.trialOf(db, S, r.id))!.result; };
+  const made = await trial(await R.deploy(db, S, R.readDraft({ name: '页', source: 'x', lang: 'js', tests: '{}', listed: true })!), { replies: [{ params: [], meta: { name: '页', page: 'https://game.a.com/x' }, hongbao: { pageAutoOpen: true }, network: null, unreadable: [], check: null, setup: null, explain: null }], own: { takes: 'text' }, tests: { runs: [{ name: 'a', passed: true }] } }); assert.ok(made.id, JSON.stringify(made));
+  const v = (await R.versionOf(db, made.id, S))!, send = async (page: any) => { const o: any = await R.prepare(db, S, v, { title: 't', total: 1_00, coin: null, params: {}, keys: {} } as any, seal); await trial(o, { replies: [{ answer: [] }, { answer: null }] }); const m: any = await sendPacket(db, { senderId: S, kind: 'riddle', title: 't', total: 1_00, count: 1, passwords: [], public: false, openAt: null, ttlHours: 1, ...(page ? { page } : {}) }, { make: (t, q) => R.openRiddle(t, q, o.id, '', 0) }); return { ...(await one(m.code)) }; };
+  assert.deepEqual(await send(null), { page_url: 'https://game.a.com/x', page_auto: true, site: 'https://game.a.com/x' }); assert.deepEqual(await send({ url: undefined, auto: false }), { page_url: 'https://game.a.com/x', page_auto: false, site: 'https://game.a.com/x' });
+  assert.deepEqual(await send({ url: 'https://b.com/', auto: true }), { page_url: 'https://b.com/', page_auto: true, site: 'https://b.com/' }); assert.deepEqual(await send({ url: null, auto: false }), { page_url: null, page_auto: false, site: null });
+});

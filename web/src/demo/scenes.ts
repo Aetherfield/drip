@@ -16,7 +16,7 @@ const I = '/i/demo2345demo2345';
 const card = (tier: 'pro' | 'max') => (w: World) => { Object.assign(w.user.card!, { tier, given: tier, inviter: 'lan_tian' }); };
 const guess = (over: Parameters<typeof packet>[0] = {}) => packet({ kind: 'riddle', rule: null, title: '猜数字', cover: 'night', count: 1, left: 1, takers: packet().takers.slice(0, 2).map((x) => ({ ...x, amount: '4.00' })), ...over });
 const J = '00000000-0000-4000-8000-00000000000';
-const all = (w: World) => { card('max')(w); w.user.features = ['write', 'riddle', 'contest', 'cover', 'link', 'face']; };
+const all = (w: World) => { card('max')(w); w.user.features = ['write', 'riddle', 'contest', 'cover', 'link', 'face', 'page']; };
 const tab = (n: number) => `:is(.seg, .cells) [role=radio]:nth-of-type(${n})`;
 
 /** Built when asked, so the names come in the language of the moment. */
@@ -40,6 +40,9 @@ export const groups = (): Group[] => [
     { id: 'packet-raise', name: t('有人加注'), path: R, set: (w) => { w.packet = packet({ total: '28.00', count: 11, left: 8, raised: '8.00', raises: [{ n: 1, username: 'kite', avatar: PEOPLE.kite.avatar, amount: '8.00', count: 3, at: ago(2) }] }); } },
     { id: 'packet-raise-equal', name: t('均分，能加注'), path: R, set: (w) => { w.packet = packet({ kind: 'equal', rule: null, luckiest: null, unluckiest: null, takers: packet().takers.map((x) => ({ ...x, amount: '2.50' })) }); } },
     { id: 'packet-proof', name: t('抢完了，核对金额'), path: R, set: (w) => { w.packet = packet(drawnOut()); }, click: ['.proof .row', '.proof .again'] },
+    { id: 'packet-page', name: t('有附带网页'), path: R, set: (w) => { w.packet = packet({ page: { url: 'https://game.example.com/', auto: false } }); } },
+    { id: 'packet-page-open', name: t('附带网页，第一次打开'), path: R, set: (w) => { w.packet = packet({ page: { url: 'https://game.example.com/', auto: true } }); } },
+    { id: 'packet-page-stopped', name: t('附带网页，我停用的'), path: R, set: (w) => { boss(w); w.packet = packet({ page: null, pageStopped: true }); } },
     { id: 'packet-double', name: t('抢完了，双冠王'), path: R, set: (w) => { w.packet = packet(done(true)); } },
     { id: 'packet-over', name: t('过期了'), path: R, set: (w) => { w.packet = packet({ over: true }); } },
     { id: 'packet-level', name: t('等级不够'), path: R, set: (w) => { w.packet = packet({ minLevel: 3, tooLow: true }); } },
@@ -52,7 +55,7 @@ export const groups = (): Group[] => [
     { id: 'riddle-over', name: t('判定器，结束了'), path: R, set: (w) => { w.packet = guess({ over: true, expiresAt: ago(3) }); w.riddle = riddle({ over: true, values: { ...w.riddle.values, answer: 527 }, opened: { salt: '5c0e9d7ab1f24386', seed: 'a3'.repeat(32) } }); } },
     { id: 'riddle-sender', name: t('判定器，我发的'), path: R, set: (w) => { w.packet = guess({ ...mineSender }); w.riddle = riddle({ mine: [], me: null, params: [...w.riddle.params, { key: 'back', label: '还想再用的口令', type: 'text', when: 'never' }], values: { ...w.riddle.values, answer: 527, back: '晚上再发一个' } }); } },
     { id: 'riddle-raise', name: t('判定器，能加注'), path: R, set: (w) => { w.packet = guess(); w.riddle = riddle({ raise: { on: true, everyone: true }, raised: '7.00', raises: [{ n: 2, username: 'kite', avatar: null, amount: '5.00', at: ago(2) }, { n: 1, username: 'doudou', avatar: null, amount: '2.00', at: ago(9) }], me: { param: '1001', unpaid: null, pending: '0.00', settled: false, paid: null, view: null } }); } },
-    { id: 'riddle-site', name: t('判定器，页面在别的网站'), path: R, set: (w) => { w.packet = guess({ title: '矿洞夺宝', cover: 'night' }); w.riddle = riddle({ site: 'https://mine.example.com/', network: [{ url: 'https://mine.example.com/api/', token: true }], mine: [] }); } },
+    { id: 'riddle-site', name: t('判定器，页面在别的网站'), path: R, set: (w) => { w.packet = guess({ title: '矿洞夺宝', cover: 'night', page: { url: 'https://mine.example.com/', auto: true } }); w.riddle = riddle({ site: 'https://mine.example.com/', network: [{ url: 'https://mine.example.com/api/', token: true }], mine: [] }); } },
     { id: 'riddle-points', name: t('判定器，发的是三方积分'), path: R, set: (w) => { w.packet = guess({ currency: 'points', points: STAR, total: '1200', mine: '300' }); w.riddle = riddle({ unclaimed: '900', me: { param: null, unpaid: '收款人不存在', pending: '0', settled: true, paid: '300', view: null }, mine: [] }); } },
     { id: 'points', name: t('三方积分红包'), path: R, set: (w) => { w.packet = packet({ currency: 'points', points: STAR, total: '500', kind: 'equal', rule: null }); w.share = '50'; } },
     { id: 'packet-rain', name: t('彩雨封面'), path: R, set: (w) => { w.packet = packet({ cover: 'rain' }); } },
@@ -66,6 +69,7 @@ export const groups = (): Group[] => [
   ] },
   { name: t('发红包'), scenes: [
     { id: 'send', name: t('发雨额'), path: '/send' },
+    { id: 'send-page', name: t('发雨额，带附带网页'), path: '/send', set: all },
     { id: 'send-max', name: t('Max 发红包，换封面'), path: '/send', set: all, click: ['[data-tint=night]'] },
     { id: 'send-pick', name: t('发判定器，先挑一个'), path: '/send', set: all, click: ['.what [role=radio]:nth-of-type(2)'] },
     { id: 'send-riddle', name: t('发判定器，填变量'), path: `/send/${J}1`, set: all },

@@ -58,6 +58,12 @@ t = time.time(); r = run(do='hb', source='export function judge(s, tools) { fetc
 good = (r.get('replies') or [{}])[0].get('verdict') == {'add': 50, 'settle': True, 'state': 7}; ok &= good
 print(f"  {'✓' if good else '✗'} 判定器  {time.time() - t:.1f} 秒" + ('' if good else f'  {r}'), flush=True)
 SUB = [{'capture': True, 'seeds': {'submission': SEED, 'user': SEED}, 'submission': {'input': '7', 'now': 1, 'state': 5, 'claims': [], 'user': {'id': 1}, 'hongbao': {'total': 100, 'unclaimed': 100, 'remaining': 100, 'count': 1, 'step': '0.01'}}}]
+# The one that is open before there is anything to do.
+s = socket.socket(socket.AF_UNIX); s.settimeout(60); s.connect('/run/drip-judge/run.sock'); time.sleep(1.5); t = time.time()
+try: s.sendall(json.dumps({'do': 'hb', 'source': 'let n = 0; export function judge(s, tools) { return { add: tools.money.even(2) + n++, state: +s.input } }', 'asks': SUB}).encode() + b'\n'); r = json.loads(s.makefile().readline() or '{}')
+except (OSError, ValueError) as e: r = {'err': repr(e)}
+s.close(); good = (r.get('replies') or [{}])[0].get('verdict') == {'add': 50, 'state': 7}; ok &= good
+print(f"  {'✓' if good else '✗'} 提前开好的箱子  {time.time() - t:.1f} 秒" + ('' if good else f'  {r}'), flush=True)
 t = time.time(); r = run(do='hb', lang='py', source='def judge(s, tools):\n    if int(s.input) > s.state: return {"add": tools.money.even(2), "settle": True, "state": int(s.input)}', asks=SUB)
 good = (r.get('replies') or [{}])[0].get('verdict') == {'add': 50, 'settle': True, 'state': 7}; ok &= good
 print(f"  {'✓' if good else '✗'} 判定器 Python  {time.time() - t:.1f} 秒" + ('' if good else f'  {r}'), flush=True)

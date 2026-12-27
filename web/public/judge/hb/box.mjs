@@ -65,12 +65,13 @@ async function python() {
   }
   return { about, call: (name, args) => (last = last.catch(() => {}).then(() => one(name, args))) };
 }
-const { asks, tests, carry } = JSON.parse(readFileSync(0, 'utf8'));
+// All of ours is loaded before the question is read: run.py starts this ahead of time, and it waits here with nobody's code in it.
 const { default: main } = await import('./main.mjs');
 const { readDeclarations, readCheckAnswer } = await import('./params.mjs');
 const { readTests, runTest } = await import('./testing.mjs');
 const { readNetwork, resolveNetwork } = await import('./network.mjs');
 const { readSetup } = await import('./verdict.mjs');
+const { asks, tests, carry } = JSON.parse(readFileSync(0, 'utf8'));
 
 const ask = async (x) => (await main.fetch({ json: async () => x })).json();
 /** What only Drip knows of: `export const drip = { takes: 'code' }`, and params that are never told (`reveal: 'never'`). */

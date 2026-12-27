@@ -1665,6 +1665,13 @@ test('判定器: the pool, what each has together, and who is paid when', { skip
   const three = await send(2_00); assert.ok((await R.hand(db, three.code, crowd[3], 'in time', null)).ok); assert.equal(await closePacket(db, three.code, S), 'entered'); const l = await job(); await db`update packets set expires_at = now() - interval '1 second' where id = ${three.id}`; await refundExpired(db);
   assert.equal((await db`select refunded_at from packets where id = ${three.id}`)[0].refunded_at, null); const b3 = await balanceOf(db, crowd[3]); await R.riddleDone(db, J, { id: l.id, replies: [{ verdict: { add: 30, state: 'a\0b' } }] }); await refundExpired(db); assert.equal(await balanceOf(db, crowd[3]), b3 + 30); assert.ok((await db`select refunded_at from packets where id = ${three.id}`)[0].refunded_at);
   // No machine comes back: given out three times, then given up. After a day the 红包 ends all the same.
+  {
+    // Given out and lost on the way: the machine does not name it, and gets it again; not while it is young, not another machine, not one that is being judged.
+    const lost = await send(1_00); await R.hand(db, lost.code, crowd[0], 'x', null); const l = (await R.nextRiddle(db, J, false, []))!;
+    assert.equal(await R.nextRiddle(db, J, false, []), null); await db`update tries set leased_at = now() - interval '20 seconds' where id = ${l.id}`;
+    assert.equal(await R.nextRiddle(db, J), null); assert.equal(await R.nextRiddle(db, J, false, [l.id]), null); assert.equal(await R.nextRiddle(db, K, false, []), null); assert.equal((await R.nextRiddle(db, J, false, []))!.id, l.id);
+    await db`update tries set state = 'done', why = 'broke' where id = ${l.id}`; await db`update packets set expires_at = now() - interval '25 hours' where id = ${lost.id}`; await refundExpired(db);
+  }
   const four = await send(1_00); await R.hand(db, four.code, crowd[0], 'x', null); for (let i = 0; i < 3; i++) { assert.ok(await R.nextRiddle(db, J)); await db`update tries set leased_at = now() - interval '9 minutes' where state = 'running'`; }
   assert.equal(await R.nextRiddle(db, J), null); assert.equal((await db`select why from tries where packet_id = ${four.id}`)[0].why, 'broke'); for (let i = 0; i < 5; i++) await play(four.code, crowd[1], null, { err: 'boom' }); assert.deepEqual(await R.hand(db, four.code, crowd[1], 'x', null), { ok: false, reason: 'broken' });
   const b0 = await balanceOf(db, S); await db`update packets set expires_at = now() - interval '25 hours' where id = ${four.id}`; await refundExpired(db); assert.equal(await balanceOf(db, S), b0 + 1_00);

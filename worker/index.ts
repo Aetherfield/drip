@@ -232,14 +232,16 @@ app.get('/api/judge/live', async (c) => {
 let entered = 0, idle = 0;
 /** Something for the machines has come in. */
 const work = (c: C) => { entered++; idle = 0; c.executionCtx.waitUntil(callJudges(c.env)); };
+/** What the machine has in hand just now. */
+const haveOf = (b: { have?: unknown }) => (Array.isArray(b.have) && b.have.length <= 20 && b.have.every((x) => typeof x === 'string' && /^[0-9a-f-]{36}$/.test(x)) ? (b.have as string[]) : null);
 app.post('/api/judge/next', async (c) => {
   // Version 1 wants the tests every time; 2 fetches them once a contest. They are passed on as text, never parsed here.
   // 3 can also run programs as they are, and 4 the code of a 判定器.
-  const id = await needJudge(c), b = (await body(c)) as { v?: unknown; net?: unknown }, v = Number(b.v) || 1, before = entered, none = idle > Date.now();
+  const id = await needJudge(c), b = (await body(c)) as { v?: unknown; net?: unknown; have?: unknown }, v = Number(b.v) || 1, before = entered, none = idle > Date.now();
   if (v >= 3) await memo(c).get(`speaks:${id}`, 3600_000, () => c.get('sql')`update judges set speaks = ${v} where id = ${id}`);
   // Those that ask other sites have hands of their own on the machine.
-  if (v >= SPEAKS && b.net === true) { const r = none ? null : await nextRiddle(c.get('sql'), id, true); return r ? c.json(r) : c.body(null, 204); }
-  if (v >= SPEAKS && !none) { const r = await nextRiddle(c.get('sql'), id); if (r) return c.json(r); }
+  if (v >= SPEAKS && b.net === true) { const r = none ? null : await nextRiddle(c.get('sql'), id, true, haveOf(b)); return r ? c.json(r) : c.body(null, 204); }
+  if (v >= SPEAKS && !none) { const r = await nextRiddle(c.get('sql'), id, false, haveOf(b)); if (r) return c.json(r); }
   const e = none ? null : await nextEntry(c.get('sql'), id, v < 2, v >= 3);
   // Every entry comes through here, so there is nothing until one does; an abandoned one is looked for now and then.
   if (!e) { if (!none && before === entered) idle = Date.now() + 100_000; return c.body(null, 204); }
@@ -277,10 +279,12 @@ app.post('/api/judge/net', async (c) => {
   return r ? c.json(r) : c.json({ refused: '这次判定已经结束了' });
 });
 app.post('/api/judge/did', async (c) => {
-  const id = await needJudge(c), r = await riddleDone(c.get('sql'), id, parseBody((await c.req.text()).replace(/(?<!\\)((?:\\\\)*)\\u0000/g, '$1'))); // somebody's code may say anything
+  const id = await needJudge(c), b = parseBody((await c.req.text()).replace(/(?<!\\)((?:\\\\)*)\\u0000/g, '$1')) as { next?: unknown; have?: unknown }, r = await riddleDone(c.get('sql'), id, b); // somebody's code may say anything
+  // The machine takes the next one along, and does not have to come again for it.
+  const next = b.next ? await nextRiddle(c.get('sql'), id, b.next === 'net', haveOf(b)).catch((e) => { console.error('next', e); return null; }) : null;
   if (r) {
     memo(c).drop(`rid:${r.code}`);
-    if (r.more) work(c);
+    if (r.more && !next) work(c);
     if (r.paid.length || r.over) memo(c).drop(`pkt:${r.code}`, 'sq:');
     const show = (n: number) => shownAmount(n, r.money);
     // 三方积分: written down, and now really sent.
@@ -295,7 +299,7 @@ app.post('/api/judge/did', async (c) => {
       for (const x of r.paid.slice(0, 10)) { const w = await whoIs(c, x.id); await room.publish({ taker: { username: w.username, avatar: w.avatar, amount: show(x.amount), at, ms: r.ms, token: false } }); }
     })().catch(() => {}));
   }
-  return c.json({ ok: !!r });
+  return c.json({ ok: !!r, ...(next ? { next } : {}) });
 });
 
 /** What judge machines should run now: it is built with the site, tools/judge-version.ts. */

@@ -7,6 +7,8 @@ write to but its own /tmp, limited memory, and all of it gone afterwards. It rea
   {"do": "hb", source, lang, asks, tests}    somebody's judge.js or judge.py (判定器): what it said
 On the way the last one may write {"net": {n, url, method, headers, body}}: whoever started this asks that for it and answers
 with {n, status, headers, body} or {n, refused}, one line each.
+If nothing comes at once, node is started already and waits for a 判定器 with lafish's runtime loaded: whoever connects early gets
+his answer sooner. It is still one box for one job.
 What runs in here is not trusted. It cannot start another process, reach this one or open a connection (cage), and it never
 finds what a test should give: that is only in the memory of this program, which nobody else may read.
 """
@@ -110,16 +112,49 @@ def same(a, b):
     return f(a) == f(b)
 
 
-def go(cmd, native, given, ms, top, extra=None, keep=0, relay=False, mate=None):
+class Early:
+    """node in its cage, with all but the judge.js loaded."""
+    def __init__(self, top):
+        runtime(top)
+        self.dir = tempfile.mkdtemp(dir=top)
+        self.said, w = os.pipe()
+        i, self.give = os.pipe()
+        with open(f'{self.dir}/out', 'wb') as fo, open(f'{self.dir}/err', 'wb') as fe:
+            self.p = subprocess.Popen([*JUDGE, f'{top}/box.mjs', str(w), '-1', '-1', '-1'], cwd=self.dir, stdin=i, stdout=fo, stderr=fe, pass_fds=[w], preexec_fn=cage(15, 0), env={'PATH': '/usr/bin', 'HOME': self.dir, 'LANG': 'C.UTF-8', 'PYTHONHASHSEED': '0'})
+        os.close(w), os.close(i)
+
+    def ask(self, text, seconds):
+        try:
+            resource.prlimit(self.p.pid, resource.RLIMIT_CPU, (int(seconds) + 1,) * 2)
+        except OSError:
+            pass                                   # then the clock stops it, and what it used is looked at afterwards
+        raw = text.encode()
+        try:
+            while raw:
+                raw = raw[os.write(self.give, raw):]
+        except BrokenPipeError:
+            pass
+        os.close(self.give)
+
+    def drop(self):
+        os.killpg(self.p.pid, signal.SIGKILL)
+        self.p.wait()
+        os.close(self.said), os.close(self.give)
+
+
+def go(cmd, native, given, ms, top, extra=None, keep=0, relay=False, mate=None, early=None):
     """Run it once. (why or None, detail, output, ms used, what came through `extra`). `relay`: it may ask for other sites.
     `mate`: another program that runs beside it and talks with it alone."""
-    dir = tempfile.mkdtemp(dir=top)
+    dir = early.dir if early else tempfile.mkdtemp(dir=top)
     i, o, err = f'{dir}/in', f'{dir}/out', f'{dir}/err'
-    with open(i, 'w') as f:
-        f.write(given)
+    if not early:
+        with open(i, 'w') as f:
+            f.write(given)
     seconds = ms / 1000
     r = w = hr = hw = ar = aw = br = bw = None
-    if extra is not None:
+    if early:
+        r = early.said
+    elif extra is not None:
         r, w = os.pipe()
     if relay:
         hr, hw = os.pipe()
@@ -133,7 +168,11 @@ def go(cmd, native, given, ms, top, extra=None, keep=0, relay=False, mate=None):
             p2 = subprocess.Popen([*mate, str(ar), str(bw)], cwd=top, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, pass_fds=(ar, bw), preexec_fn=cage(seconds, 0), env=env)
             os.close(ar), os.close(bw)
             ar = bw = None
-        with open(i) as fi, open(o, 'wb') as fo, open(err, 'wb') as fe:
+        if early:
+            p = early.p
+            early.ask(given, seconds)
+        else:
+          with open(i) as fi, open(o, 'wb') as fo, open(err, 'wb') as fe:
             p = subprocess.Popen([*cmd, *map(str, fds)], cwd=dir, stdin=fi, stdout=fo, stderr=fe, pass_fds=[x for x in fds if x >= 0], preexec_fn=cage(seconds, 1 << 30 if native else 0),
                                  env=env)
         for x in (w, hr, br, aw):
@@ -279,21 +318,30 @@ def once(job, top):
         return {'why': b.why, 'detail': b.detail[:DETAIL * 2], 'out': ''}
 
 
-def hb(job, top):
-    """判定器: somebody's judge.js, asked by lafish's runtime (hb/). What it says comes by a line of its own, so that it may print as it likes."""
+JUDGE = [NODE, '--max-old-space-size=200']
+
+
+def runtime(top):
     for f in os.listdir(HERE + '/hb'):
         if f.endswith('.mjs'):
             shutil.copy(f'{HERE}/hb/{f}', top)
+    with open(f'{top}/package.json', 'w') as o:
+        o.write('{"type":"module"}')
+
+
+def hb(job, top, early=None):
+    """判定器: somebody's judge.js, asked by lafish's runtime (hb/). What it says comes by a line of its own, so that it may print as it likes."""
+    if not early:
+        runtime(top)
     py = job.get('lang') == 'py'
     if py:
         shutil.copy(f'{HERE}/hb/py.mjs', f'{top}/judge.js')
         shutil.copy(f'{HERE}/hb/box.py', top)
-    for f, x in (('judge.py' if py else 'judge.js', job['source']), ('package.json', '{"type":"module"}')):
-        with open(f'{top}/{f}', 'w') as o:
-            o.write(x)
+    with open(f"{top}/judge.{'py' if py else 'js'}", 'w') as o:
+        o.write(job['source'])
     ms = 15_000 if job.get('tests') is not None else 3000
-    why, detail, out, used, said = go([NODE, '--max-old-space-size=200', f'{top}/box.mjs'], False, json.dumps({k: job[k] for k in ('asks', 'tests', 'carry') if k in job}), ms, top, extra=True, keep=SAID,
-                                  relay=any((a.get('network') or {}).get('mode') == 'live' for a in job.get('asks') or []), mate=[PYTHON, '-I', '-S', '-B', f'{top}/box.py'] if py else None)
+    why, detail, out, used, said = go([*JUDGE, f'{top}/box.mjs'], False, json.dumps({k: job[k] for k in ('asks', 'tests', 'carry') if k in job}), ms, top, extra=True, keep=SAID,
+                                  relay=asks_out(job), mate=[PYTHON, '-I', '-S', '-B', f'{top}/box.py'] if py else None, early=early)
     if why:
         return {'err': {'time': '判定跑太久了', 'memory': '判定用了太多内存', 'output': '判定打印太多了'}.get(why) or detail[:DETAIL]}
     if len(said) > SAID:
@@ -307,13 +355,27 @@ def hb(job, top):
     return {**{k: r[k] for k in ('replies', 'tests', 'own') if k in r}, 'ms': used}
 
 
+def asks_out(job):
+    return any((a.get('network') or {}).get('mode') == 'live' for a in job.get('asks') or [])
+
+
 if __name__ == '__main__':
     libc.prctl(4, 0, 0, 0, 0)                      # PR_SET_DUMPABLE: nobody reads this memory
-    job = json.loads(sys.stdin.buffer.readline())
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
     # Whoever runs in here has the same user, so it may at most spoil its own files.
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as top:
-        out = {'entry': entry, 'once': once, 'hb': hb}[job['do']](job, top)
+        early = None if select.select([0], [], [], 0.03)[0] else Early(top)
+        line = sys.stdin.buffer.readline()
+        if not line:
+            # It got too old, and another one is there.
+            if early:
+                early.drop()
+            os._exit(0)
+        job = json.loads(line)
+        if early and (job['do'] != 'hb' or job.get('lang') == 'py' or asks_out(job)):
+            early.drop()
+            early = None
+        out = hb(job, top, early) if job['do'] == 'hb' else {'entry': entry, 'once': once}[job['do']](job, top)
     sys.stdout.write(json.dumps(out) + '\n')
     sys.stdout.flush()
     os._exit(0)

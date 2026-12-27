@@ -241,7 +241,8 @@ export async function hand(sql: Sql, code: string, uid: number, answer: string, 
 const LEASE = '3 minutes';
 /** 试跑 first, somebody sits and waits for it; then the oldest one handed in to a 红包 where none is being looked at. */
 /** `net`: only those that ask other sites. They mostly wait, so machines take them beside the others and not instead. */
-export async function nextRiddle(sql: Sql, judge: string, net = false): Promise<Job | null> {
+/** `have`: what the machine is at. One that it was given and knows nothing of was lost on the way there, and is given again. */
+export async function nextRiddle(sql: Sql, judge: string, net = false, have: string[] | null = null): Promise<Job | null> {
   const [t] = await sql`
     update trials set state = 'running', judge_id = ${judge} where id = (select id from trials where state = 'queued' and net = ${net} order by created_at limit 1 for update skip locked) returning id, job`;
   if (t) return { do: 'check', id: t.id, ...JSON.parse(t.job) };
@@ -251,7 +252,7 @@ export async function nextRiddle(sql: Sql, judge: string, net = false): Promise<
   try {
     [e] = await sql`
       with n as (
-        select x.id from tries x where x.net = ${net} and ((x.state = 'queued' and not exists (select 1 from tries y where y.packet_id = x.packet_id and y.state = 'running')) or (x.state = 'running' and x.leased_at < now() - ${LEASE}::interval))
+        select x.id from tries x where x.net = ${net} and ((x.state = 'queued' and not exists (select 1 from tries y where y.packet_id = x.packet_id and y.state = 'running')) or (x.state = 'running' and (x.leased_at < now() - ${LEASE}::interval or (${have !== null}::boolean and x.judge_id = ${judge} and x.leased_at < now() - interval '15 seconds' and x.id <> all(${`{${(have ?? []).join(',')}}`}::uuid[])))))
         order by x.created_at limit 1 for update skip locked)
       update tries e set state = 'running', judge_id = ${judge}, leased_at = now(), tries = tries + 1 from n where e.id = n.id
       returning e.id, e.packet_id, e.user_id, e.answer, e.lang, e.param`;

@@ -3,7 +3,12 @@
 export const SHEET = { w: 1000, h: 400 }, INK = '#16213a', PEN = 9;
 /** x, y, and how wide the ink is there. */
 export type Dot = [number, number, number];
-export type Step = { dots: Dot[] } | { text: string; font: string };
+/** Where a typed piece stands: its left end on the line, and the size. Without: in a row with the others, as large as fits. */
+export type Spot = { x: number; y: number; size: number };
+export type Piece = { text: string; font: string; at?: Spot };
+export type Step = { dots: Dot[] } | Piece;
+export const isPiece = (s: Step): s is Piece => 'text' in s;
+export const SIZES = { min: 30, max: 420 };
 export const MAX_PNG = 262_144;
 
 const face = (font: string, px: number) => `${px}px ${/^(cursive|serif|sans-serif)$/.test(font) ? font : `"${font.replace(/["\\]/g, '')}"`}, cursive`;
@@ -29,21 +34,39 @@ function stroke(c: CanvasRenderingContext2D, d: Dot[]) {
   }
 }
 
-/** The typed pieces stand in one line, each in its own font, as large as fits. */
-function words(c: CanvasRenderingContext2D, list: { text: string; font: string }[]) {
-  if (!list.length) return;
-  const B = 100, M = list.map((p) => { c.font = face(p.font, B); return c.measureText(p.text); });
-  // Script letters reach out of their own width.
-  const left = Math.max(0, M[0].actualBoundingBoxLeft), last = M[M.length - 1], wide = left + M.reduce((s, m) => s + m.width, 0) + Math.max(0, last.actualBoundingBoxRight - last.width);
-  const up = Math.max(...M.map((m) => m.actualBoundingBoxAscent)), low = Math.max(...M.map((m) => m.actualBoundingBoxDescent));
-  const k = Math.min((SHEET.w - 80) / Math.max(1, wide), (SHEET.h - 60) / Math.max(1, up + low), 2.4), y = SHEET.h / 2 + ((up - low) / 2) * k;
-  let x = (SHEET.w - wide * k) / 2 + left * k;
-  list.forEach((p, i) => { c.font = face(p.font, B * k); c.fillText(p.text, x, y); x += M[i].width * k; });
+export type Placed = { spot: Spot; /** What the letters cover. */ l: number; t: number; w: number; h: number };
+let ruler: CanvasRenderingContext2D | null = null;
+/** Where every typed piece is; null for the strokes. */
+export function place(steps: Step[]): (Placed | null)[] {
+  const c = (ruler ??= sheet(1, 1).getContext('2d')!), B = 100, list = steps.filter(isPiece), M = new Map(list.map((p) => { c.font = face(p.font, B); return [p, c.measureText(p.text)] as const; }));
+  const row = list.filter((p) => !p.at), spots = new Map(list.filter((p) => p.at).map((p) => [p, p.at!] as const));
+  if (row.length) {
+    // Script letters reach out of their own width.
+    const m = row.map((p) => M.get(p)!), last = m[m.length - 1], left = Math.max(0, m[0].actualBoundingBoxLeft), wide = left + m.reduce((s, x) => s + x.width, 0) + Math.max(0, last.actualBoundingBoxRight - last.width);
+    const up = Math.max(...m.map((x) => x.actualBoundingBoxAscent)), low = Math.max(...m.map((x) => x.actualBoundingBoxDescent));
+    const k = Math.min((SHEET.w - 80) / Math.max(1, wide), (SHEET.h - 60) / Math.max(1, up + low), 2.4), y = SHEET.h / 2 + ((up - low) / 2) * k;
+    let x = (SHEET.w - wide * k) / 2 + left * k;
+    row.forEach((p, i) => { spots.set(p, { x, y, size: B * k }); x += m[i].width * k; });
+  }
+  return steps.map((p) => {
+    if (!isPiece(p)) return null;
+    const m = M.get(p)!, spot = spots.get(p)!, k = spot.size / B, l = Math.min(0, -m.actualBoundingBoxLeft), r = Math.max(m.width, m.actualBoundingBoxRight);
+    return { spot, l: spot.x + l * k, t: spot.y - m.actualBoundingBoxAscent * k, w: (r - l) * k, h: (m.actualBoundingBoxAscent + m.actualBoundingBoxDescent) * k };
+  });
+}
+/** Another size, about its own middle; and never out of reach. */
+export function resize(p: Placed, size: number): Spot {
+  const to = Math.min(SIZES.max, Math.max(SIZES.min, size)), k = to / p.spot.size, x = p.l + p.w / 2, y = p.t + p.h / 2;
+  return { x: x + (p.spot.x - x) * k, y: y + (p.spot.y - y) * k, size: to };
+}
+export function move(p: Placed, dx: number, dy: number): Spot {
+  const x = Math.min(SHEET.w, Math.max(0, p.l + p.w / 2 + dx)), y = Math.min(SHEET.h, Math.max(0, p.t + p.h / 2 + dy));
+  return { ...p.spot, x: p.spot.x + x - p.l - p.w / 2, y: p.spot.y + y - p.t - p.h / 2 };
 }
 
 export function paint(c: CanvasRenderingContext2D, steps: Step[]) {
   c.strokeStyle = c.fillStyle = INK; c.lineCap = c.lineJoin = 'round'; c.textBaseline = 'alphabetic'; c.textAlign = 'left';
-  words(c, steps.filter((s): s is { text: string; font: string } => 'text' in s && !!s.text.trim()));
+  place(steps).forEach((p, i) => { const s = steps[i]; if (p && isPiece(s)) { c.font = face(s.font, p.spot.size); c.fillText(s.text, p.spot.x, p.spot.y); } });
   for (const s of steps) if ('dots' in s) stroke(c, s.dots);
 }
 

@@ -14,7 +14,7 @@
 
   import Bell from '../lib/Bell.svelte';
   import Seg from '../lib/Seg.svelte';
-  import { go } from '../lib/state.svelte';
+  import { go, session } from '../lib/state.svelte';
 
   let items = $state<SquareItem[] | null>(null);
   let bad = $state<Oops | null>(null);
@@ -64,7 +64,7 @@
   {:else}
     <p class="subhead empty">{t('广场上暂时没有红包。')}</p>
     <a class="btn btn-dark" href="/send">{t('发一个')}</a>
-    <div class="group bell"><Bell /></div>
+    {#if session.me && (!session.me.user || session.me.letters)}<div class="group bell"><Bell /></div>{/if}
   {/if}
 </main>
 {/if}

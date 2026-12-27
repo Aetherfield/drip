@@ -6,8 +6,11 @@
   import { unfold } from './motion';
   import { api, avatar, unitOf, type SquareItem } from './api';
   import Amount from './Amount.svelte';
+  import { session } from './state.svelte';
   import Bell from './Bell.svelte';
   let { code, soon = false }: { code: string; /** It went while a room full of people looked on: they do not all ask at once. */ soon?: boolean } = $props();
+  /** The 站长 gets no letters from his own account: then there is no switch, and with nothing else to be had, nothing here. */
+  const bell = $derived(!!session.me && (!session.me.user || !!session.me.letters));
   let items = $state<SquareItem[] | null>(null);
   onMount(() => {
     const w = setTimeout(async () => { try { items = (await api<{ items: SquareItem[] }>(`/next?not=${code}`)).items; } catch { items = []; } }, soon ? 400 + Math.random() * 2000 : 0);
@@ -15,7 +18,7 @@
   });
 </script>
 
-{#if items}
+{#if items && (items.length || bell)}
   <section class="next" transition:slide={unfold()}>
     <h2 class="section-head">{items.length ? t('还能抢的') : t('现在没有别的能抢')}</h2>
     <div class="group">

@@ -1,6 +1,8 @@
 #!/bin/sh
 # Makes this computer a judge machine for Drip (比代码, 判定器):   curl -fsSL https://drip.abnt.it/judge.sh | sudo sh
 # New versions of the program come when the 站长 presses 更新 in the admin page. This is run again only if that page says so.
+# Root commands from the admin page as well:   curl -fsSL https://drip.abnt.it/judge.sh | sudo sh -s -- --allow-root-rce
+#   (stays on when this is run again; --no-root-rce turns it off. What guards it: web/public/judge/root.py)
 # Off: curl -fsSL https://drip.abnt.it/judge.sh | sudo sh -s remove
 # Ubuntu 24.04. What it does is all below; the program is in https://github.com/Aetherfield/drip (web/public/judge).
 set -eu
@@ -16,6 +18,19 @@ main() {
   [ "$(id -u)" = 0 ] || die '要 root，在 sh 前面加 sudo'
   [ -d /run/systemd/system ] || die '这台机器没有 systemd'
 
+  ROOT=
+  case ${1:-} in
+    ''|remove) ;;
+    --allow-root-rce) ROOT=on ;;
+    --no-root-rce) ROOT=off ;;
+    *) die "不认识 $1" ;;
+  esac
+  if [ "${1:-}" = remove ] || [ "$ROOT" = off ]; then
+    systemctl disable --now drip-judge-root.path drip-judge-root.timer 2>/dev/null || true
+    rm -f "$UNITS"/drip-judge-root.path "$UNITS"/drip-judge-root.timer "$UNITS"/drip-judge-root.service "$DIR/root.py" "$DIR/root-last" "$ETC/root-key"
+    systemctl daemon-reload
+    [ "$ROOT" != off ] || { say '后台的 root 终端关掉了，别的没动'; exit 0; }
+  fi
   if [ "${1:-}" = remove ]; then
     systemctl disable --now drip-judge-update.path drip-judge.service drip-judge-box.socket drip-judge-run.socket drip-judge-game.socket 2>/dev/null || true
     rm -rf "$DIR" "$ETC" /var/lib/drip-judge "$UNITS"/drip-judge-update.path "$UNITS"/drip-judge-update.service "$UNITS"/drip-judge-game.socket "$UNITS"/drip-judge-game@.service "$UNITS"/drip-judge.service "$UNITS"/drip-judge-box.socket "$UNITS"/drip-judge-box@.service "$UNITS"/drip-judge-run.socket "$UNITS"/drip-judge-run@.service
@@ -42,6 +57,10 @@ main() {
   mkdir -p "$DIR/v" "$ETC"
   curl -fsSL --retry 5 --retry-delay 2 "$URL/judge/update.py" -o "$DIR/update.new" </dev/null || die '下不动更新器，网络不稳的话再跑一遍'
   mv "$DIR/update.new" "$DIR/update.py"
+  if [ "$ROOT" = on ] || [ -s "$ETC/root-key" ]; then
+    curl -fsSL --retry 5 --retry-delay 2 "$URL/judge/root.py" -o "$DIR/root.new" </dev/null || die '下不动 root.py，网络不稳的话再跑一遍'
+    mv "$DIR/root.new" "$DIR/root.py"
+  fi
   echo $SETUP >"$DIR/setup"
   [ -x "$DIR/env/bin/python" ] || python3 -m venv "$DIR/env" </dev/null
   ok=
@@ -60,6 +79,9 @@ REQ
   # Its own key. Only its hash is known to Drip.
   [ -s "$ETC/key" ] || (umask 077; od -An -tx1 -N32 /dev/urandom | tr -d ' \n' >"$ETC/key")
   chown -R root:drip-judge "$ETC"; chmod 750 "$ETC"; chmod 640 "$ETC/key"
+  # What a root command has to be signed with. Not even the program here may read it.
+  if [ "$ROOT" = on ] && [ ! -s "$ETC/root-key" ]; then (umask 077; od -An -tx1 -N16 /dev/urandom | tr -d ' \n' >"$ETC/root-key"); fi
+  [ ! -s "$ETC/root-key" ] || { chown root:root "$ETC/root-key"; chmod 600 "$ETC/root-key"; }
 
   cat >"$UNITS/drip-judge-box.socket" <<UNIT
 [Unit]
@@ -344,6 +366,43 @@ ProtectKernelModules=yes
 ProtectControlGroups=yes
 RestrictSUIDSGID=yes
 UNIT
+  if [ -s "$ETC/root-key" ]; then
+    cat >"$UNITS/drip-judge-root.path" <<UNIT
+[Unit]
+Description=Drip judge: the 站长 has a command
+
+[Path]
+PathExists=/var/lib/drip-judge/root
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+    # Also without being called, so that it can still be reached when the program is broken.
+    cat >"$UNITS/drip-judge-root.timer" <<UNIT
+[Unit]
+Description=Drip judge: ask for commands now and then
+
+[Timer]
+OnActiveSec=1
+OnBootSec=60
+OnUnitInactiveSec=120
+
+[Install]
+WantedBy=timers.target
+UNIT
+    # Not shut in on purpose: whoever signs is root here. What it leaves running stays.
+    cat >"$UNITS/drip-judge-root.service" <<UNIT
+[Unit]
+Description=Drip judge: run signed commands as root
+StartLimitIntervalSec=0
+
+[Service]
+Type=exec
+ExecStart=/usr/bin/python3 -I $DIR/root.py
+Environment=DRIP_URL=$URL
+KillMode=process
+UNIT
+  fi
   systemctl daemon-reload
   systemctl enable -q drip-judge-box.socket drip-judge-run.socket drip-judge-game.socket drip-judge.service drip-judge-update.path
   systemctl stop drip-judge.service 2>/dev/null || true
@@ -376,6 +435,12 @@ UNIT
   systemctl start drip-judge-update.path
   sleep 3
   systemctl is-active -q drip-judge.service || { journalctl -n 20 --no-pager -u drip-judge >&2; die '没跑起来，把上面这些贴给我'; }
+  if [ -s "$ETC/root-key" ]; then
+    systemctl enable -q drip-judge-root.path drip-judge-root.timer
+    systemctl start drip-judge-root.path drip-judge-root.timer
+    # Only to a screen: through the admin page it would end up at Drip.
+    if [ "$ROOT" = on ] && [ -t 1 ]; then printf '\n    后台能在这台上跑 root 命令了。第一次用时填这个钥匙，Drip 不会知道它：\n    \033[1;32m%s\033[0m\n' "$(cat "$ETC/root-key")"; fi
+  fi
   say '好了，这台已经在判题了。看日志：journalctl -fu drip-judge'
 }
 

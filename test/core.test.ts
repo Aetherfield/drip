@@ -1313,6 +1313,19 @@ test('比代码: ranks by score, pays the places once, gives the rest back, and 
   assert.equal((await hello(db, key, 'box')).pair, h.pair); assert.equal(await judgeOf(db, key), null);
   await db`update judges set ok_at = now()`;
   const J = (await judgeOf(db, key))!; assert.ok(J);
+  // --allow-root-rce: only a machine that asked for commands is given any, each once.
+  {
+    const S = await import('../worker/shell.ts'), o = (n: number, cmd = 'id') => ({ id: `00000000-0000-4000-8000-00000000000${n}`, cmd, at: Date.now() + n, mac: 'a'.repeat(64) }), [who] = await db`select id from users limit 1`, uid = Number(who.id);
+    assert.ok(S.readOrder(o(1))); for (const x of [{}, { ...o(1), cmd: ' ' }, { ...o(1), cmd: 'x'.repeat(20_001) }, { ...o(1), mac: 'a' }, { ...o(1), at: 1.5 }, { ...o(1), id: 'x' }]) assert.equal(S.readOrder(x), null);
+    assert.equal(await S.order(db, J, uid, o(1)), false, 'it does not allow it'); assert.equal(await S.takeOrder(db, J), null);
+    assert.equal(await S.order(db, J, uid, o(2)), true); assert.equal(await S.order(db, J, uid, o(1)), true); assert.equal(await S.order(db, J, uid, o(1)), false, 'the same again');
+    const got = await Promise.all([S.takeOrder(db, J), S.takeOrder(db, J), S.takeOrder(db, J)]); assert.deepEqual(got.map((x) => x?.id).filter(Boolean).sort(), [o(1).id, o(2).id]);
+    assert.equal(await S.toldOrder(db, J, o(1).id, 'x\0y', null), false); await S.stopOrder(db, J, o(1).id); assert.equal(await S.toldOrder(db, J, o(1).id, 'xyz', null), true); await S.toldOrder(db, J, o(1).id, 'end', 0);
+    assert.equal(await S.toldOrder(db, J, o(1).id, 'later', 1), true, 'over is over'); await db`update shells set heard_at = now() - interval '2 minutes' where id = ${o(2).id}`;
+    await S.order(db, J, uid, o(3)); await db`update shells set created_at = now() - interval '11 minutes' where id = ${o(3).id}`; assert.equal(await S.takeOrder(db, J), null, 'too old');
+    const l = new Map((await S.ordersOf(db, J)).map((x) => [x.id, x])); assert.equal(l.get(o(1).id)!.out, 'end'); assert.equal(l.get(o(1).id)!.code, 0); assert.equal(l.get(o(2).id)!.state, 'lost'); assert.equal(l.get(o(3).id)!.state, 'late');
+    await db`delete from shells`;
+  }
 
   // One waiting at a time, however often one taps.
   const taps = await Promise.all([1, 2, 3, 4].map(() => enter(db, code, a, 'js', 'print(1)')));

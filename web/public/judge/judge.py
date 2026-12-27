@@ -207,7 +207,10 @@ async def listen(bells):
             async with websockets.connect(URL.replace('http', 'ws', 1) + '/api/judge/live', additional_headers={'Authorization': HEAD['Authorization']}, user_agent_header=HEAD['User-Agent'], ping_interval=30, ping_timeout=30, max_size=65536) as ws:
                 log('连上了')
                 wait = 2
-                async for _ in ws:
+                async for m in ws:
+                    # The 站长 has a command. This program can only wake root.py, if that is there at all.
+                    if '"root"' in str(m):
+                        leave('root', '1')
                     for b in bells:
                         b.set()
         except (OSError, asyncio.TimeoutError, websockets.WebSocketException) as e:

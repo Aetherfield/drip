@@ -5,6 +5,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 
 const FILES = ['box.py', 'build.py', 'game.js', 'game.py', 'game.wasm', 'games.py', 'inc/bits/stdc++.h', 'inc/stub.cpp', 'js.wasm', 'judge.py', 'run.py', 'selftest.py',
   'hb/box.mjs', 'hb/box.py', 'hb/py.mjs', 'hb/codes.mjs', 'hb/hash.mjs', 'hb/imports.mjs', 'hb/index.mjs', 'hb/ledger.mjs', 'hb/main.mjs', 'hb/money.mjs', 'hb/network.mjs', 'hb/params.mjs', 'hb/prelude.mjs', 'hb/random.mjs', 'hb/records.mjs', 'hb/scenario.mjs', 'hb/seeds.mjs', 'hb/testing.mjs', 'hb/text.mjs', 'hb/time.mjs', 'hb/tools.mjs', 'hb/verdict.mjs'];
+/** Not in the list: update.py and root.py, which run as root and only change with judge.sh. */
 /** These decide how many instructions an entry takes: not to change while a contest counts them. */
 const COUNTS = ['box.py', 'inc/bits/stdc++.h', 'inc/stub.cpp', 'js.wasm'];
 const sha = (x: string | Buffer) => createHash('sha256').update(x).digest('hex');

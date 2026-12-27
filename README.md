@@ -82,6 +82,8 @@
 
 **内嵌图**（`worker/picture.ts`）：`/r/<code>.svg`，贴在帖子里显示还剩多少，最多缓存 1 分钟。红包页「贴到帖子里」能复制 Markdown
 
+**判题机的 root 终端**（`judge/root.py`、`worker/shell.ts`）：默认没有，装的时候带 `--allow-root-rce` 才开，`--no-root-rce` 关掉。站长在后台「判题」里跑命令，命令在浏览器里用机器生成的钥匙签名（HMAC），机器核对了才执行，每条只认一次、10 分钟内有效。钥匙在 `/etc/drip-judge/root-key`，Drip 不知道；谁有它又能用站长账号，谁就是那台机器的 root
+
 **比代码**：原生跑 C、C++、Rust、JS、Python。按谁先做出来排，之前每错一次多算 20 分钟（编译不过不算），或者比代码长短。
 
 **在哪跑**：判题机的 `run.py`，每次一个新箱子。systemd 那层没网、独立用户、看不到钥匙；`run.py` 再禁掉起进程、开连接、建文件、读别的进程的内存。`judge/hb/` 是 lafish 的运行时（MIT），一个字没改，Drip 的入口是里面的 `box.mjs`。判题机要重跑一次 `judge.sh`（`SETUP=2`）才认得这些。

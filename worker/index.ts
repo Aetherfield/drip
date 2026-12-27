@@ -13,6 +13,7 @@ import { createLdcPacket, forgetSecrets, grabLdc, payPoints, payShare, retryPayo
 import { appOf, createKey, newPid, newSecret, MAX_APPS, cancelOrder, openDispute, withdrawDispute, refuseDispute, refundSilent, DISPUTE_DAYS, payOrder, pointsBalance, pointsQuery, pointsTransfer, readUrl, refundOrder, sendNotifies, sendTo, submitOrder, wayBack } from './open.ts';
 import { COVERS, FACES, FLAGS, flagsOf, has, isFlag, isLevel, mayWear, setFlag, type Flag } from './flags.ts';
 import { deploy, editReferee, fill, hand, Late, MAX_ANSWER, MAX_FAILS, nextRiddle, openRiddle, prepare, readDraft, refereeOf, refereesOf, riddleDone, sortParams, SPEAKS, TAKES, trialOf, tryOnce, versionOf, viewOf } from './riddle.ts';
+import { order, ordersOf, readOrder, stopOrder, takeOrder, toldOrder } from './shell.ts';
 import { countingNow, heardVersion, standing, type Newest } from './judges.ts';
 import { askLegs, grossFor, legOf, payWaiting, refundLdc, settleLeg, startLdc, startTopUp } from './cashier.ts';
 import { BadTests, boardOf, createContest, enter, entryDone, hello, judgeOf, judgesUp, LANGS, judgesOnline, MAX_ENTRIES, MAX_SOURCE, nextEntry, readContest, settleContests, testsOf } from './contest.ts';
@@ -216,7 +217,7 @@ const needJudge = async (c: C) => {
 };
 /** All of them listen in one room, which only ever says that there is something to do. */
 const JUDGES = 'judges';
-const callJudges = (env: Env) => env.ROOM.get(env.ROOM.idFromName(JUDGES)).publish({ work: true }).catch(() => {});
+const callJudges = (env: Env, root = false) => env.ROOM.get(env.ROOM.idFromName(JUDGES)).publish(root ? { root: true } : { work: true }).catch(() => {});
 app.post('/api/judge/hello', async (c) => {
   const b = (await body(c)) as { key?: unknown; name?: unknown };
   if (typeof b.key !== 'string' || !/^[0-9a-f]{64}$/.test(b.key)) throw new HttpError(400, 'bad_input');
@@ -263,6 +264,13 @@ app.post('/api/judge/done', async (c) => {
 });
 
 /** What came of one handed in to a 判定器, or of a 试跑. */
+/** root.py of a machine set up with --allow-root-rce: asks for a command, or tells how one goes. */
+app.post('/api/judge/shell', async (c) => {
+  const id = await needJudge(c), b = (await body(c)) as { id?: unknown; out?: unknown; code?: unknown }, sql = c.get('sql');
+  if (b.id === undefined) return c.json({ order: await takeOrder(sql, id) });
+  if (typeof b.id !== 'string' || !/^[0-9a-f-]{36}$/.test(b.id) || typeof b.out !== 'string') throw new HttpError(400, 'bad_input');
+  return c.json({ stop: await toldOrder(sql, id, b.id, b.out, Number.isInteger(b.code) ? (b.code as number) : null) });
+});
 /** 联网: a request of the judge.js that this machine is running. */
 app.post('/api/judge/net', async (c) => {
   const r = await askFor(c.get('sql'), await needJudge(c), await body(c), { secret: c.env.SESSION_SECRET, origin: c.env.APP_ORIGIN, open: opener(c.env) });
@@ -1868,14 +1876,26 @@ app.post('/api/admin/points/:id/on', async (c) => {
   return c.json(await adminPoints(sql));
 });
 
+/** Root there, so for the 站长 alone and not for other admins. */
+const needOwner = (c: C) => { const uid = needAdmin(c); if (!isOwner(c.env, uid)) throw new HttpError(403, 'owner'); return uid; };
+app.get('/api/admin/judges/:id{[0-9a-f-]{36}}/shell', async (c) => { needOwner(c); return c.json({ items: await ordersOf(c.get('sql'), c.req.param('id')) }); });
+app.post('/api/admin/judges/:id{[0-9a-f-]{36}}/shell', async (c) => {
+  const uid = needOwner(c), id = c.req.param('id'), b = (await body(c)) as { stop?: unknown; id?: unknown }, sql = c.get('sql');
+  if (typeof b.stop === 'string' && /^[0-9a-f-]{36}$/.test(b.stop)) { await stopOrder(sql, id, b.stop); return c.json({ ok: true }); }
+  const o = readOrder(b);
+  if (!o) throw new HttpError(400, 'bad_input');
+  if (!(await order(sql, id, uid, o))) throw new HttpError(409, 'cannot');
+  c.executionCtx.waitUntil(callJudges(c.env, true));
+  return c.json({ ok: true });
+});
 app.get('/api/admin/judges', async (c) => {
-  needAdmin(c);
+  const owner = isOwner(c.env, needAdmin(c));
   const sql = c.get('sql');
   const now = await newest(c), held = await countingNow(sql);
-  const rows = await sql`select version, counts, setup, want, note, id, name, pair, ok_at, seen_at, coalesce(seen_at > now() - interval '150 seconds', false) as online, (select count(*)::int from entries where judge_id = j.id and state = 'done') + (select count(*)::int from tries where judge_id = j.id and state = 'done') as done
+  const rows = await sql`select version, counts, setup, want, note, root_at is not null as root, id, name, pair, ok_at, seen_at, coalesce(seen_at > now() - interval '150 seconds', false) as online, (select count(*)::int from entries where judge_id = j.id and state = 'done') + (select count(*)::int from tries where judge_id = j.id and state = 'done') as done
     from judges j where gone_at is null and (ok_at is not null or created_at > now() - interval '1 hour') order by ok_at is not null, created_at desc`;
   const [q] = await sql`select (select count(*) from entries where state <> 'done')::int + (select count(*) from tries where state <> 'done')::int as n`;
-  return c.json({ waiting: q.n, items: rows.map((j) => ({ id: j.id, name: j.name, pair: j.ok_at ? null : j.pair, online: j.online, seenAt: j.seen_at, done: j.done, update: j.ok_at ? standing(j as any, now, held) : null, note: j.note })), news: now.news });
+  return c.json({ waiting: q.n, items: rows.map((j) => ({ id: j.id, name: j.name, pair: j.ok_at ? null : j.pair, online: j.online, seenAt: j.seen_at, done: j.done, update: j.ok_at ? standing(j as any, now, held) : null, note: j.note, root: owner && !!j.ok_at && j.root })), news: now.news });
 });
 app.post('/api/admin/judges/:id', async (c) => {
   needAdmin(c);

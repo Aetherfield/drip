@@ -1,7 +1,7 @@
 import { t } from '../lib/i18n.svelte';
 import { oops } from '../lib/state.svelte';
 import type { Oops } from '../lib/oops';
-import { contest, done, CLAIM, CODE, INVITES, NOTICE, PASSWORD, PAY_ID, PEOPLE, ago, later, bomb, packet, riddle, type World } from './world';
+import { contest, done, drawnOut, CLAIM, CODE, INVITES, NOTICE, PASSWORD, PAY_ID, PEOPLE, ago, later, bomb, packet, riddle, type World } from './world';
 
 export type Scene = { id: string; name: string; path: string; set?: (w: World) => void; /** Clicked in turn once the page is there. */ click?: string[] };
 export type Group = { name: string; scenes: Scene[] };
@@ -27,6 +27,7 @@ export const groups = (): Group[] => [
     { id: 'menu', name: t('头像菜单'), path: '/', set: (w) => { w.user.isAdmin = true; }, click: ['button.me'] },
     { id: 'menu-out', name: t('设置，没登录'), path: '/', set: out, click: ['button.me'] },
     { id: 'square', name: t('广场'), path: '/square' },
+    { id: 'rank', name: t('排行榜'), path: '/rank' },
     { id: 'square-empty', name: t('广场，空的'), path: '/square', set: (w) => { w.square = []; } },
   ] },
   { name: t('红包'), scenes: [
@@ -36,6 +37,9 @@ export const groups = (): Group[] => [
     { id: 'packet-wait', name: t('还没开抢'), path: R, set: (w) => { w.packet = packet({ openAt: later(3), left: 8, takers: [], fastest: null, luckiest: null, unluckiest: null }); } },
     { id: 'packet-mine', name: t('抢到了'), path: R, set: (w) => { w.packet = packet({ mine: '3.18', left: 4 }); } },
     { id: 'packet-gone', name: t('抢完了'), path: R, set: (w) => { w.packet = packet(done()); } },
+    { id: 'packet-raise', name: t('有人加注'), path: R, set: (w) => { w.packet = packet({ total: '28.00', count: 11, left: 8, raised: '8.00', raises: [{ n: 1, username: 'kite', avatar: PEOPLE.kite.avatar, amount: '8.00', count: 3, at: ago(2) }] }); } },
+    { id: 'packet-raise-equal', name: t('均分，能加注'), path: R, set: (w) => { w.packet = packet({ kind: 'equal', rule: null, luckiest: null, unluckiest: null, takers: packet().takers.map((x) => ({ ...x, amount: '2.50' })) }); } },
+    { id: 'packet-proof', name: t('抢完了，核对金额'), path: R, set: (w) => { w.packet = packet(drawnOut()); }, click: ['.proof .row', '.proof .again'] },
     { id: 'packet-double', name: t('抢完了，双冠王'), path: R, set: (w) => { w.packet = packet(done(true)); } },
     { id: 'packet-over', name: t('过期了'), path: R, set: (w) => { w.packet = packet({ over: true }); } },
     { id: 'packet-level', name: t('等级不够'), path: R, set: (w) => { w.packet = packet({ minLevel: 3, tooLow: true }); } },

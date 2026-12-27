@@ -16,6 +16,8 @@
   import Check from '../lib/Check.svelte';
   import Tile from '../lib/Tile.svelte';
   import Embed from '../lib/Embed.svelte';
+  import Raise from '../lib/Raise.svelte';
+  import Proof from '../lib/Proof.svelte';
   import Contest from './Contest.svelte';
   import Riddle from './Riddle.svelte';
   import { rainOf } from '../lib/cover';
@@ -59,6 +61,8 @@
         if (d.board) pushed = d.board;
         if (d.riddle) news = d.riddle;
         if (d.over && (p.kind === 'code' || p.kind === 'riddle')) load();
+        // More shares than before: nothing here counts up by itself.
+        if (d.raised) { setTimeout(load, Math.random() * 600); return; }
         if (typeof d.left === 'number') p.left = Math.min(p.left, d.left);
         if (d.paused) p.paused = true;
         if (d.over) p.over = true;
@@ -192,6 +196,7 @@
   // The last share is gone: check the final 手气王 once, spread out so a full room does not ask in the same instant.
   let settled = false;
   $effect(() => {
+    if (p && p.left > 0) settled = false; // somebody added some
     if (settled || !p || p.over || p.left > 0) return;
     settled = true;
     setTimeout(load, 300 + Math.random() * 1500);
@@ -369,6 +374,7 @@
       </section>
     {/if}
 
+    <Raise {p} {unit} ended={p.over} done={load} />
     {#if p.takers.length}
       <h2 class="section-head">{t('谁抢到了')}</h2>
       <div class="group">
@@ -382,6 +388,7 @@
         {/each}
       </div>
     {/if}
+    <Proof {p} />
     </div></div>
   {/if}
 </main>

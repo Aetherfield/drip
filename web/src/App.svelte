@@ -6,6 +6,7 @@
   import Amount from './lib/Amount.svelte';
   import Home from './pages/Home.svelte';
   import Square from './pages/Square.svelte';
+  import Rank from './pages/Rank.svelte';
   import Judges from './pages/Judges.svelte';
   import Judge from './pages/Judge.svelte';
   import Write from './pages/Write.svelte';
@@ -37,7 +38,7 @@
   const failed = $derived(oops.now ?? (session.down && !session.me?.user && route.path !== '/' && !code && !payId ? session.down : null));
   const alert = $derived(!!(session.me?.notices?.length || session.me?.claims?.length));
   // The 红包 page names itself once it has loaded.
-  const TITLES: Record<string, string> = { '/': t('Drip 红包'), '/square': t('广场 · Drip'), '/judges': t('判定器广场 · Drip'), '/judges/new': t('写判定器 · Drip'), '/send': t('发红包 · Drip'), '/wallet': t('雨额 · Drip'), '/mine': t('我的红包 · Drip'), '/merchant': t('LDC 商户 · Drip'), '/connect': t('接入 · Drip'), '/check': t('试试人机验证 · Drip'), '/devices': t('登录过的设备 · Drip'), '/admin': t('管理后台 · Drip') };
+  const TITLES: Record<string, string> = { '/': t('Drip 红包'), '/square': t('广场 · Drip'), '/judges': t('判定器广场 · Drip'), '/rank': t('排行榜 · Drip'), '/judges/new': t('写判定器 · Drip'), '/send': t('发红包 · Drip'), '/wallet': t('雨额 · Drip'), '/mine': t('我的红包 · Drip'), '/merchant': t('LDC 商户 · Drip'), '/connect': t('接入 · Drip'), '/check': t('试试人机验证 · Drip'), '/devices': t('登录过的设备 · Drip'), '/admin': t('管理后台 · Drip') };
   $effect(() => { if (!code && !failed) { const name = payId ? t('付款 · Drip') : inviteCode ? t('邀请 · Drip') : sendWith ? t('发红包 · Drip') : judge?.[2] ? t('写判定器 · Drip') : judge ? t('判定器 · Drip') : TITLES[route.path]; if (name) document.title = name; } });
   const TABS = [['/square', t('广场')], ['/send', t('发红包')], ['/mine', t('我的红包')], ['/connect', t('接入')]] as const;
   const back = $derived.by(() => { const d = degraded.until ? new Date(degraded.until) : null; return d && +d > Date.now() ? d.toLocaleTimeString(locale(), { hour: '2-digit', minute: '2-digit' }) : null; });
@@ -57,7 +58,7 @@
     <span>Drip</span>
   </a>
   <nav class="tabs" aria-label={t('页面')}>
-    {#each TABS as [to, name] (to)}<a href={to} aria-current={route.path === to || (to === '/square' && route.path.startsWith('/judges')) || (to === '/send' && sendWith) ? 'page' : undefined}>{name}</a>{/each}
+    {#each TABS as [to, name] (to)}<a href={to} aria-current={route.path === to || (to === '/square' && (route.path.startsWith('/judges') || route.path === '/rank')) || (to === '/send' && sendWith) ? 'page' : undefined}>{name}</a>{/each}
   </nav>
   <span class="spacer"></span>
   {#if session.me?.user}
@@ -76,6 +77,8 @@
   <Home />
 {:else if route.path === '/square'}
   <Square />
+{:else if route.path === '/rank'}
+  <Rank />
 {:else if route.path === '/judges'}
   <Judges />
 {:else if route.path === '/judges/new'}

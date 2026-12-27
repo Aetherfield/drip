@@ -39,7 +39,7 @@
 {:else}
 <main class="page broad">
   <h1 class="large-title">{t('广场')}</h1>
-  <div class="which"><Seg label={t('广场')} value="packets" options={[['packets', t('红包')], ['judges', t('判定器')]]} onpick={(v) => { if (v === 'judges') go('/judges'); }} /></div>
+  <div class="which"><Seg label={t('广场')} value="packets" options={[['packets', t('红包')], ['judges', t('判定器')], ['rank', t('排行榜')]]} onpick={(v) => { if (v !== 'packets') go(v === 'judges' ? '/judges' : '/rank'); }} /></div>
   <p class="footnote">{t('发红包时打开「出现在广场」的才会在这里。')}</p>
   {#if shown?.length}
     <div class="list">
@@ -68,7 +68,7 @@
 {/if}
 
 <style>
-  .which { max-width: 320px; margin: 14px 0 12px; }
+  .which { max-width: 420px; margin: 14px 0 12px; }
   .list { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(300px, 100%), 1fr)); gap: 16px; margin-top: 20px; }
   .spot { position: relative; }
   .spot:has(.more) { margin-bottom: 25px; }

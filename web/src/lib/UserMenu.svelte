@@ -43,6 +43,7 @@
         <button role="menuitem" class="rise" style="--i:1" onclick={() => nav('/mine')}><Icon icon="history" size={16} /><span>{t('我的红包')}</span><span class="path num">/mine</span></button>
         <button role="menuitem" class="rise" style="--i:2" onclick={() => nav('/send')}><Icon icon="plus" size={16} /><span>{t('发红包')}</span><span class="path num">/send</span></button>
         <button role="menuitem" class="rise" style="--i:3" onclick={() => nav('/square')}><Icon icon="grid" size={16} /><span>{t('红包广场')}</span><span class="path num">/square</span></button>
+        <button role="menuitem" class="rise" style="--i:3" onclick={() => nav('/rank')}><Icon icon="crown" size={16} /><span>{t('排行榜')}</span><span class="path num">/rank</span></button>
         <button role="menuitem" class="rise" style="--i:4" onclick={() => nav('/merchant')}><Icon icon="store" size={16} /><span>{t('LDC 商户')}</span><span class="path num">/merchant</span></button>
         <button role="menuitem" class="rise" style="--i:5" onclick={() => nav('/connect')}><Icon icon="plug" size={16} /><span>{t('接入别的站')}</span><span class="path num">/connect</span></button>
         <button role="menuitem" class="rise" style="--i:6" onclick={() => nav('/devices')}><Icon icon="laptop" size={16} /><span>{t('登录过的设备')}</span><span class="path num">/devices</span></button>

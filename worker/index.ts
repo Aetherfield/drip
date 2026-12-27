@@ -21,7 +21,8 @@ import { readPromo, room } from './promo.ts';
 import { askFor, publicKeys, sign as signFor } from './net.ts';
 import { picture } from './picture.ts';
 import { aboutPoints, balanceAt, pointsCols, pointsOf, promised, readUrl as readSite, shownAmount, stepText, testPoints, upTo, type Points } from './points.ts';
-import { LEAST, raise, raisesOf } from './raise.ts';
+import { LEAST, proofOf, raise, raisesOf } from './raise.ts';
+import { rankOf } from './rank.ts';
 import { heldFor, namesOf, noticesFor, traceDisputes } from './trace.ts';
 import { DAILY, RELAY, sendLetters, writeLetters } from './letters.ts';
 import { MAX_TOTAL, type Rule, formatAmount, hashPassword, parseAmount } from './money.ts';
@@ -1528,7 +1529,7 @@ app.post('/api/packets', async (c) => {
     senderId: uid, kind, rule: kind === 'lucky' ? rule : undefined, title, total, count,
     passwords, hint: passwords.length && hint ? hint : null,
     public: b.public === true,
-    openAt, ttlHours, topicId, minLevel, tokensOk: b.tokensOk !== false, ...(await dressOf(c, b)),
+    openAt, ttlHours, topicId, minLevel, tokensOk: b.tokensOk !== false, ...(b.raise === false ? { openRaise: false } : {}), ...(await dressOf(c, b)),
   } as const;
   if (checks.length) {
     const on = (await checksFor(c)).map((x) => x.kind);
@@ -1568,7 +1569,7 @@ app.post('/api/contests', async (c) => {
       || ![0, 1, 2, 3, 4].includes(minLevel) || (topicId !== null && (!Number.isSafeInteger(topicId) || topicId <= 0)) || typeof b.requestId !== 'string' || !/^[A-Za-z0-9_-]{8,64}$/.test(b.requestId)) throw new HttpError(400, 'bad_input');
   // Without a machine nobody would ever hear how they did.
   if (!(await judgesOnline(sql, 3))) throw new HttpError(409, 'no_judge');
-  const packet = { senderId: uid, kind: 'code', title, total, count, passwords: [] as string[], hint: null, public: b.public === true, openAt: null, ttlHours, topicId, minLevel, tokensOk: false, ...(await dressOf(c, b)) } satisfies NewPacket;
+  const packet = { senderId: uid, kind: 'code', title, total, count, passwords: [] as string[], hint: null, public: b.public === true, openAt: null, ttlHours, topicId, minLevel, tokensOk: false, ...(b.raise === false ? { openRaise: false } : {}), ...(await dressOf(c, b)) } satisfies NewPacket;
   const made = await sendPacket(sql, packet, {
     request: { id: b.requestId, body: { ...packet, statement: contest.statement, score: contest.score, ms: contest.ms, tests: createHash('sha256').update(tests).digest('hex'), even } }, held: (t) => heldFor(t, uid),
     make: async (t, p) => {
@@ -1800,13 +1801,22 @@ app.post('/api/riddles/:code/tries', async (c) => {
   return c.json({ id: r.id });
 });
 
-app.post('/api/riddles/:code/raise', async (c) => {
-  const uid = needPage(c), code = c.req.param('code'), b = (await body(c)) as { amount?: unknown; requestId?: unknown }, amount = typeof b.amount === 'string' ? parseAmount(b.amount) : null;
-  if (!amount || amount < LEAST || amount > MAX_TOTAL || typeof b.requestId !== 'string' || !/^[A-Za-z0-9_-]{8,64}$/.test(b.requestId)) throw new HttpError(400, 'bad_input');
-  const r = await raise(c.get('sql'), code, uid, amount, b.requestId, (t) => heldFor(t, uid));
+/** 加注, to any kind. Pages from before ask at the first of these addresses. */
+app.on('POST', ['/api/riddles/:code/raise', '/api/packets/:code/raise'], async (c: C) => {
+  const uid = needPage(c), code = c.req.param('code') ?? '', b = (await body(c)) as { amount?: unknown; count?: unknown; requestId?: unknown }, amount = typeof b.amount === 'string' ? parseAmount(b.amount) : null, count = b.count == null ? null : Number(b.count);
+  if (!amount || amount < LEAST || (count !== null && (!Number.isInteger(count) || count < 1 || count > 1000)) || typeof b.requestId !== 'string' || !/^[A-Za-z0-9_-]{8,64}$/.test(b.requestId)) throw new HttpError(400, 'bad_input');
+  // 三方积分 of the sender's own: there has to be enough of them over there.
+  const [m] = await c.get('sql')`select points_id from packets where code = ${code} and sender_id = ${uid} and currency = 'points'`, coin = m ? await pointsOf(c.get('sql'), m.points_id) : null;
+  if (m && !coin) throw new HttpError(409, 'no_points');
+  if (coin) await covered(c, uid, coin, amount);
+  const r = await raise(c.get('sql'), code, uid, amount, b.requestId, (t) => heldFor(t, uid), count);
   if (!r.ok) throw new HttpError(r.reason === 'missing' ? 404 : 409, r.reason);
-  memo(c).drop(`rid:${code}`, `pkt:${code}`, 'sq:');
-  if (!r.again) c.executionCtx.waitUntil(c.env.ROOM.get(c.env.ROOM.idFromName(code)).publish({ riddle: { raised: true, total: formatAmount(r.total) } }).catch(() => {}));
+  // One that was empty has shares again (gone).
+  memo(c).drop(`rid:${code}`, `pkt:${code}`, `con:${code}`, `gone:${code}`, 'sq:');
+  if (!r.again) {
+    c.executionCtx.waitUntil(c.env.ROOM.get(c.env.ROOM.idFromName(code)).publish(r.kind === 'riddle' ? { riddle: { raised: true, total: formatAmount(r.total) } } : { raised: true }).catch(() => {}));
+    if (r.kind === 'code') c.executionCtx.waitUntil(tellBoard(c, code, false));
+  }
   return c.json({ total: formatAmount(r.total) });
 });
 /** 认人: the page that comes with a 判定器 asks who is looking, and they have said yes. For the site of that page only. */
@@ -1940,7 +1950,7 @@ app.post('/api/packets/:code/passwords', async (c) => {
 const packetOf = (c: C, code: string) => memo(c).get(`pkt:${code}`, 4000, async () => {
   const sql = c.get('sql');
   const [p] = await sql`
-    select p.id, p.code, p.kind, p.title, p.total, p.count, p.public, p.open_at, p.expires_at, p.refunded_at, p.currency, ${pointsCols(sql)}, p.paused, p.rule, p.spread, p.min_level, p.tokens_ok, p.cover, to_json(p.checks) as checks,
+    select p.id, p.code, p.kind, p.title, p.total, p.count, p.public, p.open_at, p.expires_at, p.refunded_at, p.currency, ${pointsCols(sql)}, p.paused, p.rule, p.spread, p.min_level, p.tokens_ok, p.cover, to_json(p.checks) as checks, p.open_raise, (select min(amount) from shares where packet_id = p.id) as least,
       (select count(*)::int from payouts where packet_id = p.id and status in ('pending', 'failed')) as unpaid,
       p.passwords is not null as has_password, coalesce(cardinality(p.passwords), 0) as pw_count, p.hint, p.sender_id,
       u.username as sender, u.name as sender_name, u.avatar as sender_avatar,
@@ -1948,25 +1958,27 @@ const packetOf = (c: C, code: string) => memo(c).get(`pkt:${code}`, 4000, async 
     from packets p join users u on u.id = p.sender_id left join points pt on pt.id = p.points_id where p.code = ${code}`;
   if (!p) return null;
   const over = p.refunded_at !== null || new Date(p.expires_at) <= new Date();
-  const [takers, k] = await Promise.all([sql`
+  const [takers, k, raises, seals] = await Promise.all([sql`
     select u.username, u.avatar, s.amount, s.taken_at, s.token_id is not null as token from shares s join users u on u.id = s.taker_id
     where s.packet_id = ${p.id} and s.taker_id is not null order by s.taken_at desc limit 30`,
     // Prizes come by rank, all at once: nobody was lucky or fast.
-    p.kind === 'code' || p.kind === 'riddle' ? { fastest: null, luckiest: null, unluckiest: null, slowest: null, twins: [] } : kings(sql, p.id, p.kind === 'lucky', over || p.left === 0)]);
-  return { p, over, takers, k };
+    p.kind === 'code' || p.kind === 'riddle' ? { fastest: null, luckiest: null, unluckiest: null, slowest: null, twins: [] } : kings(sql, p.id, p.kind === 'lucky', over || p.left === 0),
+    p.kind === 'riddle' ? { raised: 0, list: [] } : raisesOf(sql, p.id), p.kind === 'lucky' ? sql`select n, seal from draws where packet_id = ${p.id} order by n` : [],
+    ]);
+  return { p, over, takers, k, raises, seals };
 });
 app.get('/api/packets/:code', async (c) => {
   const code = c.req.param('code'), uid = c.get('uid'), sql = c.get('sql');
   const x = await packetOf(c, code);
   if (!x) throw new HttpError(404, 'missing');
-  const { over, takers, k } = x, [me] = uid ? await sql`
+  const { over, takers, k, raises, seals } = x, [me] = uid ? await sql`
     select coalesce(p.min_level > (select trust_level from users where id = ${uid}), false) as too_low, exists (select 1 from blocks b where b.owner_id = p.sender_id and b.user_id = ${uid}) as blocked,
       (select status from payouts where packet_id = p.id and user_id = ${uid} and status <> 'void') as pay, (select amount from shares where packet_id = p.id and taker_id = ${uid}) as mine
     from packets p where p.id = ${x.p.id}` : [{ too_low: false, blocked: false, pay: null, mine: null }];
   const p = { ...x.p, ...me } as any, on = p.checks.length ? await checksFor(c) : [];
   // One the 站长 has turned off since then is not asked for: it could not be passed.
   const checks = on.filter((x) => p.checks.includes(x.kind));
-  const show = (n: unknown) => shownAmount(n as number, p), king = (x: King | null) => x && { ...x, amount: show(x.amount) };
+  const own = uid !== null && Number(p.sender_id) === uid, show = (n: unknown) => shownAmount(n as number, p), king = (x: King | null) => x && { ...x, amount: show(x.amount) };
   return c.json({
     code: p.code, currency: p.currency, points: aboutPoints(p), paused: p.paused !== null, pay: p.pay,
     // Why, and how many wait, is the sender's business.
@@ -1981,8 +1993,36 @@ app.get('/api/packets/:code', async (c) => {
     sender: { username: p.sender, name: p.sender_name, avatar: p.sender_avatar },
     mine: p.mine === null ? null : show(p.mine),
     takers: takers.map((t) => ({ username: t.username, avatar: t.avatar, amount: show(t.amount), at: t.taken_at, token: t.token })),
+    // 加注 (raise.ts); a 判定器 tells of its own. `each`: what one more share of a 均分 costs.
+    raise: p.kind === 'riddle' ? null : { on: !over && (own || (p.open_raise && p.currency === 'drip' && !p.blocked)), everyone: p.open_raise && p.currency === 'drip', each: p.kind === 'equal' && p.least !== null ? show(p.least) : null },
+    raised: show(raises.raised), raises: raises.list.map((x) => ({ ...x, amount: show(x.amount) })),
+    /** 拼手气: the seals of its seeds (draw.ts). */
+    seals: seals.map((x) => ({ n: x.n, seal: x.seal })),
     fastest: king(k.fastest), luckiest: king(k.luckiest), unluckiest: king(k.unluckiest), slowest: king(k.slowest), twins: k.twins,
   });
+});
+
+app.get('/api/packets/:code/proof', async (c) => {
+  const code = c.req.param('code'), x = await memo(c).get(`pkt:${code}:proof`, 4000, () => proofOf(c.get('sql'), code));
+  if (!x) throw new HttpError(404, 'missing');
+  return c.json(x);
+});
+
+// ---------- 排行榜 ----------
+app.get('/api/rank', async (c) => {
+  const week = c.req.query('days') === '7', uid = c.get('uid');
+  const all = await memo(c).get(`rank:${week}`, 60_000, () => rankOf(c.get('sql'), week ? 7 : null));
+  const [me] = uid ? await c.get('sql')`select rank_hidden from users where id = ${uid}` : [];
+  const one = (x: (typeof all)['sent'][number], i: number) => ({ place: i + 1, me: x.id === uid, ...(x.hidden && x.id !== uid ? { username: null, avatar: null } : { username: x.username, avatar: x.avatar }), amount: formatAmount(x.amount), n: x.n });
+  const side = (xs: (typeof all)['sent']) => { const at = xs.findIndex((x) => x.id === uid); return { items: xs.slice(0, 50).map(one), mine: at < 0 ? null : one(xs[at], at), people: xs.length }; };
+  return c.json({ sent: side(all.sent), got: side(all.got), hidden: me?.rank_hidden ?? null });
+});
+app.post('/api/rank', async (c) => {
+  const uid = needPage(c), b = (await body(c)) as { hidden?: unknown };
+  if (typeof b.hidden !== 'boolean') throw new HttpError(400, 'bad_input');
+  await c.get('sql')`update users set rank_hidden = ${b.hidden} where id = ${uid}`;
+  memo(c).drop('rank:');
+  return c.json({ hidden: b.hidden });
 });
 
 async function grabWithLdc(c: C, code: string, uid: number, pw: string | null) {

@@ -14,7 +14,7 @@ export class PacketRoom extends DurableObject {
   }
 
   /** Called by the Worker (RPC) after a grab. */
-  async publish(msg: { left?: number; over?: boolean; paused?: boolean; /** 比代码: the ranking, as in GET /api/contests/:code. */ board?: object; /** 判定器: what everybody sees of it now. */ riddle?: object; /** For the judge machines. */ work?: boolean; root?: boolean; taker?: { username: string; avatar: string | null; amount: string; at: string; ms: number; token?: boolean } }) {
+  async publish(msg: { left?: number; over?: boolean; paused?: boolean; /** 加注: ask again. */ raised?: boolean; /** 比代码: the ranking, as in GET /api/contests/:code. */ board?: object; /** 判定器: what everybody sees of it now. */ riddle?: object; /** For the judge machines. */ work?: boolean; root?: boolean; taker?: { username: string; avatar: string | null; amount: string; at: string; ms: number; token?: boolean } }) {
     const text = JSON.stringify(msg);
     for (const ws of this.ctx.getWebSockets()) {
       try { ws.send(text); } catch { /* closed */ }

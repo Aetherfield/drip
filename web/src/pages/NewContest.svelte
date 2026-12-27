@@ -61,7 +61,7 @@
   let score = $state<'first' | 'short'>('first'), ms = $state<'1000' | '2000' | '5000'>('2000');
   let cover = $state<Cover>('red'), link = $state(''), linkBad = $state('');
   let total = $state('10'), count = $state(3), split = $state<'steps' | 'even'>('steps');
-  let ttl = $state<'1' | '6' | '24' | '72' | '168'>('24'), level = $state<'0' | '1' | '2' | '3'>('0'), pub = $state(true), topic = $state('');
+  let ttl = $state<'1' | '6' | '24' | '72' | '168'>('24'), level = $state<'0' | '1' | '2' | '3'>('0'), pub = $state(true), everyone = $state(true), topic = $state('');
   let open = $state<boolean | null>(null);
   onMount(async () => { try { open = (await api<{ open: boolean }>('/contests/open')).open; } catch {} });
 
@@ -94,7 +94,7 @@
     e.preventDefault();
     if (problem || busy) return;
     busy = true; err = '';
-    const tail = JSON.stringify(tests), body = { title: title.trim(), statement, score, ms: Number(ms), cover, link, total: money(cents), count, even: split === 'even', ttlHours: Number(ttl), minLevel: Number(level), public: pub, topicId }, form = JSON.stringify(body) + tail;
+    const tail = JSON.stringify(tests), body = { title: title.trim(), statement, score, ms: Number(ms), cover, link, total: money(cents), count, even: split === 'even', ttlHours: Number(ttl), minLevel: Number(level), public: pub, topicId, ...(everyone ? {} : { raise: false }) }, form = JSON.stringify(body) + tail;
     if (form !== last.form) last = { form, id: crypto.randomUUID() };
     try {
       const r = await api<{ code: string }>('/contests', { body: { ...body, requestId: last.id }, tail });
@@ -154,6 +154,7 @@
         <div class="row"><Tile icon="clock" tint="#ff3b30" /><span class="k">{t('多久截止')}</span><Menu label={t('多久截止')} bind:value={ttl} options={[['1', t('1 小时')], ['6', t('6 小时')], ['24', t('1 天')], ['72', t('3 天')], ['168', t('7 天')]]} /></div>
         <div class="row"><Tile icon="lock" tint="#30b0c7" /><span class="k">{t('谁能参加')}</span><Menu label={t('谁能参加')} bind:value={level} options={[['0', t('所有人')], ['1', t('{0} 级以上', 1)], ['2', t('{0} 级以上', 2)], ['3', t('{0} 级以上', 3)]]} /></div>
         <label class="row"><Tile icon="grid" tint="#5e5ce6" /><span class="k grow">{t('出现在广场')}</span><input type="checkbox" class="switch" bind:checked={pub} /></label>
+        <label class="row"><Tile icon="plus" tint="#34c759" /><span class="k grow">{t('大家都能加注')}<span class="footnote">{t('每个名次的奖金一起变多，没发完的归你')}</span></span><input type="checkbox" class="switch" bind:checked={everyone} /></label>
         <label class="row"><Tile icon="link" tint="#007aff" /><span class="k">{t('帖子')}</span><input bind:value={topic} inputmode="url" placeholder={t('可选：linux.do/t/… 帖子链接')} /></label>
       </div>
       <button class="btn send" bind:this={button} disabled={!!problem || busy}>{busy ? t('在发…') : t('开始比赛')}</button>

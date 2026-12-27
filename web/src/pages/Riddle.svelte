@@ -14,7 +14,8 @@
   import Code from '../lib/Code.svelte';
   import { dur, shake, unfold } from '../lib/motion';
   import Embed from '../lib/Embed.svelte';
-  import { api, ApiError, avatar, loginUrl, toCents, unitOf, type Packet } from '../lib/api';
+  import Raise from '../lib/Raise.svelte';
+  import { api, ApiError, avatar, loginUrl, unitOf, type Packet } from '../lib/api';
   import { session, refreshMe, theme } from '../lib/state.svelte';
   import { LANGS, type Lang } from '../lib/contest';
   import { said, told, whenName, type Note, type Riddle, type Try } from '../lib/riddle';
@@ -143,18 +144,6 @@
     finally { busy = false; }
   }
   let copied = $state(false), sure = $state(false), ending = $state(''), show = $state('');
-  // 加注. One number for one wish: sent again after a lost answer it counts once.
-  let more = $state(''), raising = $state(false), raiseMsg = $state(''), raiseSure = $state(false), wish = { form: '', id: '' }, raiseBox = $state<HTMLElement>();
-  const RAISE: Record<string, string> = { balance: t('雨额不够'), held: t('有一部分雨额因为争议冻结了，不够付'), frozen: t('有争议没还清，先不能加'), expired: t('已经结束了'), closed: t('发的人没打开加注'), many: t('加满了：每人最多 10 次，一个红包最多 100 次'), most: t('奖池太大了，加不进去'), banned: t('你的号被站长封了'), blocked: t('发的人不让你参加') };
-  async function addMore() {
-    const n = toCents(more); raiseMsg = '';
-    if (!(n >= 100)) { raiseMsg = t('至少加 1'); shake(raiseBox); return; }
-    if (!raiseSure) { raiseSure = true; setTimeout(() => (raiseSure = false), 4000); return; }
-    raiseSure = false; raising = true;
-    if (wish.form !== more) wish = { form: more, id: crypto.randomUUID() };
-    try { await api(`/riddles/${p.code}/raise`, { body: { amount: (n / 100).toFixed(2), requestId: wish.id } }); wish = { form: '', id: '' }; more = ''; reload(); refreshMe(); await load(); raiseMsg = t('加进去了'); }
-    catch (e) { raiseMsg = (e instanceof ApiError && RAISE[e.code]) || t('没成功，再试一次'); shake(raiseBox); } finally { raising = false; }
-  }
   // 三方积分 won without an account there.
   let collecting = $state(false), collected = $state('');
   async function collect() {
@@ -230,12 +219,7 @@
       <h2 class="section-head">{t('谁拿到了')}{#if r.people}<span class="footnote aside">{t('{0} 人玩过，判了 {1} 次', r.people, r.judged)}</span>{/if}</h2>
       {#if p.takers.length}<div class="group">{#each p.takers as k (k.username)}<div class="row" in:fly={{ y: -16, duration: dur(420), easing: backOut }}>{#if avatar(k.avatar, 64)}<img class="av" src={avatar(k.avatar, 64)} alt="" width="32" height="32" />{:else}<span class="av"></span>{/if}<span class="grow"><b class="one">{k.username}</b><span class="footnote">{time(k.at)}</span></span><Amount value={k.amount} {unit} /></div>{/each}</div>
       {:else}<div class="group none"><span class="subhead">{ended ? t('没有人拿到') : t('还没有人拿到')}</span></div>{/if}
-      {#if r.raise && (r.raise.on || r.raises.length)}<h2 class="section-head">{t('加注')}{#if r.raises.length}<span class="footnote aside">{t('一共加了 {0}', r.raised)}</span>{/if}</h2>
-        <div class="group" bind:this={raiseBox}>
-          {#if r.raise.on && !ended && session.me?.user}<div class="row"><Tile icon="plus" tint="#ff9500" /><input class="box" bind:value={more} inputmode="decimal" placeholder={t('加多少')} aria-label={t('加多少')} onkeydown={(e) => { if (e.key === 'Enter') addMore(); }} /><button class={['small', { sure: raiseSure }]} disabled={raising || !more.trim()} onclick={addMore}>{raising ? t('在加…') : raiseSure ? t('再点一次就扣') : t('加进奖池')}</button></div>{/if}
-          {#each r.raises.slice(0, 5) as x (x.n)}<div class="row" in:fly={{ y: -16, duration: dur(420), easing: backOut }}>{#if avatar(x.avatar, 64)}<img class="av" src={avatar(x.avatar, 64)} alt="" width="32" height="32" />{:else}<span class="av"></span>{/if}<span class="grow"><b class="one">{x.username}</b><span class="footnote">{time(x.at)}</span></span><Amount value={x.amount} /></div>{/each}
-        </div>
-        <p class={['footnote under', { bad: raiseMsg && raiseMsg !== t('加进去了') }]} role="status">{raiseMsg || t('加注是送的，不能撤回，也不会让你更容易赢。没发完的归发红包的人。')}</p>{/if}
+      {#if r.raise}<Raise {p} of={r} {ended} done={() => { reload(); return load(); }} />{/if}
       {#if r.params.length}<h2 class="section-head">{t('变量')}</h2>
         <div class="group">{#each r.params as x (x.key)}<div class="row"><span class="k">{x.label}{#if x.when !== 'now'}<span class={['when', x.when]}>{whenName(x.when)}</span>{/if}</span><span class={['v copy', { hid: !(x.key in r.values) }]}>{x.key in r.values ? told(x, r.values[x.key], p.points?.step ?? 1) : t('结束后展示')}</span></div>{/each}</div>
         {#if p.isSender && r.params.some((x) => x.when !== 'now') && !r.opened}<p class="footnote under">{t('带标记的现在只有你看得到。')}</p>{/if}{/if}

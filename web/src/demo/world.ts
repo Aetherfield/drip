@@ -1,6 +1,8 @@
 // The server the preview talks to: a handful of made-up people and amounts in memory. It behaves like the real one
 // where a screen shows a difference (a wrong 口令, the last share, a refund) and forgets everything on reload.
 import { ApiError, demo, type Claim, type Credit, type Me, type Notice, type Packet, type SquareItem } from '../lib/api';
+import type { Rank, RankPlace } from '../lib/api';
+import { drawn, sealOf } from '../../../worker/draw';
 import type { Contest } from '../lib/contest';
 import { valuesOf, type Param, type Referee, type RefereePage, type Riddle } from '../lib/riddle';
 import guessSource from '../samples/guess-number/judge.js?raw';
@@ -38,10 +40,24 @@ export const packet = (over: Partial<Packet> = {}): Packet => ({
   code: CODE, currency: 'drip', pay: null, paused: false, pausedWhy: null, unpaid: 0, kind: 'lucky', rule: 'double', spread: null,
   title: '冬至快乐，见者有份', total: '20.00', count: 8, left: 5, openAt: ago(5), expiresAt: later(1435), over: false,
   minLevel: 0, tooLow: false, blocked: false, tokensOk: true, checks: [], hasPassword: false, hint: null, isSender: false, passwordCount: null,
-  sender: mori, mine: null, takers: TAKERS,
+  sender: mori, mine: null, takers: TAKERS, raise: { on: !over.over, everyone: true, each: over.kind === 'equal' ? '2.50' : null }, raised: '0.00', raises: [], seals: (over.kind ?? 'lucky') === 'lucky' ? [{ n: 0, seal: '' }] : [],
   fastest: { username: dou.username, avatar: dou.avatar, amount: '6.05', ms: 1840 }, luckiest: { username: dou.username, avatar: dou.avatar, amount: '6.05', ms: 1840 },
   unluckiest: { username: lan.username, avatar: lan.avatar, amount: '0.42', ms: 61200 }, slowest: null, twins: [], ...over,
 });
+/** Really drawn from this seed, so that the preview can be checked like a real one. */
+const PROOF = '00000000-0000-4000-8000-0000000000aa', SEEDS = ['3c'.repeat(32), '7e'.repeat(32)];
+const batch = async (n: number, total: number, count: number) => ({ n, total, count, step: 1, seal: await sealOf(PROOF, n, SEEDS[n]), seed: SEEDS[n], shares: (await drawn({ packet: PROOF, n, total, count, step: 1, rule: { name: 'double' } }, SEEDS[n])).map((amount, i) => ({ amount, who: [dou, kite, lan, me, nan, mori][i + n * 4].username })) });
+/** The 红包 those make, all taken. */
+export const drawnOut = (): Partial<Packet> => ({ ...done(), mine: '3.77', takers: [taker(mori, '7.96', 1), taker(nan, '0.04', 2), taker(me, '3.77', 3), taker(lan, '1.54', 4), taker(kite, '5.56', 4), taker(dou, '1.13', 5)],
+  fastest: king(dou, '1.13', 1840), luckiest: king(kite, '5.56', 5200), unluckiest: king(nan, '0.04', 247000), slowest: king(nan, '0.04', 247000), twins: [], seals: [{ n: 0, seal: '' }, { n: 1, seal: '' }],
+  raised: '8.00', raises: [{ n: 1, username: lan.username, avatar: lan.avatar, amount: '8.00', count: 2, at: ago(3) }] });
+const place = (p: { username: string; avatar: string } | null, i: number, amount: string, n: number): RankPlace => ({ place: i, me: p?.username === me.username, username: p?.username ?? null, avatar: p?.avatar ?? null, amount, n });
+const extra = (n: number) => ({ username: ['tide', 'sora_no_oto', 'maple', 'chestnut', 'halo'][n], avatar: face(['#7ad7c0', '#ffd166', '#f28482', '#b08968', '#9d8df1'][n], ['#2a9d8f', '#e09f3e', '#c1454a', '#6f4e37', '#5a45c9'][n], 'TSMCH'[n]) });
+const RANK: Rank = {
+  hidden: false,
+  sent: { people: 9, mine: null, items: [place(mori, 1, '312.40', 21), place(lan, 2, '188.00', 9), place(me, 3, '143.88', 12), place(kite, 4, '96.60', 7), place(null, 5, '80.00', 2), place(extra(0), 6, '42.10', 5), place(extra(1), 7, '18.00', 3), place(extra(2), 8, '6.66', 1), place(extra(3), 9, '1.00', 1)] },
+  got: { people: 61, mine: place(me, 57, '3.18', 2), items: [place(dou, 1, '61.27', 31), place(kite, 2, '58.90', 28), place(nan, 3, '40.02', 19), place(extra(4), 4, '33.33', 14), place(null, 5, '29.10', 17), place(lan, 6, '12.72', 8)] },
+};
 const king = (p: { username: string; avatar: string }, amount: string, ms: number) => ({ username: p.username, avatar: p.avatar, amount, ms });
 /** Finished, with every title given out. */
 export const done = (both = false): Partial<Packet> => ({
@@ -111,7 +127,7 @@ export const fresh = () => ({
   staff: { items: [{ id: 1, username: me.username, avatar: me.avatar, owner: true, me: true, since: null as string | null, by: null as string | null }, { id: 5, username: dou.username, avatar: dou.avatar, owner: false, me: false, since: ago(2900), by: me.username }],
     log: [{ id: 3, user: 'doudou', what: 'POST ban', body: '{"userId":6,"reason":"小号刷红包"}', status: 200, at: ago(55) }, { id: 2, user: 'yuki', what: 'POST merchant', body: '{"pid":"demo-client-id","secret":"***"}', status: 200, at: ago(700) }, { id: 1, user: 'doudou', what: 'POST adjust', body: '{"userId":4,"amount":"-900","reason":"扣错了"}', status: 409, at: ago(1400) }] },
   contest: race(), judges: { waiting: 2, news: '判得更快了', items: [{ id: 'j2', name: 'VM-0-7-ubuntu', pair: '4172' as string | null, online: false, seenAt: null as string | null, done: 0, update: null as string | null, note: null as string | null }, { id: 'j1', name: 'shanghai', pair: null, online: true, seenAt: ago(0.5), done: 318, update: 'new', note: null, root: true }] },
-  packet: packet() as Packet | null, share: '2.68', live: false, square: SQUARE, ledger: LEDGER, more: false, credit,
+  rank: RANK, packet: packet() as Packet | null, share: '2.68', live: false, square: SQUARE, ledger: LEDGER, more: false, credit,
   sent: [{ ...item(CODE, '谢谢大家', 'yuki', '20.00', 8, 5), over: false, amount: null as string | null, at: ago(45) }, { ...item('nanf0001', '手慢无', 'yuki', '5.00', 5, 2), over: true, amount: null, at: ago(1500) }, { ...item('lant0001', '晚安', 'yuki', '8.88', 8, 0), over: true, amount: null, at: ago(4300) }],
   got: [{ ...item('kite0001', '周末愉快', 'kite', '6.66', 6, 2, { cover: 'wine' }), over: false, amount: '2.35' as string | null, at: ago(6) }, { ...item('lant0002', '新站开张，来踩踩', 'lan_tian', '100.00', 50, 31, { currency: 'ldc' }), over: false, amount: '1.72', at: ago(900) }],
   devices: [
@@ -193,6 +209,8 @@ const RULES: Rule[] = [
   }],
   ['POST', /^\/packets\/\w+\/close$/, (w) => { w.packet!.over = true; w.user.balance = add(w.user.balance, 9.4); return { balance: w.user.balance }; }],
   ['POST', /^\/packets\/\w+\/passwords$/, (w, _, b) => ({ count: (w.packet!.passwordCount = (w.packet!.passwordCount ?? 0) + b.passwords.length) })],
+  ['GET', /^\/packets\/\w+\/proof$/, async (w) => { const over = w.packet!.over || !w.packet!.left, all = [await batch(0, 1200, 4), await batch(1, 800, 2)]; return { id: PROOF, rule: 'double', spread: null, batches: all.map((b) => (over ? b : { ...b, seed: null, shares: null })) }; }],
+  ['GET', /^\/rank/, (w) => w.rank], ['POST', /^\/rank$/, (w, _, b) => { w.rank = { ...w.rank, hidden: b.hidden }; return { hidden: b.hidden }; }],
   ['POST', /^\/packets\/\w+\/resume$/, (w) => { Object.assign(w.packet!, { paused: false, pausedWhy: null, unpaid: 0 }); return { paused: null, unpaid: 0, tried: 1 }; }],
   ['POST', /^\/packets$/, (w, _, b) => {
     if (b.currency !== 'ldc') w.user.balance = add(w.user.balance, -Number(b.total));
@@ -246,7 +264,13 @@ const RULES: Rule[] = [
   ['GET', /^\/points$/, () => ({ items: [{ id: 'star', name: '星星', unit: '星星', step: 100, host: 'stars.example.com', account: null }] })],
   ['POST', /^\/points\/\w+\/key$/, () => ({ account: me.username, available: '3200' })],
   ['GET', /^\/admin\/points$/, (w) => w.points], ['POST', /^\/admin\/points/, (w) => w.points],
-  ['POST', /^\/riddles\/\w+\/raise$/, (w, _, b) => { const p = w.packet!; p.total = add(p.total, Number(b.amount)); Object.assign(w.riddle, { unclaimed: add(w.riddle.unclaimed, Number(b.amount)), raised: add(w.riddle.raised, Number(b.amount)), raises: [{ n: w.riddle.raises.length + 1, username: me.username, avatar: me.avatar, amount: b.amount, at: ago(0) }, ...w.riddle.raises] }); return { total: p.total }; }],
+  ['POST', /^\/packets\/\w+\/raise$/, (w, _, b) => {
+    const p = w.packet!, n = Number(b.amount), to = p.kind === 'riddle' ? w.riddle : p, x = { n: (to.raises?.length ?? 0) + 1, username: me.username, avatar: me.avatar, amount: b.amount, count: b.count ?? null, at: new Date().toISOString() };
+    if (n > Number(w.user.balance)) no('balance');
+    p.total = add(p.total, n); p.count += b.count ?? 0; p.left += b.count ?? 0; w.user.balance = add(w.user.balance, -n);
+    Object.assign(to, { raised: add(to.raised, n), raises: [x, ...(to.raises ?? [])] }); if (p.kind === 'riddle') w.riddle.unclaimed = add(w.riddle.unclaimed, n);
+    return { total: p.total };
+  }],
   ['POST', /^\/packets\/\w+\/collect$/, () => ({ pay: 'failed', note: '收款人不存在' })],
   ['POST', /^\/admin\/purse$/, () => ({ key: `drip_purse_${SECRET}` })],
   ['DELETE', /^\/admin\/purse$/, (w) => { w.admin.overview.purse = null; return {}; }],

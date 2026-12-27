@@ -3,6 +3,7 @@
 import type { Sql } from 'postgres';
 import { isBanned } from './blocks.ts';
 import { split, newCode, type Rule } from './money.ts';
+import { draw } from './draw.ts';
 
 /** Array literal as text, so it works with fetch_types: false (Workers). */
 export const pgArray = (xs: (number | string)[]) => `{${xs.join(',')}}`;
@@ -60,13 +61,22 @@ export type NewPacket = {
   link?: string | null;
   /** Its id, where that had to be known before. */
   id?: string;
+  /** false = only the sender may add to it (raise.ts). 判定器 keep their own word for it. */
+  openRaise?: boolean;
 };
+
+/** The shares of a new 红包. `kept`: what `draws` keeps of a 拼手气. `step`: the smallest amount. */
+export async function sharesOf(p: NewPacket, id: string, step = 1) {
+  if (p.kind !== 'lucky') return { amounts: split(p.total / step, p.count, 'equal').map((n) => n * step), kept: null };
+  const { amounts, seed, seal } = await draw({ packet: id, n: 0, total: p.total, count: p.count, step, rule: p.rule ?? { name: 'double' } });
+  return { amounts, kept: { seed, seal } };
+}
 export class LinkTaken extends Error {}
 
 /** Debit the sender and create the packet with its shares. null = not enough 💧, the account owes some, or is banned. `held`: frozen 💧 that must stay. */
 export async function createPacket(sql: Sql, p: NewPacket, held = 0, prizes?: number[]): Promise<{ id: string; code: string } | null> {
   if ((p.kind === 'code' || p.kind === 'riddle') !== !!prizes) throw new Error('prizes');
-  const amounts = prizes ?? split(p.total, p.count, p.kind as 'lucky' | 'equal', p.rule);
+  const id = p.id ?? crypto.randomUUID(), { amounts, kept } = prizes ? { amounts: prizes, kept: null } : await sharesOf(p, id);
   const idx = amounts.map((_, i) => i);
   const code = p.link ?? newCode();
   const rows = await sql`
@@ -75,19 +85,21 @@ export async function createPacket(sql: Sql, p: NewPacket, held = 0, prizes?: nu
       where user_id = ${p.senderId} and balance >= ${p.total + held} and owed = 0 and not ${isBanned(sql, p.senderId)}
       returning balance
     ), pk as (
-      insert into packets (id, code, sender_id, kind, title, total, count, passwords, hint, public, open_at, expires_at, topic_id, rule, spread, request_id, request_hash, token_id, min_level, tokens_ok, checks, cover)
-      select coalesce(${p.id ?? null}::uuid, gen_random_uuid()), ${code}, ${p.senderId}, ${p.kind}, ${p.title}, ${p.total}, ${p.count},
+      insert into packets (id, code, sender_id, kind, title, total, count, passwords, hint, public, open_at, expires_at, topic_id, rule, spread, request_id, request_hash, token_id, min_level, tokens_ok, checks, cover, open_raise)
+      select ${id}::uuid, ${code}, ${p.senderId}, ${p.kind}, ${p.title}, ${p.total}, ${p.count},
              ${p.passwords.length ? pgArray(p.passwords) : null}::text[], ${p.hint ?? null}, ${p.public},
              coalesce(${p.openAt}::timestamptz, now()),
              coalesce(${p.openAt}::timestamptz, now()) + make_interval(hours => ${p.ttlHours}),
              ${p.topicId ?? null}::bigint, ${p.rule?.name ?? null}, ${p.rule?.name === 'band' ? p.rule.spread : null}::int,
-             ${p.requestId ?? null}, ${p.requestHash ?? null}, ${p.tokenId ?? null}::uuid, ${p.minLevel ?? 0}::int, ${p.tokensOk ?? true}::boolean, ${pgArray([...(p.checks ?? [])])}::text[], ${p.cover ?? 'red'}
+             ${p.requestId ?? null}, ${p.requestHash ?? null}, ${p.tokenId ?? null}::uuid, ${p.minLevel ?? 0}::int, ${p.tokensOk ?? true}::boolean, ${pgArray([...(p.checks ?? [])])}::text[], ${p.cover ?? 'red'}, ${p.openRaise ?? true}::boolean
       from debit
       returning id
     ), sh as (
       insert into shares (packet_id, idx, amount)
       select pk.id, s.idx, s.amount from pk,
         unnest(${pgArray(idx)}::int[], ${pgArray(amounts)}::bigint[]) as s(idx, amount)
+    ), dr as (
+      insert into draws (packet_id, n, first, count, total, seed, seal) select pk.id, 0, 0, ${p.count}, ${p.total}, ${kept?.seed ?? null}, ${kept?.seal ?? null} from pk where ${kept !== null}::boolean
     ), led as (
       insert into ledger (user_id, delta, balance_after, kind, ref)
       select ${p.senderId}, ${-p.total}, debit.balance, 'send', pk.id::text from debit, pk

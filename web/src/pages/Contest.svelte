@@ -8,6 +8,7 @@
   import Icon from '../lib/Icon.svelte';
   import Tile from '../lib/Tile.svelte';
   import Embed from '../lib/Embed.svelte';
+  import Raise from '../lib/Raise.svelte';
   import Amount from '../lib/Amount.svelte';
   import Menu from '../lib/Menu.svelte';
   import Md from '../lib/Md.svelte';
@@ -149,6 +150,7 @@
         </div>
       {/if}
 
+      <Raise {p} ended={ended || p.over} done={() => { reload(); return load(); }} />
       <h2 class="section-head">{t('排名')}{#if c.people}<span class="footnote aside">{t('{0} 人交过', c.people)}</span>{/if}</h2>
       {#if c.board.length}
         <div class="group">

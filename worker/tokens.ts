@@ -41,7 +41,8 @@ export const allowed = (method: string, path: string) => ALLOWED.some(([m, re]) 
 
 /** What a token has sent in 红包 today. What came back later still counts. */
 export async function sentToday(sql: Sql, tokenId: string): Promise<number> {
-  const [r] = await sql`select coalesce(sum(total), 0)::bigint as n from packets where token_id = ${tokenId} and created_at >= ${today(sql)}`;
+  // What was added since (加注) was not sent by the token.
+  const [r] = await sql`select coalesce(sum(total - (select coalesce(sum(amount), 0) from raises where packet_id = packets.id)), 0)::bigint as n from packets where token_id = ${tokenId} and created_at >= ${today(sql)}`;
   return Number(r.n);
 }
 

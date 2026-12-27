@@ -1846,3 +1846,74 @@ test('争议追踪 through a 红包 that others added to', { skip: !sql }, async
   await led(bad, 1000, 'deposit', 'in886'); await led(S, -1000, 'send', 'pk886'); await led(bad, -1000, 'send', 'pk886'); await led(x, 800, 'grab', 'pk886'); await led(y, 400, 'grab', 'pk886'); await led(S, 800, 'refund', 'pk886');
   await db`update wallets set owed = 1000 where user_id = ${bad}`; const c = (await traceDisputes(db)).find((k) => k.userId === bad); assert.ok(c, 'followed'); assert.deepEqual(Object.fromEntries(c.holders.map((h) => [h.userId, h.here])), { [x]: 400, [y]: 200, [S]: 400 });
 });
+
+test('拼手气 can be worked out again from its seed, and only from that', async () => {
+  const { draw, drawn, sealOf } = await import('../worker/draw.ts'), packet = '00000000-0000-4000-8000-000000000001';
+  for (const rule of [{ name: 'double' }, { name: 'cut' }, { name: 'band', spread: 20 }] as const) for (const [total, count, step] of [[1000, 5, 1], [1, 1, 1], [MAX_TOTAL, 1000, 1], [70_000, 9, 100]]) {
+    const d = { packet, n: 0, total, count, step, rule }, a = await draw(d);
+    assert.equal(a.amounts.length, count); assert.equal(a.amounts.reduce((x, y) => x + y, 0), total); assert.ok(a.amounts.every((x) => x >= step && x % step === 0));
+    assert.deepEqual(await drawn(d, a.seed), a.amounts); assert.equal(await sealOf(packet, 0, a.seed), a.seal);
+    if (count > 4) { assert.notDeepEqual(await drawn(d, '0'.repeat(64)), a.amounts); assert.notDeepEqual(await drawn({ ...d, n: 1 }, a.seed), a.amounts); }
+  }
+  // Written down once: whoever checks an old 红包 must get the same for ever.
+  assert.deepEqual(await drawn({ packet, n: 0, total: 1000, count: 5, step: 1, rule: { name: 'double' } }, 'ab'.repeat(32)), [286, 96, 119, 205, 294]);
+  // Nobody favoured by position here either.
+  const sum = [0, 0, 0, 0, 0]; for (let i = 0; i < 4000; i++) (await draw({ packet, n: 0, total: 5000, count: 5, step: 1, rule: { name: 'cut' } })).amounts.forEach((x, k) => (sum[k] += x));
+  for (const s of sum) assert.ok(Math.abs(s / 4000 - 1000) < 80, `${sum}`);
+});
+
+test('加注 to any 红包: new shares behind the old, once for each request, and nothing lost', { skip: !sql }, async () => {
+  const db = sql!, { raise, proofOf } = await import('../worker/raise.ts'), { drawn, sealOf } = await import('../worker/draw.ts'), { closePacket, takersOf } = await import('../worker/core.ts'), { createToken, readToken, sendPacket, sentToday } = await import('../worker/tokens.ts');
+  const S = 889000, [a, b2, c3, d4] = [889001, 889002, 889003, 889004], held = async () => 0; for (const u of [S, a, b2, c3, d4]) { await upsertUser(db, user(u)); await adjust(db, u, 100_00, 't'); }
+  const send = async (o: any = {}) => (await createPacket(db, { senderId: S, kind: 'lucky', title: 't', total: 10_00, count: 2, passwords: [], public: false, openAt: null, ttlHours: 1, ...o }))!;
+  const add = (code: string, u: number, n: number, count: number | null, q = crypto.randomUUID() as string) => raise(db, code, u, n, q, held, count), sum = async (id: string) => (await db`select p.total, p.count, (select sum(amount)::bigint from shares where packet_id = p.id) as sum, (select count(*)::int from shares where packet_id = p.id) as n from packets p where id = ${id}`)[0];
+  const p = await send(), before = await db`select idx, amount from shares where packet_id = ${p.id} order by idx`;
+  // Nothing is told while a share is free.
+  assert.deepEqual((await proofOf(db, p.code))!.batches.map((x) => [x.n, x.seed, x.shares, x.seal.length]), [[0, null, null, 64]]);
+  assert.ok((await grab(db, p.code, a)).ok); assert.equal((await proofOf(db, p.code))!.batches[0].seed, null); assert.ok((await grab(db, p.code, b2)).ok); assert.ok(await takersOf(db, p.code)); assert.ok((await proofOf(db, p.code))!.batches[0].seed);
+  // Empty, and then there are some again. The same request five times adds once.
+  const five = await Promise.all([1, 2, 3, 4, 5].map(() => add(p.code, a, 6_00, 3, 'raise-one'))); assert.ok(five.every((x) => x.ok && x.total === 16_00), JSON.stringify(five)); assert.equal(five.filter((x) => x.ok && !x.again).length, 1);
+  assert.deepEqual(await add(p.code, a, 6_00, 2, 'raise-one'), { ok: false, reason: 'conflict' }); assert.equal(await takersOf(db, p.code), null);
+  let s = await sum(p.id); assert.deepEqual([Number(s.total), s.count, Number(s.sum), s.n], [16_00, 5, 16_00, 5]); assert.deepEqual((await db`select idx, amount from shares where packet_id = ${p.id} and idx < 2 order by idx`).map((x) => x.amount), before.map((x) => x.amount), 'the old ones stay');
+  const half = (await proofOf(db, p.code))!; assert.ok(half.batches[0].seed); assert.equal(half.batches[1].seed, null); assert.equal(half.batches[1].shares, null);
+  assert.deepEqual(await grab(db, p.code, a), { ok: false, reason: 'already' }); assert.ok((await grab(db, p.code, c3)).ok);
+  // Not these.
+  for (const [r, why] of [[add(p.code, a, 2_00, null), 'count'], [add(p.code, a, 1_00, 101), 'count'], [add(p.code, a, 10_00, 996), 'most'], [add(p.code, a, 999_00, 3), 'balance'], [add('nope2345', a, 1_00, 1), 'missing']] as const) assert.deepEqual(await r, { ok: false, reason: why });
+  await db`update packets set open_raise = false where id = ${p.id}`; assert.deepEqual(await add(p.code, a, 1_00, 1), { ok: false, reason: 'closed' }); assert.ok((await add(p.code, S, 1_00, 1)).ok);
+  await db`update packets set open_raise = true where id = ${p.id}`; await block(db, S, user(d4).username); assert.deepEqual(await add(p.code, d4, 1_00, 1), { ok: false, reason: 'blocked' }); await unblock(db, S, d4);
+  // The end: what is left is the sender's, everything can be worked out again, and no more comes in.
+  const left = Number((await db`select sum(amount)::bigint as n from shares where packet_id = ${p.id} and taker_id is null`)[0].n), was = await balanceOf(db, S); assert.equal(await closePacket(db, p.code, S), 'ok'); assert.equal(await balanceOf(db, S), was + left); await ledgerOk(db);
+  const end = (await proofOf(db, p.code))!; assert.equal(end.batches.length, 3);
+  for (const x of end.batches) { assert.equal(await sealOf(end.id, x.n, x.seed!), x.seal); assert.deepEqual(await drawn({ packet: end.id, n: x.n, total: x.total, count: x.count, step: x.step, rule: { name: 'double' } }, x.seed!), x.shares!.map((y) => y.amount)); }
+  assert.deepEqual(end.batches[0].shares!.map((x) => x.who), [`u${a}`, `u${b2}`]); assert.deepEqual(await add(p.code, a, 1_00, 1), { ok: false, reason: 'expired' });
+
+  // 均分: as much as the others have, or not at all.
+  const e = await send({ kind: 'equal', total: 10_01, count: 4 }); assert.equal(await proofOf(db, e.code), null); assert.deepEqual(await add(e.code, a, 5_00, 1), { ok: false, reason: 'count' }); assert.ok((await add(e.code, a, 5_00, 2)).ok);
+  assert.deepEqual((await db`select amount from shares where packet_id = ${e.id} order by idx`).map((x) => Number(x.amount)), [251, 250, 250, 250, 250, 250]);
+  // 比代码: by parts, first the most; the same for each stays so.
+  const code = async (all: number[]) => { const k = (await createPacket(db, { senderId: S, kind: 'code', title: 't', total: all.reduce((x, y) => x + y, 0), count: all.length, passwords: [], public: false, openAt: null, ttlHours: 1 }, 0, all))!; for (let i = 0; i < 3; i++) assert.ok((await add(k.code, a, 1_00, null)).ok); return (await db`select amount from shares where packet_id = ${k.id} order by idx`).map((x) => Number(x.amount)); };
+  assert.deepEqual(await code([300, 200, 100]), [450, 299, 151]); assert.deepEqual(await code([4, 3, 3]), [106, 102, 102]);
+  // Many at once, taking and adding: every 分 is somewhere.
+  const m = await send({ total: 20_00, count: 10 }), us = Array.from({ length: 40 }, (_, i) => 889100 + i); for (const u of us) { await upsertUser(db, user(u)); await adjust(db, u, 10_00, 't'); }
+  await Promise.all(us.map((u, i) => (i % 2 ? add(m.code, u, 1_00 + i, 1 + (i % 4)) : grab(db, m.code, u)))); s = await sum(m.id); assert.equal(Number(s.total), Number(s.sum)); assert.equal(s.count, s.n); await closePacket(db, m.code, S); await ledgerOk(db);
+
+  // What others add is not what a 令牌 has sent.
+  const tok = (await readToken(db, (await createToken(db, S, 'x', 20_00))!))!, by: any = await sendPacket(db, { senderId: S, kind: 'lucky', title: 't', total: 5_00, count: 2, passwords: [], public: false, openAt: null, ttlHours: 1 }, { token: tok, request: { id: 'tok-raise', body: 1 } }); assert.ok((await add(by.code, a, 3_00, 1)).ok); assert.equal(await sentToday(db, tok.id), 5_00);
+  // LDC is the sender's own to add, and takes no 💧.
+  await db`insert into user_merchants (user_id, pid, secret_enc) values (${S}, 'p', 'x')`; const { createLdcPacket } = await import('../worker/ldc.ts'), l = (await createLdcPacket(db, { senderId: S, kind: 'lucky', title: 't', total: 5_00, count: 2, passwords: [], public: false, openAt: null, ttlHours: 1 }))!;
+  assert.deepEqual(await add(l.code, a, 1_00, 1), { ok: false, reason: 'closed' }); const w = await balanceOf(db, S); assert.ok((await add(l.code, S, 1_00, 1)).ok); assert.equal(await balanceOf(db, S), w); assert.equal((await proofOf(db, l.code))!.batches.length, 2); await db`update packets set paused = 'x' where id = ${l.id}`; assert.deepEqual(await add(l.code, S, 1_00, 1), { ok: false, reason: 'paused' });
+});
+
+test('排行榜: what changed hands, by whoever put it in', { skip: !sql }, async () => {
+  const db = sql!, { rankOf } = await import('../worker/rank.ts'), { raise } = await import('../worker/raise.ts'), [S, R, x, y] = [888000, 888001, 888002, 888003]; for (const u of [S, R, x, y]) { await upsertUser(db, user(u)); await adjust(db, u, 100_00, 't'); }
+  const p = (await createPacket(db, { senderId: S, kind: 'equal', title: 't', total: 30_00, count: 3, passwords: [], public: false, openAt: null, ttlHours: 1 }))!; assert.ok((await raise(db, p.code, R, 10_00, 'rank-r', async () => 0, 1)).ok);
+  const of = async (days: number | null = null) => { const r = await rankOf(db, days), f = (l: typeof r.sent) => Object.fromEntries(l.filter((k) => k.id >= 888000 && k.id < 889000).map((k) => [k.id, [k.amount, k.n]])); return { sent: f(r.sent), got: f(r.got) }; };
+  assert.deepEqual(await of(), { sent: {}, got: {} }, 'nobody has taken any');
+  await grab(db, p.code, S); await grab(db, p.code, x); await grab(db, p.code, R); // 30 of 40 taken: S gave 3/4, R 1/4, and nobody gave to themselves
+  assert.deepEqual(await of(), { sent: { [S]: [15_00, 1], [R]: [5_00, 1] }, got: { [S]: [2_50, 1], [x]: [10_00, 1], [R]: [7_50, 1] } });
+  await db`update shares set taken_at = now() - interval '8 days' where packet_id = ${p.id} and taker_id = ${x}`; assert.deepEqual((await of(7)).got, { [S]: [2_50, 1], [R]: [7_50, 1] });
+  // LDC counts once it is paid.
+  await db`insert into user_merchants (user_id, pid, secret_enc) values (${S}, 'p', 'x')`; const { createLdcPacket, grabLdc } = await import('../worker/ldc.ts'), l = (await createLdcPacket(db, { senderId: S, kind: 'equal', title: 't', total: 8_00, count: 2, passwords: [], public: false, openAt: null, ttlHours: 1 }))!, g: any = await grabLdc(db, l.code, y);
+  assert.equal((await of()).got[y], undefined); await db`update payouts set status = 'done' where id = ${g.payout}`; assert.deepEqual((await of()).got[y], [4_00, 1]); assert.deepEqual((await of()).sent[S], [19_00, 2]);
+  await ban(db, S, 't'); assert.equal((await of()).sent[S], undefined);
+});

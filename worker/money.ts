@@ -16,12 +16,14 @@ export function formatAmount(cents: number | bigint): string {
   return `${sign}${a / 100n}.${(a % 100n).toString().padStart(2, '0')}`;
 }
 
-function randomInt(maxExclusive: number): number {
-  const buf = new Uint32Array(1);
+/** The next number below 2^32. Another source than the machine's own makes a split that can be made again (draw.ts). */
+export type Next = () => number;
+const fresh: Next = () => crypto.getRandomValues(new Uint32Array(1))[0];
+function randomInt(maxExclusive: number, next: Next = fresh): number {
   const limit = Math.floor(0x1_0000_0000 / maxExclusive) * maxExclusive;
-  do crypto.getRandomValues(buf);
-  while (buf[0] >= limit);
-  return buf[0] % maxExclusive;
+  let x: number;
+  do x = next(); while (x >= limit);
+  return x % maxExclusive;
 }
 
 /** One 红包 holds at most this much (分). It also keeps every number below inside randomInt's range. */
@@ -38,7 +40,7 @@ export type Rule = { name: 'double' } | { name: 'band'; spread: number } | { nam
  *  - cut:    cut the total at count - 1 random points. The widest spread: a few big ones, many small.
  * Lucky shares are shuffled, so arriving early or late makes no difference.
  */
-export function split(total: number, count: number, kind: 'lucky' | 'equal', rule: Rule = { name: 'double' }): number[] {
+export function split(total: number, count: number, kind: 'lucky' | 'equal', rule: Rule = { name: 'double' }, next: Next = fresh): number[] {
   if (!Number.isInteger(total) || !Number.isInteger(count) || count < 1 || total < count || total > MAX_TOTAL) {
     throw new Error('bad split');
   }
@@ -46,19 +48,19 @@ export function split(total: number, count: number, kind: 'lucky' | 'equal', rul
     const base = Math.floor(total / count), rest = total - base * count;
     return Array.from({ length: count }, (_, i) => base + (i < rest ? 1 : 0));
   }
-  const out = rule.name === 'band' ? band(total, count, rule.spread) : rule.name === 'cut' ? cut(total, count) : double(total, count);
+  const out = rule.name === 'band' ? band(total, count, rule.spread, next) : rule.name === 'cut' ? cut(total, count, next) : double(total, count, next);
   for (let i = out.length - 1; i > 0; i--) {
-    const j = randomInt(i + 1);
+    const j = randomInt(i + 1, next);
     [out[i], out[j]] = [out[j], out[i]];
   }
   return out;
 }
 
-function double(total: number, count: number): number[] {
+function double(total: number, count: number, next: Next): number[] {
   const out: number[] = [];
   let left = total;
   for (let n = count; n > 1; n--) {
-    const a = 1 + randomInt(Math.max(1, Math.min(left - (n - 1), Math.floor((left / n) * 2))));
+    const a = 1 + randomInt(Math.max(1, Math.min(left - (n - 1), Math.floor((left / n) * 2))), next);
     out.push(a);
     left -= a;
   }
@@ -75,9 +77,9 @@ export function bandRange(total: number, count: number, spread: number): [number
   ];
 }
 
-function band(total: number, count: number, spread: number): number[] {
+function band(total: number, count: number, spread: number, next: Next): number[] {
   const [lo, hi] = bandRange(total, count, spread);
-  const out = Array.from({ length: count }, () => lo + randomInt(hi - lo + 1));
+  const out = Array.from({ length: count }, () => lo + randomInt(hi - lo + 1, next));
   // Independent draws miss the total by a little: spread the difference over everyone by the room they have left.
   let miss = total - out.reduce((a, b) => a + b, 0);
   const up = miss > 0, room = (x: number) => (up ? hi - x : x - lo);
@@ -93,9 +95,9 @@ function band(total: number, count: number, spread: number): number[] {
   return out;
 }
 
-function cut(total: number, count: number): number[] {
+function cut(total: number, count: number, next: Next): number[] {
   const free = total - count; // everyone already holds 1 分
-  const at = Array.from({ length: count - 1 }, () => randomInt(free + 1)).sort((a, b) => a - b);
+  const at = Array.from({ length: count - 1 }, () => randomInt(free + 1, next)).sort((a, b) => a - b);
   return [...at, free].map((x, i) => x - (i ? at[i - 1] : 0) + 1);
 }
 

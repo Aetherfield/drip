@@ -1,20 +1,20 @@
 // 红包 that are not paid by Drip: LDC (the sender's own Credit app) and 三方积分 (a key of the sender's at another site) pay every taker; Drip only decides who gets which share.
 // A taken share is a promise: it is paid, or retried, or (when the taker cannot receive LDC) given back.
 import type { Sql } from 'postgres';
-import { split, newCode } from './money.ts';
-import { letIn, LinkTaken, pgArray, type GrabResult, type NewPacket } from './core.ts';
+import { newCode } from './money.ts';
+import { letIn, LinkTaken, pgArray, sharesOf, type GrabResult, type NewPacket } from './core.ts';
 import { isBanned } from './blocks.ts';
 import { distribute, queryOrder } from './credit.ts';
 import { transferAt, type Points } from './points.ts';
 
 /** null = the sender has no 商户 (or no key for these points) saved, or is banned. `points`: in whole steps of theirs. */
 export async function createLdcPacket(sql: Sql, p: NewPacket, points: Points | null = null, pool?: number): Promise<{ id: string; code: string } | null> {
-  const k = points?.step ?? 1, amounts = pool ? [pool] : split(p.total / k, p.count, p.kind as 'lucky' | 'equal', p.rule).map((n) => n * k);
+  const k = points?.step ?? 1, id = p.id ?? crypto.randomUUID(), { amounts, kept } = pool ? { amounts: [pool], kept: null } : await sharesOf(p, id, k);
   const code = p.link ?? newCode();
   const rows = await sql`
     with pk as (
       insert into packets (id, code, sender_id, kind, title, total, count, passwords, hint, public, open_at, expires_at, topic_id, rule, spread, request_id, request_hash, min_level, tokens_ok, checks, cover, currency, points_id, pid, secret_enc)
-      select coalesce(${p.id ?? null}::uuid, gen_random_uuid()), ${code}, m.user_id, ${p.kind}, ${p.title}, ${p.total}, ${p.count},
+      select ${id}::uuid, ${code}, m.user_id, ${p.kind}, ${p.title}, ${p.total}, ${p.count},
              ${p.passwords.length ? pgArray(p.passwords) : null}::text[], ${p.hint ?? null}, ${p.public},
              coalesce(${p.openAt}::timestamptz, now()),
              coalesce(${p.openAt}::timestamptz, now()) + make_interval(hours => ${p.ttlHours}),
@@ -25,6 +25,8 @@ export async function createLdcPacket(sql: Sql, p: NewPacket, points: Points | n
       insert into shares (packet_id, idx, amount)
       select pk.id, s.idx, s.amount from pk,
         unnest(${pgArray(amounts.map((_, i) => i))}::int[], ${pgArray(amounts)}::bigint[]) as s(idx, amount)
+    ), dr as (
+      insert into draws (packet_id, n, first, count, total, step, seed, seal) select pk.id, 0, 0, ${p.count}, ${p.total}, ${k}::bigint, ${kept?.seed ?? null}, ${kept?.seal ?? null} from pk where ${kept !== null}::boolean
     )
     select id from pk`.catch((e) => { if (p.link && e?.code === '23505' && e.constraint_name === 'packets_code_key') throw new LinkTaken(); throw e; });
   return rows.length ? { id: rows[0].id, code } : null;

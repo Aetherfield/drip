@@ -59,7 +59,7 @@
   let topic = $state('');
   const topicId = $derived(Number(/\/t\/(?:[^/\s]+\/)?(\d+)/.exec(topic)?.[1] ?? 0) || null);
   let level = $state<'0' | '1' | '2' | '3'>('0');
-  let tokensOk = $state(true);
+  let tokensOk = $state(true), everyone = $state(true);
   type Check = Human['kind'];
   const CHECKS: Record<Check, string> = { cap: t('浏览器算道题，没有图'), turnstile: t('Cloudflare，偶尔点一下'), hcaptcha: t('更严，可能要选图'), recaptcha: t('Google 的，要打个勾，可能要选图'), geetest: t('国内的，拖滑块'), prosopo: t('要打个勾，可能要选图'), altcha: t('也是算题，没有图'), drip: t('拖一下就好'), friendly: t('德国的，自己算题'), yandex: t('俄国的，要打勾，没有中文'), mtcaptcha: t('要认字'), tencent: t('国内的，弹窗出题') };
   let on = $state<Check[]>([]); // those the 站长 offers
@@ -102,7 +102,7 @@
       const body = {
           currency: coin ? 'points' : currency, ...(coin ? { points: coin.id } : {}), kind, rule, spread, total: f(cents), count, title: title.trim() || WISH, public: pub,
           passwords: pwOn ? pws : [], hint: pwOn ? hint.trim() : '', ttlHours: Number(ttl), topicId, openAt: timeOn && openAt ? new Date(openAt).toISOString() : null,
-          minLevel: Number(level), tokensOk, checks, cover, link,
+          minLevel: Number(level), tokensOk, ...(everyone ? {} : { raise: false }), checks, cover, link,
       };
       const form = JSON.stringify(body);
       if (form !== last.form) last = { form, id: crypto.randomUUID() };
@@ -167,6 +167,7 @@
           <Menu label={t('谁能抢')} bind:value={level} options={[['0', t('所有人')], ['1', t('{0} 级以上', 1)], ['2', t('{0} 级以上', 2)], ['3', t('{0} 级以上', 3)]]} /></div>
         {#if on.length}<div class="row"><Tile icon="gauge" tint="#ff9500" /><span class="k">{t('人机验证')}</span>
           <Menu label={t('人机验证')} bind:values={checks} none={t('不用')} options={on.map((k) => [k, nameOf(k), CHECKS[k]] as const)} /></div>{/if}
+        {#if !away}<label class="row" transition:slide={unfold()}><Tile icon="plus" tint="#34c759" /><span class="k grow">{t('大家都能加注')}<span class="footnote sub">{t('谁都能往里多塞几份，没抢完的归你')}</span></span><input type="checkbox" class="switch" bind:checked={everyone} /></label>{/if}
         <label class="row"><Tile icon="terminal" tint="#8e8e93" /><span class="k grow">{t('允许令牌领')}{#if checks.length && tokensOk}<span class="footnote sub">{t('程序用令牌领不用过验证')}</span>{/if}</span><input type="checkbox" class="switch" bind:checked={tokensOk} /></label>
       </div>
 

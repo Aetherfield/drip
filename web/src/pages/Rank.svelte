@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from 'svelte';
   // 排行榜: who gave most, who got most (worker/rank.ts).
   import { t } from '../lib/i18n.svelte';
   import { flip } from 'svelte/animate';
@@ -17,8 +18,9 @@
   let side = $state<'sent' | 'got'>('sent'), days = $state<'7' | 'all'>('7'), bad = $state<Oops | null>(null), hidden = $state<boolean | null>(null);
   /** What is there already stays on the screen while the other is fetched. */
   let had = $state.raw<Record<string, Rank>>({}), at = $state<'7' | 'all'>('7'), last = 0;
-  async function load(which: '7' | 'all') { const n = ++last; try { const r = await api<Rank>(`/rank?days=${which}`); had = { ...had, [which]: r }; hidden = r.hidden; if (n === last) at = which; } catch (e) { if (n === last && !had[at]) bad = oopsOf(e); } }
-  $effect(() => { const d = days; if (had[d]) at = d; load(d); });
+  async function load(which: '7' | 'all') { const n = ++last; try { const r = await api<Rank>(`/rank?v=2&days=${which}`); had = { ...had, [which]: r }; hidden = r.hidden; if (n === last) at = which; } catch (e) { if (n === last && !had[at]) bad = oopsOf(e); } }
+  // Only `days` may start it: load() writes `had`, and reading that here as well made it ask again for ever.
+  $effect(() => { const d = days; untrack(() => { if (had[d]) at = d; load(d); }); });
   const now = $derived(had[at]?.[side]), top = $derived(now && now.items.length > 2 ? now.items.slice(0, 3) : []), rest = $derived(now?.items.slice(top.length) ?? []);
   const name = (x: RankPlace) => x.username ?? t('不想露面');
   const key = (x: RankPlace) => x.username ?? `#${x.place}`;

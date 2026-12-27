@@ -2045,6 +2045,8 @@ app.get('/api/packets/:code/proof', async (c) => {
 
 // ---------- 排行榜 ----------
 app.get('/api/rank', async (c) => {
+  // The page as it was on 12-27 asks again after every answer, for as long as it is open. An error ends that, and it keeps what it shows.
+  if (c.req.query('v') !== '2') throw new HttpError(409, 'reload');
   const week = c.req.query('days') === '7', uid = c.get('uid');
   const all = await memo(c).get(`rank:${week}`, 60_000, () => rankOf(c.get('sql'), week ? 7 : null));
   const [me] = uid ? await c.get('sql')`select rank_hidden from users where id = ${uid}` : [];

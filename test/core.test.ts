@@ -1700,6 +1700,8 @@ test('余额容器: only its key tells, short and lost each write one letter', {
   assert.equal(await purseOf(db, 9100), null);
   const old = await newPurseKey(db, 9100), key = await newPurseKey(db, 9100);
   assert.deepEqual([(await purseOf(db, 9100))!.trouble, (await purseOf(db, 9100))!.free], [null, null], 'waits for the first word');
+  await say(key, { state: 'down' }); assert.equal((await purseOf(db, 9100))!.trouble, null, 'just set up, still opening');
+  await db`update purses set created_at = now() - interval '11 minutes'`; assert.equal((await purseOf(db, 9100))!.trouble, 'down');
   assert.equal(await say(old, { state: 'ok', available: '1', soon: '0' }), 'key', 'a new key ends the old one');
   assert.equal(await tell(db, undefined, {}, me), 'key'); assert.equal(await tell(db, `Bearer ${key}`, { state: 'ok' }, () => false), 'key', 'not the owner any more');
   for (const bad of [null, {}, { state: 'x' }, { state: 'ok' }, { state: 'ok', available: 'a', soon: '0' }]) assert.equal(await say(key, bad), 'input');

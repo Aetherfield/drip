@@ -51,6 +51,8 @@ export async function tell(sql: Sql, auth: string | undefined, body: any, may: (
 type Trouble = Exclude<State, 'ok'> | 'silent' | null;
 function troubleOf(p: any, now = Date.now()): Trouble {
   if (!p.heard_at) return null;
+  // Just set up: the page may still be opening.
+  if (!p.read_at && p.state === 'down' && now - +new Date(p.created_at) < 10 * 60_000) return null;
   if (now - +new Date(p.heard_at) > SILENT) return 'silent';
   return p.state === 'ok' ? null : p.state;
 }

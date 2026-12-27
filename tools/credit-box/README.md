@@ -2,7 +2,10 @@
 
 在家里开一个一直登录着 credit.linux.do 的浏览器，每 5 分钟看一次余额，报给 Drip。后台「总览」会显示你能花多少；不够留，或者读不到了，会私信你。
 
-它只看余额。不会帮你登录，不会过人机验证，也不会转账。
+它只看余额，不会转账，也不会替你点任何东西：
+
+- 碰上 Cloudflare 的验证，会把 Credit 那页切到前台，等它自己过去。90 秒还没过，才报给 Drip
+- 要登录的话，会停在 Credit 的登录页等你，登好自己接着读
 
 ## 装
 
@@ -45,7 +48,9 @@ sudo sysctl --system
 ## 更新和停用
 
 ```sh
-docker compose pull && docker compose up -d
+git pull && docker compose pull && docker compose up -d && docker compose restart
 ```
+
+扩展只在浏览器启动时读，所以要 `restart`。登录和密钥都还在。
 
 停用：先在后台点「停用」，再 `docker compose down`，删掉 `config/`。

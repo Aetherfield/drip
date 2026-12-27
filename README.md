@@ -80,7 +80,7 @@
 
 **三方积分**（`worker/points.ts`）：别的网站的积分，普通红包和写了 `meta.points` 的判定器能用。协议是 lafish 那套第一版。站长在后台「三方积分」里加，真跑一遍接口测试才能开。发的人填自己在那边的密钥，抢到或结算时从他的账户直接转，走的是 LDC 红包那条路（`payouts`、同一单号、重试）。对方没有账户：普通红包放回去，判定器赢的留着，开好账户再领
 
-**内嵌图**（`worker/picture.ts`）：`/r/<code>.svg`，贴在帖子里显示还剩多少，最多缓存 1 分钟。红包页「贴到帖子里」能复制 Markdown
+**内嵌图**（`worker/picture.ts`）：`/r/<code>.svg`，贴在帖子里显示还剩多少，最多缓存 1 分钟。红包页「贴到帖子里」复制的是 `<picture><source srcset>`：用 `![]()` 的话，Discourse 会存一份自己的，数字不再变，头像也会被删掉
 
 **判题机的 root 终端**（`judge/root.py`、`worker/shell.ts`）：默认没有，装的时候带 `--allow-root-rce` 才开，`--no-root-rce` 关掉。站长在后台「判题」里跑命令，命令在浏览器里用机器生成的钥匙签名（HMAC），机器核对了才执行，每条只认一次、10 分钟内有效。钥匙在 `/etc/drip-judge/root-key`，Drip 不知道；谁有它又能用站长账号，谁就是那台机器的 root
 

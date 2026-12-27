@@ -25,6 +25,10 @@ export function lines(s: string, width: number, most: number): string[] {
 }
 const DROP = 'M12 2.2c-.4 0-.8.2-1 .5C8.600 5.900 5 10.900 5 14.600a7 7 0 0 0 14 0c0-3.700-3.600-8.700-6-11.900-.200-.300-.600-.500-1-.500z';
 
+/** Discourse takes every <image> out of an SVG that it copies, so the first letter always stands behind the face; unless that is
+ *  not solid, as the letter would show through. */
+const seeThrough = (face: string) => !face.startsWith('data:image/jpeg') && !(face.startsWith('data:image/png') && [0, 2].includes(Buffer.from(face.slice(22, 62), 'base64')[25]));
+
 export type Shown = { title: string; kind: string; cover: string; currency: string; unit: string | null; sender: string; /** As data:, or null. */ face: string | null; amount: string; password: boolean; count: number; left: number; pool: string | null; openAt: Date; expiresAt: Date; over: boolean };
 const width = (s: string, px: number) => [...s].reduce((n, c) => n + wide(c), 0) * px;
 const text = (x: number, y: number, px: number, s: string, more = '') => `<text x="${x}" y="${y}" font-size="${px}" ${more}>${esc(s)}</text>`;
@@ -38,7 +42,7 @@ export function picture(p: Shown, now = Date.now()): string {
   return `<svg xmlns="http://www.w3.org/2000/svg" width="640" height="260" viewBox="0 0 640 260" role="img" aria-label="${esc(`${p.sender} 的${what}：${p.title}，${p.amount} ${unit || '雨额'}，${say}`)}" font-family="system-ui,-apple-system,'PingFang SC','Noto Sans CJK SC','Microsoft YaHei',sans-serif" fill="#fff">
 <clipPath id="a"><rect width="640" height="260" rx="30"/></clipPath><clipPath id="b"><circle cx="54" cy="54" r="22"/></clipPath>
 <g clip-path="url(#a)"><rect width="640" height="260" fill="${deep}"/><path d="M-30 -60H380C462 10 494 60 494 112S462 214 380 284H-30Z" fill="${c}"/>${p.cover === 'rain' ? RAIN : ''}</g>
-${p.face ? `<image href="${p.face}" x="32" y="32" width="44" height="44" clip-path="url(#b)"/>` : `<circle cx="54" cy="54" r="22" fill="${light}"/>${text(54, 62, 22, ([...p.sender][0] ?? '').toUpperCase(), 'text-anchor="middle" font-weight="700"')}`}
+${`<circle cx="54" cy="54" r="22" fill="${light}"/>${p.face && seeThrough(p.face) ? '' : text(54, 62, 22, ([...p.sender][0] ?? '').toUpperCase(), 'text-anchor="middle" font-weight="700"')}`}${p.face ? `<image href="${p.face}" x="32" y="32" width="44" height="44" clip-path="url(#b)"/>` : ''}
 ${text(88, 63, 25, lines(`${p.sender} 的${what}`, 330 / 25, 1)[0], 'opacity=".9"')}
 ${rows.map((s, i) => text(32, (rows.length === 1 ? 142 : 122) + i * 43, big ? 42 : 34, s, 'font-weight="700"')).join('')}
 ${text(32, 226, 40, p.amount, 'font-weight="700"')}${unit ? text(Math.round(at + 14), 226, 20, unit, 'font-weight="600" opacity=".8"') : `<path transform="translate(${Math.round(at + 8)} 196) scale(1.43)" d="${DROP}"/>`}

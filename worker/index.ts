@@ -2186,7 +2186,7 @@ app.use('/r/*', withDb);
 /** Somebody's picture, to be drawn into another: that one may load nothing. null: do without. */
 async function faceOf(url: string | null): Promise<string | null> {
   try {
-    const u = new URL((url ?? '').replace('{size}', '96'), 'https://linux.do');
+    const u = new URL((url ?? '').replace('{size}', '96').replace(/(\/user_avatar\/[^/]+\/[^/]+\/)\d+\//, '$196/'), 'https://linux.do');
     if (!url || u.protocol !== 'https:') return null;
     const r = await fetch(u, { signal: AbortSignal.timeout(2500) }), type = /^image\/(?:png|jpeg|gif|webp)/.exec(r.headers.get('Content-Type') ?? '')?.[0], raw = r.ok && type ? await upTo(r, 60_000) : null;
     return raw?.length ? `data:${type};base64,${Buffer.from(raw).toString('base64')}` : null;

@@ -439,7 +439,7 @@ export const en: Record<string, string> = {
   '看代码': 'See the code', '奖池': 'Pot', '已经结束了': 'It is over', '怎么玩': 'How to play', '谁拿到了': 'Who won',
   '{0} 说这个密钥不对': '{0} says this key is wrong', '{0} 没回答，等会再试': '{0} did not answer. Try again later', '从 @{0} 在 {1} 的账户直接付': 'Paid straight from @{0}\'s account at {1}', '，有 {0}': ', which has {0}', '换密钥': 'Change key',
   '去 {0} 生成一个密钥，填在这里。加密存，只用来付你发的红包': 'Make a key at {0} and put it here. It is stored encrypted and only pays for the packets you send', '在查…': 'Checking…', '贴到帖子里': 'Put it in a post',
-  '点图就到这个红包。图上的份数过一会儿才更新。': 'The picture links to this packet. The numbers on it follow after a while.',
+  '刷新帖子，图上的数就会更新。': 'Reload the post to bring the numbers up to date.',
   '加密存，只发给 {0}。写判定器的人看不到，红包结束就删': 'Stored encrypted, sent only to {0}. The judge\'s author never sees it, and it is deleted when the packet ends', '你填的地址': 'the address you fill in', '怎么弄': 'How to',
   '有格子没填对：名称和单位最多 8 个字，最小单位像 0.01 或 1': 'Something is not right: name and unit take up to 8 characters, the smallest amount looks like 0.01 or 1',
   '地址要 https:// 开头，不能带端口和参数': 'The address must start with https:// and have no port or query', '这个名称有了': 'This name is taken',

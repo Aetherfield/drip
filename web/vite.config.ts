@@ -5,7 +5,7 @@ import { plugin as judge } from '../tools/judge-version.ts';
 
 // Each page of the app is a file of its own, so that anything else is answered with a real 404 (404.html, the same app).
 // /r, /pay, /judges/…, /send/… and /ui/… go through the Worker.
-const PAGES = ['square', 'judges', 'send', 'wallet', 'mine', 'merchant', 'connect', 'check', 'devices', 'admin', 'ui', '404'];
+const PAGES = ['square', 'rank', 'judges', 'send', 'wallet', 'mine', 'merchant', 'connect', 'check', 'devices', 'admin', 'ui', '404'];
 const pages = { name: 'pages', closeBundle() { mkdirSync('dist/sdk', { recursive: true }); copyFileSync('web/src/lib/sdk.js', 'dist/sdk/v1.js'); for (const p of PAGES) copyFileSync('dist/index.html', `dist/${p}.html`); } };
 
 export default defineConfig({
